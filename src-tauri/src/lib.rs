@@ -264,12 +264,11 @@ fn install_plugin_zip(
     Ok(extracted)
 }
 
-/// Fetch a plugin's GitHub-release file (its `plugin.json` or the package ZIP)
-/// from Rust. The WebView `fetch` cannot read these: `github.com` and
+/// Fetch a plugin's GitHub-release file or the optional language catalogue
+/// from Rust. The WebView `fetch` cannot read release assets: `github.com` and
 /// `*.githubusercontent.com` send no `Access-Control-Allow-Origin`, so a
-/// cross-origin fetch from the app is blocked by CORS. Host-allowlisted to
-/// GitHub release assets (checked on every redirect hop so this is not a
-/// general SSRF primitive), redirect-limited and byte-capped. The body comes
+/// cross-origin fetch from the app is blocked by CORS. Fetches are allowlisted,
+/// redirect-limited and byte-capped. The body comes
 /// back base64-encoded, like the other plugin-install IPC.
 #[tauri::command]
 async fn market_fetch(
@@ -278,12 +277,14 @@ async fn market_fetch(
     max_bytes: u64,
 ) -> Result<String, String> {
     use base64::Engine;
-    fn host_allowed(u: &reqwest::Url) -> bool {
+    const LANGUAGE_CATALOG: &str = "https://updates.szymonjankiewicz.com/languages/index.json";
+    fn github_allowed(u: &reqwest::Url) -> bool {
         u.scheme() == "https"
             && u.host_str().is_some_and(|h| h == "github.com" || h.ends_with(".githubusercontent.com"))
     }
     let parsed = reqwest::Url::parse(&url).map_err(|e| format!("invalid url: {e}"))?;
-    if !host_allowed(&parsed) {
+    let catalogue = parsed.as_str() == LANGUAGE_CATALOG;
+    if !catalogue && !github_allowed(&parsed) {
         return Err(format!("market_fetch will not fetch from {}", parsed.host_str().unwrap_or("that host")));
     }
     // Hive #21: an official download must stay official on every hop, or the
@@ -292,11 +293,13 @@ async fn market_fetch(
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() > 6 {
+            if catalogue {
+                attempt.error("language catalogue must not redirect")
+            } else if attempt.previous().len() > 6 {
                 attempt.error("too many redirects")
             } else if official.as_ref().is_some_and(|start| !official_redirect_ok(start, attempt.url())) {
                 attempt.error("redirect leaves the official release")
-            } else if host_allowed(attempt.url()) {
+            } else if github_allowed(attempt.url()) {
                 attempt.follow()
             } else {
                 attempt.stop()

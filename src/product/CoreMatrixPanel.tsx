@@ -514,7 +514,7 @@ function PluginDetail({ row, activeIds, snapshot, guide, author, busy, official,
         <div className="core-plugin-detail-actions">
           <CoreSwitch checked={row.state === "active"} label={t("Enable {name}", { name: row.source === "core" ? t(row.name) : row.name })} onChange={onToggle} disabled={busy} />
           {onReload && <button type="button" className="core-button core-reload-button" onClick={onReload} disabled={busy}><RotateCw size={14} aria-hidden="true" />{t("Reload")}</button>}
-          {onRemove && <button type="button" className="core-button" onClick={onRemove} disabled={busy}>{t("Remove")}</button>}
+          {onRemove && <button type="button" className="core-button core-button-danger" onClick={onRemove} disabled={busy}>{t("Remove")}</button>}
         </div>
       </div>
 

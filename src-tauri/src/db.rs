@@ -1927,6 +1927,7 @@ pub fn index_content(object_id: &str, content: &str) -> Vec<ContentIndexEntry> {
     const MAX_ENTRIES: usize = 2000;
     let mut entries = Vec::new();
 
+    let mut in_fence = false;
     for (line_number, block) in content_blocks(content).iter().enumerate() {
         if entries.len() >= MAX_ENTRIES {
             break;
@@ -1975,8 +1976,19 @@ pub fn index_content(object_id: &str, content: &str) -> Vec<ContentIndexEntry> {
             push(&mut entries, "heading", &line[hashes + 1..], Some(hashes as i64), None);
         }
 
+        // Match the editor's opening fence and require a bare closing fence.
+        if in_fence {
+            if line == "```" {
+                in_fence = false;
+            }
+        } else if line.strip_prefix("```").is_some_and(|language| {
+            language.trim().bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'+' | b'-'))
+        }) {
+            in_fence = true;
+        }
+
         // Task: "- [ ] text" or "- [x] text".
-        if !structural_task {
+        if !structural_task && !in_fence && !matches!(block.node.as_str(), "codeBlock" | "code_block") {
             for marker in ["- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "* [X] "] {
                 if let Some(rest) = line.strip_prefix(marker) {
                     let checked = marker.contains('x') || marker.contains('X');
@@ -3769,8 +3781,24 @@ pub fn query_objects(
 /// Move an object into a new container: removes existing kind='in' relations
 /// from this object and (if new_parent_id given) creates a new one. None = root.
 pub fn move_object(conn: &Connection, id: &str, new_parent_id: Option<&str>) -> Result<()> {
+    let transaction = conn.unchecked_transaction()?;
+    if let Some(parent) = new_parent_id {
+        let valid: bool = transaction.query_row(
+            "WITH RECURSIVE descendants(id) AS (
+                SELECT ?1 UNION SELECT r.from_id FROM relations r
+                JOIN descendants d ON r.to_id = d.id WHERE r.kind = 'in'
+            )
+            SELECT EXISTS (SELECT 1 FROM objects WHERE id = ?2 AND trashed_at IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM descendants WHERE id = ?2)",
+            params![id, parent],
+            |row| row.get(0),
+        )?;
+        if !valid {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+    }
     let old_relations: Vec<(String, String, String)> = {
-        let mut stmt = conn.prepare(
+        let mut stmt = transaction.prepare(
             "SELECT from_id, to_id, kind FROM relations WHERE from_id = ?1 AND kind = 'in'",
         )?;
         let rows = stmt
@@ -3779,13 +3807,13 @@ pub fn move_object(conn: &Connection, id: &str, new_parent_id: Option<&str>) -> 
         rows
     };
     for (from_id, to_id, kind) in old_relations {
-        delete_relation_row(conn, &from_id, &to_id, &kind, now())?;
+        delete_relation_row(&transaction, &from_id, &to_id, &kind, now())?;
     }
-    mark_local_change(conn, id)?;
+    mark_local_change(&transaction, id)?;
     if let Some(pid) = new_parent_id {
-        create_relation(conn, id, pid, "in")?;
+        create_relation(&transaction, id, pid, "in")?;
     }
-    Ok(())
+    transaction.commit()
 }
 
 // ---------- Types ----------
@@ -4733,6 +4761,9 @@ mod tests {
             "# Plan tygodnia",
             "### Szczegóły",
             "- [ ] Napisać spec #praca",
+            "```md",
+            "- [ ] This is a code example",
+            "```",
             "- [x] Wysłać maila",
             "Zobacz [[Notatka źródłowa]] oraz [[Inna|etykieta]] i [[Trzecia#sekcja]].",
             "Tag na końcu #projekt/alfa",
@@ -4761,7 +4792,7 @@ mod tests {
         assert_eq!(of("tag"), vec!["praca", "projekt/alfa"]);
 
         // Line numbers are reported so a plugin can jump to the right place.
-        assert_eq!(entries.iter().find(|e| e.value == "projekt/alfa").unwrap().line, 5);
+        assert_eq!(entries.iter().find(|e| e.value == "projekt/alfa").unwrap().line, 8);
     }
 
     /// D13's projection has to agree with the note in BOTH storage dialects,
@@ -5605,6 +5636,11 @@ mod tests {
                 .len(),
             1
         );
+
+        assert!(move_object(&conn, &t.id, Some(&t.id)).is_err());
+        assert!(move_object(&conn, &b.id, Some(&t.id)).is_err());
+        assert!(move_object(&conn, &t.id, Some("missing")).is_err());
+        assert_eq!(get_object(&conn, &t.id).unwrap().unwrap().parent_id.as_deref(), Some(b.id.as_str()));
 
         // move to root removes all 'in' relations
         move_object(&conn, &t.id, None).unwrap();

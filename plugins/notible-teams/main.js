@@ -959,7 +959,7 @@ export default {
   manifest: {
     id: "notible.teams",
     name: "Notible Teams",
-    version: "0.1.4",
+    version: "0.1.5",
     apiVersion: "1.21",
     description: "Test version: share a project with a few people through the Notible Teams server. It is encrypted on your computer before it leaves.",
     author: "Notible",
@@ -981,7 +981,7 @@ export default {
     }));
     this._disposables.push(context.commands.register({
       id: "now",
-      name: t("Teams: synchronise now"),
+      get name() { return t("Teams: synchronise now"); },
       description: t("Send and receive changes to shared projects."),
       execute: () => teams.run(),
     }));

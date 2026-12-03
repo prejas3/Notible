@@ -142,14 +142,14 @@ export function CorePluginContainerPanel({
     {/* The tabs scroll on their own (wheel too) with a fade, never a bare
         scrollbar; Modules sits outside them, so it is never cut off (V-SURFACES-04). */}
     <div className="core-object-tabs" role="tablist" onWheel={(event) => { if (event.deltaY && !event.deltaX) event.currentTarget.scrollLeft += event.deltaY; }}>
-      {tabs.map(({ tab }) => <button
+      {tabs.map(({ pluginId, tab }) => <button
         key={tab.id}
         type="button"
         role="tab"
         aria-selected={tab.id === active?.tab.id}
         className={tab.id === active?.tab.id ? "is-active" : ""}
         onClick={() => selectTab(tab.id)}
-      >{t(tab.label)}</button>)}
+      >{coreHost.getPluginContext(pluginId)?.i18n.t(tab.label) ?? t(tab.label)}</button>)}
     </div>
       {showModulesButton && <>
         <button

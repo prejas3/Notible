@@ -2970,7 +2970,7 @@ export default {
   manifest: {
     id: "notible.sync.simple",
     name: "Notible Sync Simple",
-    version: "0.5.11",
+    version: "0.5.12",
     apiVersion: "1.26",
     description: "Keep this workspace the same on your own computers through Google Drive, without pairing them. The key is kept on your Drive, so anyone who can sign in to that Google account can read the workspace.",
     author: "Notible",
@@ -3010,7 +3010,7 @@ export default {
 
     this._disposables.push(context.commands.register({
       id: "now",
-      name: t("Simple Sync: sync now"),
+      get name() { return t("Simple Sync: sync now"); },
       description: t("Push this device's snapshot and take in the others."),
       execute: () => sync.run(),
     }));

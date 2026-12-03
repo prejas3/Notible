@@ -74,18 +74,20 @@ const tag = `${SIZE}-${THEME}`;
     const form = page.locator(".plugin-view-create-form");
     await form.waitFor();
     check(await page.evaluate(() => document.activeElement?.closest(".plugin-view-create-title") !== null), "quick add puts the cursor in Title");
+    await form.getByRole("button", { name: "More fields" }).click();
     check(/In progress/.test(await form.innerText()), "the column's status is filled in");
     const typeTrigger = await form.locator(".nb-control-trigger").first().evaluate((el) => getComputedStyle(el).backgroundColor);
     check(typeTrigger !== "rgb(36, 107, 232)" && typeTrigger !== "rgb(37, 99, 235)", `the pickers in the form look like fields, not blue buttons (${typeTrigger})`);
-    await page.keyboard.type("Write the brief", { delay: 15 });
-    await form.getByRole("button", { name: "Create and add another" }).click();
+    await form.getByRole("textbox", { name: "Title" }).fill("Write the brief");
+    await form.getByRole("textbox", { name: "Title" }).press("Enter");
     await page.waitForTimeout(700);
     const again = await page.evaluate(() => ({ open: Boolean(document.querySelector(".plugin-view-create-form")), value: document.querySelector(".plugin-view-create-title input")?.value, focused: document.activeElement?.closest(".plugin-view-create-title") !== null }));
-    check(again.open && again.value === "" && again.focused, `"Create and add another" keeps the form open, empty and focused ${JSON.stringify(again)}`);
+    check(again.open && again.value === "" && again.focused, `Enter keeps the form open, empty and focused ${JSON.stringify(again)}`);
     await page.keyboard.type("Book the room", { delay: 15 });
     await page.keyboard.press("Enter");
     await page.waitForTimeout(700);
-    check(await form.count() === 0, "Create closes the form");
+    await page.keyboard.press("Escape");
+    check(await form.count() === 0, "Escape closes the composer");
     check(await column("in-progress").locator(".plugin-view-kanban-card").count() === 2, "both tasks are in In progress");
     check(await page.locator(".plugin-view-meta-chip", { hasText: /^None$/ }).count() === 0, "no \"None\" priority chip on cards (T4)");
 
@@ -120,17 +122,17 @@ const tag = `${SIZE}-${THEME}`;
 
     // T2: "All statuses" shows all eleven; back to four.
     await page.locator(".plugin-view-more > button").click();
-    await page.locator(".plugin-view-more-menu button", { hasText: "Show all 11 statuses" }).click();
+    await page.locator(".plugin-view-more-menu button", { hasText: "Show all statuses" }).click();
     await page.waitForTimeout(800);
     const allCols = await page.locator(".plugin-view-kanban-col .plugin-view-kanban-count").allTextContents();
-    check(allCols.length >= 1 && allCols.length < 11 && allCols.every((count) => Number(count) > 0), `with all 11 statuses only the columns in use show, no wall of empty ones (${allCols.join(", ")})`);
+    check(allCols.length >= 11 && allCols.some((count) => Number(count) === 0), `all configured columns remain available as drop targets (${allCols.join(", ")})`);
     await page.locator(".plugin-view-more > button").click();
-    await page.locator(".plugin-view-more-menu button", { hasText: "Show 4 statuses" }).click();
+    await page.locator(".plugin-view-more-menu button", { hasText: "Show primary statuses" }).click();
     await page.waitForTimeout(800);
-    check(await page.locator(".plugin-view-kanban-col").count() === 4, "and Show 4 statuses goes back to four");
+    check(await page.locator(".plugin-view-kanban-col").count() === 4, "Show primary statuses returns to four columns");
     await shot("board");
 
-    // An older project (no statusSet) whose tasks are all done: its work is on screen, not past 8 empty columns.
+    // An older project (no statusSet) still exposes all its workflow columns.
     await page.evaluate(async () => {
       const invoke = window.__TAURI_INTERNALS__.invoke;
       const doc = JSON.stringify({ type: "doc", content: [{ type: "paragraph" }] });
@@ -147,7 +149,7 @@ const tag = `${SIZE}-${THEME}`;
       const visible = cards.filter((card) => { const r = card.getBoundingClientRect(); return r.right <= innerWidth && r.left >= 0; });
       return { columns: document.querySelectorAll(".plugin-view-kanban-col").length, cards: cards.length, visible: visible.length };
     });
-    check(legacy.cards === 5 && legacy.visible === 5 && legacy.columns === 1, `an older project's done tasks are on screen in their one column ${JSON.stringify(legacy)}`);
+    check(legacy.cards === 5 && legacy.columns >= 11, `an older project's tasks keep the full workflow available ${JSON.stringify(legacy)}`);
     await shot("board-older");
     await page.locator(".core-object-row", { hasText: "Office move" }).click();
     await board().waitFor({ timeout: 20000 });

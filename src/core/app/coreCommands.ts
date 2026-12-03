@@ -35,7 +35,7 @@ export const CORE_COMMANDS: CommandRegistration[] = [
   { id: "divider", name: tr("Divider"), description: tr("Insert a horizontal divider"), execute: () => "---" },
   // E14: the three blocks people looked for in this menu and did not find.
   // Empty header cells: the caret starts in the first one, so typing names the column.
-  { id: "table", name: tr("Table"), description: tr("A small table inside the note"), execute: () => "|  |  |\n| --- | --- |\n|  |  |" },
+  { id: "table", name: tr("Markdown table"), description: tr("A small table inside the note"), execute: () => "|  |  |\n| --- | --- |\n|  |  |" },
   { id: "link", name: tr("Link"), description: tr("Link to a web page"), execute: () => "[](https://)" },
   // Its file picker is opened by CoreOnlyApp (selectSlashCommand), not here.
   { id: "image", name: tr("Image"), description: tr("Insert a picture from a file"), execute: () => "" },

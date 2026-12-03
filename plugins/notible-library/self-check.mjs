@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import plugin, { LIBRARY_TYPE, ITEM_TYPE, KINDS, STATUSES, clampRating, stars, filterItems, defaultLibraryForPicker, migrateLooseItems, normalizeIsbn, mergeEmptyFields, searchOpenLibrary, loadOpenLibraryChoice } from "./main.js";
-assert.equal(plugin.manifest.version,"0.3.0");
+assert.equal(plugin.manifest.version,"0.3.1");
 assert.equal(plugin.manifest.apiVersion,"1.28");
 assert.equal(LIBRARY_TYPE,"notible.library.library");
 assert.equal(ITEM_TYPE,"notible.library.item");

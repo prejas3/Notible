@@ -259,6 +259,39 @@ async function run() {
       }
     }
 
+    await newNote("Structure round trip");
+    await page.keyboard.insertText("```");
+    await page.keyboard.press("Enter");
+    await editor.locator("pre code").waitFor();
+    await page.keyboard.insertText("const n = 1;");
+    assert.match(await editor.locator("pre code").textContent(), /const n = 1;/);
+
+    await page.keyboard.press("Control+a");
+    await paste("\\```\n- [ ] Keep this task\nUse `inline code`.\n| Key | Value |\n| --- | --- |\n| A | B |");
+    const lastCell = editor.locator("td").last();
+    await lastCell.waitFor();
+    await lastCell.evaluate((cell) => getSelection().collapse(cell.firstChild, cell.firstChild.length));
+    await page.keyboard.insertText("|C");
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.insertText("second line");
+    assert.equal(await lastCell.locator("br").count(), 1);
+    await paste("## After the table\n- Follow up");
+    await editor.locator("h2", { hasText: "After the table" }).waitFor();
+    const assertStructure = async () => {
+      assert.equal(await editor.locator("p").first().textContent(), "```");
+      assert.equal(await editor.locator("li[data-task] .core-md-task-box").count(), 1);
+      assert.equal(await editor.locator("p code").textContent(), "inline code");
+      assert.equal(await editor.locator("td").count(), 2);
+      assert.equal(await lastCell.textContent(), "B|Csecond line");
+      assert.equal(await lastCell.locator("br").count(), 1);
+      assert.equal(await editor.locator("table + h2").textContent(), "After the table");
+    };
+    await assertStructure();
+    await page.locator(".core-object-row", { hasText: "Paste source" }).first().click();
+    await page.locator(".core-object-row", { hasText: "Structure round trip" }).first().click();
+    await editor.locator("table + h2").waitFor();
+    await assertStructure();
+
     await page.locator(".core-object-row", { hasText: "Paste source" }).first().click();
     await page.waitForFunction(() => document.querySelector(".core-title-input")?.value === "Paste source");
     assert.deepEqual(await outline(), source);

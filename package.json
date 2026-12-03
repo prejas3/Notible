@@ -2,7 +2,7 @@
   "name": "notible",
   "private": true,
   "license": "MIT",
-  "version": "0.98.0",
+  "version": "0.98.1",
   "type": "module",
   "scripts": {
     "dev:plugins": "vite --config vite.test-host.config.ts",

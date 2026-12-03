@@ -2,7 +2,14 @@
 // ponytail: pure CSV parser/serializer + column-state round-trip. No React.
 // Run: node --experimental-strip-types scripts/views-parity-check.mjs
 import assert from "node:assert/strict";
-import { parseDelimited, objectsToCsv, viewsFromObject, passesTypeFilter, monthGrid, VIEW_LAYOUTS } from "../plugins/builtin/views.ts";
+import { parseDelimited, objectsToCsv, viewsFromObject, passesTypeFilter, viewCreateDefaults, monthGrid, VIEW_LAYOUTS } from "../plugins/builtin/views.ts";
+
+const is = (field, value) => ({ kind: "condition", operator: "equals", field, value });
+assert.deepEqual(viewCreateDefaults({ kind: "group", combinator: "and", children: [
+  is("type", "issue"), is("due", "2026-12-03"), is("priority", "high"), is("priority", "low"),
+  { kind: "group", combinator: "and", children: [is("status", "review")] },
+  { kind: "group", combinator: "or", children: [is("status", "blocked"), is("status", "done")] },
+] }), { type: "issue", due: "2026-12-03", status: "review" });
 
 // parseDelimited
 {

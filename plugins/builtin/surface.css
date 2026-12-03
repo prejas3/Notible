@@ -53,7 +53,7 @@
 .cal-primary,
 .pp-primary,
 .plugin-view-load-row > button,
-.plugin-view-create-actions > button.btn-primary {
+.plugin-view-create-line > button.btn-primary {
   border: 1px solid var(--notible-accent);
   border-radius: 8px;
   padding: 8px 12px;

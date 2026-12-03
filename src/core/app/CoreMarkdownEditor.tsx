@@ -162,7 +162,7 @@ function looksLikeCode(text: string): boolean {
 }
 
 /** A checklist line. `\s*`, not `\s+`: see the checklist branch of renderCoreMarkdown. */
-const TASK_LINE = /^\t*- (?:\[ \]|\[[xX]\])\s*/u;
+const TASK_LINE = /^\t*[-*] (?:\[ \]|\[[xX]\])\s*/u;
 
 /** CCS/1 RULE: A pasted fence with no language gets the detected one (NO-127),
  * like a block typed into. A named fence, "```text" included, keeps its name. */
@@ -271,7 +271,24 @@ function isTableSeparatorRow(value: string) {
 }
 
 function tableCells(value: string) {
-  return value.trim().replace(/^\||\|$/gu, "").split("|").map((cell) => cell.trim());
+  const cells = [""];
+  for (const token of value.trim().slice(1, -1).match(/\\[\\|]|[\s\S]/gu) ?? []) {
+    if (token === "|") cells.push("");
+    else cells[cells.length - 1] += token.length === 2 ? token[1] : token;
+  }
+  return cells.map((cell) => cell.trim());
+}
+
+function encodeTableCell(value: string) {
+  return value.replaceAll("\\", "\\\\").replaceAll("|", "\\|").replaceAll("\n", "<br>");
+}
+
+function tableCellMarkdown(cell: Element) {
+  return encodeTableCell(nodeMarkdown(cell));
+}
+
+function tableCellHtml(cell: string) {
+  return caretHost(cell.split(/<br\s*\/?>/iu).map(inlineHtml).join("<br>"));
 }
 
 /** An image is `display: block`, and a block box sitting directly inside a
@@ -360,7 +377,7 @@ function tableCellOffsets(table: HTMLElement) {
     const rowCells = Array.from(row.children) as HTMLElement[];
     let at = lineStart + 2;
     for (const cell of rowCells) {
-      const length = nodeText(cell).length;
+      const length = tableCellMarkdown(cell).length;
       cells.push({ cell, start: at, length });
       at += length + 3;
     }
@@ -475,7 +492,7 @@ export function renderCoreMarkdown(value: string, options: { dashList?: boolean 
     if (TASK_LINE.test(line)) {
       const items: string[] = [];
       while (index < lines.length && TASK_LINE.test(lines[index] ?? "")) {
-        const item = /^(\t*)- \[([ xX])\][^\S\t]*(.*)$/u.exec(lines[index] ?? "");
+        const item = /^(\t*)[-*] \[([ xX])\][^\S\t]*(.*)$/u.exec(lines[index] ?? "");
         if (item) items.push(`<li data-task="true" data-checked="${item[2].toLowerCase() === "x"}"${indentAttribute(item[1])}><span class="core-md-task-box" contenteditable="false">${item[2].toLowerCase() === "x" ? "✓" : ""}</span>${inlineHtml(item[3]) || "&#8203;"}</li>`);
         index += 1;
       }
@@ -518,11 +535,12 @@ export function renderCoreMarkdown(value: string, options: { dashList?: boolean 
       while (index < lines.length && isTableRow(lines[index] ?? "") && !isTableSeparatorRow(lines[index + 1] ?? "")) {
         rows.push(tableCells(lines[index] ?? "")); index += 1;
       }
-      html.push(`<table><thead><tr>${header.map((cell) => `<th>${inlineHtml(cell)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((cell) => `<td>${inlineHtml(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
+      html.push(`<table><thead><tr>${header.map((cell) => `<th>${tableCellHtml(cell)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((cell) => `<td>${tableCellHtml(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
       continue;
     }
     // `[^1]: source or note` — a footnote definition, set small under the text.
-    html.push(FOOTNOTE_DEFINITION.test(line) ? `<p class="core-md-fndef">${linkFootnoteUrls(inlineHtmlWithImageLines(line))}${/\s$/u.test(line) ? "&#8203;" : ""}</p>` : `<p>${inlineHtmlWithImageLines(line)}</p>`);
+    const paragraph = line.startsWith("\\") && FENCE_LINE.test(line.slice(1).trim()) ? line.slice(1) : line;
+    html.push(FOOTNOTE_DEFINITION.test(line) ? `<p class="core-md-fndef">${linkFootnoteUrls(inlineHtmlWithImageLines(line))}${/\s$/u.test(line) ? "&#8203;" : ""}</p>` : `<p>${inlineHtmlWithImageLines(paragraph)}</p>`);
     index += 1;
   }
   return html.join("");
@@ -579,10 +597,16 @@ function listItemMarkdown(li: HTMLElement, index: number, ordered: boolean, star
 /** Markdown lines produced by one top-level block element, matching the
  * conversion `markdownFromCoreHtml` performs for the same element. Shared so
  * caret-offset math stays in exact sync with the text actually written. */
+const FENCE_LINE = /^```[ \t]*[\w+-]*[ \t]*$/u;
+
+function escapeFenceParagraph(line: string) {
+  return FENCE_LINE.test(line.trim()) ? "\\" + line : line;
+}
+
 function linesForElement(element: HTMLElement): string[] {
   const tag = element.tagName.toLowerCase();
   if (tag === "h1" || tag === "h2" || tag === "h3") return [`${"#".repeat(Number(tag.slice(1)))} ${nodeMarkdown(element)}`];
-  if (tag === "p") return [nodeMarkdown(element)];
+  if (tag === "p" || (tag === "div" && !element.dataset.coreBlock)) return [escapeFenceParagraph(nodeMarkdown(element))];
   if (tag === "blockquote") return nodeMarkdown(element).split(/\r?\n/u).map((line) => QUOTE_PREFIX + line);
   if (tag === "hr") return ["---"];
   if (tag === "img") return [`![${(element as HTMLImageElement).alt}](${collapseMediaReference(element.getAttribute("src") ?? "")})`];
@@ -590,7 +614,7 @@ function linesForElement(element: HTMLElement): string[] {
   if (tag === "ul") return Array.from(element.children).map((item, index) => listItemMarkdown(item as HTMLElement, index, false));
   if (tag === "ol") { const startAt = listStartAt(element); return Array.from(element.children).map((item, index) => listItemMarkdown(item as HTMLElement, index, true, startAt)); }
   if (tag === "table") {
-    const rows = Array.from(element.querySelectorAll("tr")).map((row) => Array.from(row.children).map((cell) => nodeText(cell)));
+    const rows = Array.from(element.querySelectorAll("tr")).map((row) => Array.from(row.children).map(tableCellMarkdown));
     if (!rows[0]) return [];
     return [
       `| ${rows[0].join(" | ")} |`,
@@ -620,7 +644,7 @@ export function markdownFromCoreHtml(root: HTMLElement) {
 function linesOfRootChild(node: ChildNode): string[] {
   if (node.nodeType === Node.TEXT_NODE) {
     const text = (node.textContent ?? "").replace(ZERO_WIDTH_SPACE, "").trim();
-    return text ? [text] : [];
+    return text ? [escapeFenceParagraph(text)] : [];
   }
   return node instanceof HTMLElement ? linesForElement(node) : [];
 }
@@ -735,11 +759,11 @@ export function markdownOffsetAt(root: HTMLElement, anchor: Node, anchorOffset: 
   }
   if (tag === "table") {
     const entry = tableCellOffsets(topChild).find(({ cell }) => cell === anchor || cell.contains(anchor));
-    return entry ? offset + entry.start + Math.min(entry.length, markdownOffsetWithin(entry.cell, anchor, anchorOffset)) : offset;
+    return entry ? offset + entry.start + Math.min(entry.length, encodeTableCell(nodeMarkdown(entry.cell).slice(0, markdownOffsetWithin(entry.cell, anchor, anchorOffset))).length) : offset;
   }
   if (tag === "pre" && topChild.querySelector("code")) {
     // The "```lang" line is in the Markdown but not on screen (E9).
-    offset += codeFenceLength(topChild) + markdownOffsetWithin(topChild, anchor, anchorOffset);
+    offset += codeFenceLength(topChild) + markdownOffsetWithin(topChild.querySelector("code")!, anchor, anchorOffset);
     return offset;
   }
   offset += markdownOffsetWithin(topChild, anchor, anchorOffset);
@@ -924,7 +948,7 @@ function placeCaretAtMarkdownOffsetWithinElement(element: HTMLElement, targetOff
       remaining -= length;
       return false;
     }
-    const delimiter = MARK_DELIMITERS[node.tagName.toLowerCase()] ?? "";
+    const delimiter = node.parentElement?.matches("pre") ? "" : MARK_DELIMITERS[node.tagName.toLowerCase()] ?? "";
     if (delimiter) {
       const opening = markdownOpenOf(node);
       if (remaining < opening.length) { placeSelection(node, 0); return true; }
@@ -980,8 +1004,14 @@ export function placeCaretAtMarkdownOffset(root: HTMLElement | null, markdownOff
         // The last cell that starts at or before the offset holds the caret.
         const entry = tableCellOffsets(child).filter(({ start }) => start <= remaining).pop();
         if (!entry) { placeSelection(child, 0); return; }
-        if (entry.cell.textContent) placeCaretAtMarkdownOffsetWithinElement(entry.cell, Math.min(entry.length, remaining - entry.start));
-        else placeSelection(entry.cell, 0);
+        let local = 0;
+        let width = remaining - entry.start;
+        const text = nodeMarkdown(entry.cell);
+        while (local < text.length && width > 0) {
+          width -= encodeTableCell(text[local]).length;
+          local += 1;
+        }
+        placeCaretAtMarkdownOffsetWithinElement(entry.cell, local);
         return;
       }
       // A code block's "```lang" line is in the Markdown but not on screen (E9).
@@ -2213,10 +2243,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
         }
         const text = normalizeBulletLines(plainText);
         const pastedHtml = event.clipboardData?.getData("text/html") ?? "";
-        // In a table cell everything goes in as text through the browser, the
-        // one path that works there: the Markdown-splicing branches below
-        // measure a cell's position wrongly and cut the table at its header
-        // row. A Markdown table cell is one line, so line breaks become spaces.
+        let tableAfterPaste: HTMLTableElement | null = null;
         if (!wholeNote && root && selection && selection.rangeCount > 0) {
           const start = selection.getRangeAt(0).startContainer;
           // A Columns/Calendar line is measured just as wrongly (the paste
@@ -2229,8 +2256,11 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
             const inline = LINK_URL.test(url)
               ? `[${linkLabel(selected || (pastedHtml ? new DOMParser().parseFromString(pastedHtml, "text/html").querySelector("a")?.textContent ?? "" : ""), url)}](${url})`
               : (htmlLine ?? text);
-            document.execCommand("insertText", false, inline.replace(/\s*\n\s*/gu, " ").trim());
-            return;
+            tableAfterPaste = cell.closest("table");
+            if (!tableAfterPaste || !inline.trim().includes("\n")) {
+              document.execCommand("insertText", false, inline.replace(/\s*\n\s*/gu, " ").trim());
+              return;
+            }
           }
         }
         // A pasted address becomes a link, inline: over selected text that text
@@ -2263,7 +2293,11 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
         const fenced = markdownBlocks ?? htmlMarkdown ?? table ?? code ?? (text.includes("\n") ? text : null);
         const pasted = fenced === null ? null : labelBareFences(fenced);
         if (pasted !== null && root && selection && selection.rangeCount > 0) {
-          const range = selection.getRangeAt(0);
+          const range = selection.getRangeAt(0).cloneRange();
+          if (tableAfterPaste?.parentNode === root) {
+            range.setStartAfter(tableAfterPaste);
+            range.collapse(true);
+          }
           if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return;
           const children = Array.from(root.childNodes);
           const lines = children.map(linesOfRootChild);
@@ -2304,7 +2338,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
           };
           const before = side(true).replace(/ $/u, " ");
           const after = side(false);
-          const separate = markdownBlocks !== null || table !== null || code !== null ||
+          const separate = tableAfterPaste !== null || markdownBlocks !== null || table !== null || code !== null ||
             (htmlMarkdown !== null && (htmlMarkdown.includes("\n") || markdownBlocksFromPaste(htmlMarkdown, dashList, false) !== null ||
               /^(?:\d+\.|-) +\S/u.test(htmlMarkdown)));
           const leading = separate && before && !before.endsWith("\n") ? "\n" : "";
@@ -2524,6 +2558,22 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
             // wrote a whole page inside one without noticing.
             const caretRange = selection.getRangeAt(0);
             const anchorElement = caretRange.startContainer instanceof Element ? caretRange.startContainer : caretRange.startContainer.parentElement;
+            const paragraph = anchorElement?.closest("p, div");
+            const fenceTarget = paragraph?.parentNode === root ? paragraph :
+              caretRange.startContainer.parentNode === root && caretRange.startContainer instanceof Text ? caretRange.startContainer : null;
+            if (!event.nativeEvent.isComposing && fenceTarget && (fenceTarget.textContent ?? "").replace(ZERO_WIDTH_SPACE, "").trim() === "```") {
+              event.preventDefault();
+              noteTypingEdit();
+              const template = document.createElement("template");
+              template.innerHTML = renderCoreMarkdown("```\n\n```");
+              const block = template.content.firstElementChild!;
+              fenceTarget.replaceWith(block);
+              placeSelection(block.querySelector("code")!, 0);
+              const next = markdownFromCoreHtml(root);
+              lastValue.current = next;
+              onChange(next, editorCaretOffset(root));
+              return;
+            }
             const quote = anchorElement?.closest<HTMLElement>("blockquote");
             if (quote && root.contains(quote)) {
               event.preventDefault();

@@ -5,6 +5,23 @@ export type ViewLayout = "gallery" | "list" | "table" | "kanban" | "calendar";
 export type PluginViewScope = { kind: "workspace" } | { kind: "container"; id: string } | { kind: "type"; type: string };
 export interface PluginViewCondition { kind: "condition"; id?: string; field: string; operator: string; value?: string; }
 export interface PluginViewQuery { kind: "group"; id?: string; combinator: "and" | "or"; children: Array<PluginViewCondition | PluginViewQuery>; }
+export function viewCreateDefaults(query: PluginViewQuery | undefined): Record<string, string> {
+  const values = new Map<string, Set<string>>();
+  function collect(group: PluginViewQuery | undefined) {
+    if (group?.combinator !== "and") return;
+    for (const child of group.children) {
+      if (child.kind === "group") collect(child);
+      else if (child.operator === "equals" && child.value && ["type", "status", "priority", "due"].includes(child.field)) {
+        const choices = values.get(child.field) ?? new Set<string>();
+        choices.add(child.value);
+        values.set(child.field, choices);
+      }
+    }
+  }
+  collect(query);
+  return Object.fromEntries([...values].filter(([, choices]) => choices.size === 1).map(([field, choices]) => [field, [...choices][0]]));
+}
+
 export interface PluginViewDefinition {
   id: string;
   name: string;

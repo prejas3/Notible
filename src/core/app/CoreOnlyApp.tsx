@@ -109,6 +109,8 @@ import { applyZoom, readZoom, stepZoom, ZOOM_STEPS } from "./zoom.ts";
 import { applyCodeLook, CODE_LINE_HEIGHTS, CODE_LOOK_DEFAULT, CODE_SIZES, CODE_TAB_SIZES, readCodeLook, type CodeLook } from "./codeLook.ts";
 import { NOTICE_SOUNDS, playNoticeSound, readNoticeSound, SOUND_KEY, type NoticeSound } from "./sounds.ts";
 import { matchesAllWords, snippetFor } from "./search-results.ts";
+import { CoreMovePicker } from "./CoreMovePicker.tsx";
+import { moveGroups } from "./move-targets.ts";
 import { expandSidebarTree, readSidebarTreeMode, saveSidebarTreeMode, type SidebarTreeMode } from "./sidebar-tree.ts";
 import { applyInstalledLocales, currentLocaleTag, readCoreLanguage, setCoreLanguage, tCore, translateForPlugin, tr, useCoreI18n, type CoreLanguage } from "./core-i18n.ts";
 import { CODE_FORMAT_COMMAND, CODE_FORMAT_COMMANDS, CORE_COMMANDS, CORE_COMMAND_REQUIRES, CORE_COMMAND_SOURCE, codeFormatCommandOffered, codeFormatInBody, objectMenuEntries, objectMenuMatches, pluginBlockInsertion } from "./coreCommands.ts";
@@ -618,7 +620,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   const navPluginViews = useMemo(() => pluginViews.filter((item) => item.registration.nav === true), [pluginViews]);
   // I18N (Hive #54): builtin titles are Core's own strings, so Core translates them.
   // An external plugin translates its own title (context.i18n); it never goes through t() here.
-  const shownTitle = (pluginId: string, title: string) => (builtinCatalog?.some((manifest) => manifest.id === pluginId) ? t(title) : title);
+  const shownTitle = (pluginId: string, title: string) => (coreHost.getPluginContext(pluginId)?.i18n.t(title) ?? t(title));
   /** Two plugins may register the same title; show the owner when they do. */
   const ambiguousPluginViewTitles = useMemo(() => {
     const counts = new Map<string, number>();
@@ -939,7 +941,10 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   const allCommands = useMemo(
     () => [
       ...CORE_COMMANDS
-        .filter((command) => { const needs = CORE_COMMAND_REQUIRES[command.id]; return !needs || snapshots.some((snapshot) => snapshot.pluginId === needs); })
+        .filter((command) => {
+          const needs = CORE_COMMAND_REQUIRES[command.id];
+          return command.id !== "columns" && (!needs || snapshots.some((snapshot) => snapshot.pluginId === needs));
+        })
         .map((command) => ({ pluginId: CORE_COMMAND_SOURCE, command })),
       ...CODE_FORMAT_COMMANDS.map((command) => ({ pluginId: CORE_COMMAND_SOURCE, command })),
       ...snapshots.flatMap((snapshot) => snapshot.commands.filter((command) => (command.creates && command.creates.slashMenu !== false) || command.insertsBlock).map((command) => ({ pluginId: snapshot.pluginId, command }))),
@@ -955,10 +960,12 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   const slashMatches = useMemo(() => {
     if (!slashMenuOpen || menuMode !== "command") return [];
     const needle = slashFilter.trim().toLocaleLowerCase();
-    // CODE-FORMAT (Hive #35): code block tools only inside a code block.
+    const anchor = window.getSelection()?.anchorNode;
+    const element = anchor instanceof Element ? anchor : anchor?.parentElement;
+    const insideCode = Boolean(element?.closest(".core-editor-content pre.core-code-block > code"));
     return allCommands
-      .filter(({ command }) => codeFormatCommandOffered(command.id, body, slashRange?.start ?? -1))
-      .filter(({ pluginId, command }) => !needle || command.name.toLocaleLowerCase().includes(needle) || t(command.name).toLocaleLowerCase().includes(needle) || command.id.toLocaleLowerCase().includes(needle) || pluginId.toLocaleLowerCase().includes(needle) || (command.description ?? "").toLocaleLowerCase().includes(needle))
+      .filter(({ command }) => !command.id.startsWith(CODE_FORMAT_COMMAND) || (insideCode && codeFormatCommandOffered(command.id, body, slashRange?.start ?? -1)))
+      .filter(({ pluginId, command }) => !needle || command.name.toLocaleLowerCase().includes(needle) || shownTitle(pluginId, command.name).toLocaleLowerCase().includes(needle) || command.id.toLocaleLowerCase().includes(needle) || pluginId.toLocaleLowerCase().includes(needle) || (command.description ?? "").toLocaleLowerCase().includes(needle))
       .slice(0, 40);
   }, [allCommands, body, menuMode, slashFilter, slashMenuOpen, slashRange, t]);
 
@@ -2558,9 +2565,16 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     }
   }
 
-  async function moveObjectTo(objectId: string, parentId: string | null) {
+  async function moveObjectTo(objectId: string, parentId: string | null, undoFrom?: string | null) {
     setBusy(true);
     try {
+      const current = await coreDataApi.objects.get(objectId);
+      if (!current || current.trashed_at || (undoFrom !== undefined && objectParentId(current) !== undoFrom)) {
+        showNotice(t("This item has changed. Open it again before moving it."));
+        return;
+      }
+      const previousParent = objectParentId(current);
+      if (previousParent === parentId) return;
       const updated = await coreDataApi.objects.move(objectId, parentId);
       setObjects((current) => current.map((item) => item.id === updated.id ? updated : item));
       // allObjects too: links and backlinks read it, and a save can bring new
@@ -2570,7 +2584,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       setMovePickerOpen(false);
       // Show where it went (N8).
       if (parentId) revealInSidebar([parentId]);
-      showNotice(parentId ? t("Moved.") : t("Moved to top level."));
+      if (undoFrom !== undefined) showNotice(t("Move undone."));
+      else showNotice(parentId ? t("Moved.") : t("Moved to top level."),
+        { label: t("Undo"), run: () => void moveObjectTo(objectId, previousParent, parentId) });
     } catch (value) {
       showError(value);
     } finally {
@@ -2696,11 +2712,16 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
 
   function descendantIdsOf(id: string): string[] {
     const ids: string[] = [];
+    const seen = new Set([id]);
     const stack = [id];
     while (stack.length > 0) {
       const current = stack.pop() as string;
       for (const candidate of objects) {
-        if (objectParentId(candidate) === current) { ids.push(candidate.id); stack.push(candidate.id); }
+        if (objectParentId(candidate) === current && !seen.has(candidate.id)) {
+          seen.add(candidate.id);
+          ids.push(candidate.id);
+          stack.push(candidate.id);
+        }
       }
     }
     return ids;
@@ -3315,11 +3336,18 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     ? (containerTypes.has(selected.type) ? selected : objects.find((object) => object.id === objectParentId(selected)) ?? null)
     : null;
   const createParentId = createTarget && !createAtTop ? createTarget.id : undefined;
-  // N7: notes are places too, but never the item itself or anything inside it.
-  const moveTargets = selected ? (() => {
-    const inside = new Set(descendantIdsOf(selected.id));
-    return objects.filter((candidate) => candidate.id !== selected.id && !inside.has(candidate.id));
-  })() : [];
+  const moveTargets = movePickerOpen && selected
+    ? moveGroups(objects, selected, containerTypes, t("Untitled note"), t("Top level"), currentLocaleTag())
+    : [];
+  const draggedRow = draggedRowId ? objects.find((object) => object.id === draggedRowId) : undefined;
+  const draggedDescendants = draggedRow ? new Set(descendantIdsOf(draggedRow.id)) : null;
+  function rowDropMode(target: PluginObject, position: number): "before" | "inside" | null {
+    if (!draggedRow || target.id === draggedRow.id || draggedDescendants?.has(target.id)) return null;
+    const siblings = objectParentId(draggedRow) === objectParentId(target) && categoryRank(draggedRow.type) === categoryRank(target.type);
+    const canMoveInside = containerTypes.has(target.type) && objectParentId(draggedRow) !== target.id;
+    if (canMoveInside && (!siblings || position >= 0.25)) return "inside";
+    return siblings ? "before" : null;
+  }
   const settingsMatches = matchSettings(query);
   // Plain call, not a hook: tens of sections, and it sits below early returns.
   const helpMatches = searchOpen ? searchHelp(HELP_SECTIONS, query) : [];
@@ -3332,21 +3360,35 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       style={{ paddingLeft: depth * 14 }}
       onContextMenu={(event) => { event.preventDefault(); setDeleteConfirm(null); setRowCreateMenuFor({ id: object.id, x: event.clientX, y: event.clientY }); }}
       draggable
-      onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; setDraggedRowId(object.id); }}
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("application/x-notible-sidebar-row", object.id);
+        setDraggedRowId(object.id);
+      }}
       onDragOver={(event) => {
-        if (!draggedRowId || draggedRowId === object.id || descendantIdsOf(draggedRowId).includes(object.id)) return;
-        event.preventDefault();
         const box = event.currentTarget.getBoundingClientRect();
-        setDragMode(event.clientY - box.top < box.height * 0.25 ? "before" : "inside");
+        const mode = rowDropMode(object, (event.clientY - box.top) / box.height);
+        if (!mode) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        setDragMode(mode);
         setDragOverRowId(object.id);
       }}
-      onDragLeave={() => setDragOverRowId((current) => current === object.id ? null : current)}
+      onDragLeave={(event) => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+          setDragOverRowId((current) => current === object.id ? null : current);
+        }
+      }}
       onDrop={(event) => {
+        const source = event.dataTransfer.getData("application/x-notible-sidebar-row");
+        if (!source || source !== draggedRowId) return;
         event.preventDefault();
+        const box = event.currentTarget.getBoundingClientRect();
+        const mode = rowDropMode(object, (event.clientY - box.top) / box.height);
         setDragOverRowId(null);
-        if (draggedRowId && dragMode === "inside") { if (objectParentId(objects.find((item) => item.id === draggedRowId) ?? object) !== object.id) void moveObjectTo(draggedRowId, object.id); }
-        else if (draggedRowId) void reorderRow(draggedRowId, object.id);
         setDraggedRowId(null);
+        if (mode === "inside") void moveObjectTo(source, object.id);
+        else if (mode === "before") void reorderRow(source, object.id);
       }}
       onDragEnd={() => { setDraggedRowId(null); setDragOverRowId(null); }}
     >
@@ -3559,11 +3601,14 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                 {/* Not on projects and workspaces: their tabs are the point, and "plain note editor" read as "lose my dashboard". */}{containerSlot && hasContainerSurface(selected.type, containerTypes, objectTabTypes) && selected.type !== "project" && selected.type !== "space" && <button type="button" className="core-icon-action core-action-tooltip" onClick={() => setUseLegacyContainer((current) => !current)} aria-label={useLegacyContainer ? t("Use table/board view") : t("Use plain note editor")}>{useLegacyContainer ? <Table2 size={15} /> : <FileText size={15} />}</button>}
                 {selected && objectParentId(selected) && <button type="button" className={selected.type === "project" ? "core-icon-action core-action-tooltip" : "core-button core-button-secondary core-note-action"} onClick={() => void goToParent()} disabled={busyVisible} aria-label={t("Back to parent")}><ArrowLeft size={15} aria-hidden="true" />{selected.type !== "project" && <span>{t("Back to parent")}</span>}</button>}
                 {propertiesSlot && !hasContainerSurface(selected.type, containerTypes, objectTabTypes) && <button type="button" className={`core-button core-button-secondary core-note-action core-properties-toggle${propertiesOpen ? " is-active" : ""}`} onClick={() => setPropertiesOpen((current) => !current)} aria-expanded={propertiesOpen} aria-controls="core-note-properties" aria-label={t("Properties")}><PanelRight size={15} aria-hidden="true" /><span>{t("Properties")}</span></button>}
-                <div className="core-move-wrap" ref={movePickerOpen ? movePickerRef : undefined}><button type="button" className="core-button core-button-secondary core-note-action" onClick={() => setMovePickerOpen((current) => !current)} aria-expanded={movePickerOpen} aria-label={t("Move to…")}><FolderPlus size={15} aria-hidden="true" /><span>{t("Move to…")}</span></button>{movePickerOpen && selected && <div className="core-create-menu core-move-menu" role="menu">
-                {moveTargets.length === 0 && !objectParentId(selected) && <p className="core-menu-empty">{t("Nothing to move it into yet. Create a folder first.")}</p>}
-                {objectParentId(selected) && <button type="button" onClick={() => void moveObjectTo(selected.id, null)}><ArrowLeft size={15} /> {t("Top level")}</button>}
-                {moveTargets.map((candidate) => <button type="button" key={candidate.id} disabled={objectParentId(selected) === candidate.id} onClick={() => void moveObjectTo(selected.id, candidate.id)}>{iconForObjectType(candidate.type)} {candidate.title || t("Untitled note")}</button>)}
-              </div>}</div>
+                <div className="core-move-wrap" ref={movePickerOpen ? movePickerRef : undefined}><button type="button" className="core-button core-button-secondary core-note-action" onClick={() => setMovePickerOpen((current) => !current)} aria-expanded={movePickerOpen} aria-label={t("Move to…")}><FolderPlus size={15} aria-hidden="true" /><span>{t("Move to…")}</span></button>{movePickerOpen && selected && <CoreMovePicker
+                  groups={moveTargets} topLevel={Boolean(objectParentId(selected))} icon={iconForObjectType}
+                  onPick={(destination) => void moveObjectTo(selected.id, destination)}
+                  onClose={() => {
+                    movePickerRef.current?.querySelector("button")?.focus();
+                    setMovePickerOpen(false);
+                  }}
+                />}</div>
                 {/* CCS/1 RULE:PROJECT-ACTIONS-LABELLED Projects label Move to… and Download like every other row; the 520px container query folds the labels (NO-124). */}<button type="button" className="core-button core-button-secondary core-note-action" onClick={() => exportSelectedAsMarkdown()} aria-label={t("Download as Markdown (.md)")}><Download size={15} aria-hidden="true" /><span>{t("Download")}</span></button>
                 <button type="button" className="core-icon-action core-action-tooltip" onClick={() => void removeNote()} aria-label={t("Move to trash")}><Trash2 size={15} /></button>
                 <PluginSlot name="editor.toolbar" objectId={selected?.id} inline />{focusModeAvailable && <button type="button" className="core-icon-action core-action-tooltip core-focus-keep" onClick={toggleFocusMode} aria-label={t(focusMode ? "Exit focus mode" : "Focus mode")}>{focusMode ? <Maximize2 size={15} /> : <Minimize2 size={15} />}</button>}</div></div>
@@ -3680,7 +3725,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                         // pointer must keep the first item selected (E13).
                         onMouseMove={() => { if (index !== slashActiveIndex) setSlashActiveIndex(index); }}
                       >
-                        <div><strong>{pluginId === CORE_COMMAND_SOURCE ? t(command.name) : command.name}</strong><small>{command.description ? t(command.description) : ""}</small></div>
+                        <div><strong>{shownTitle(pluginId, command.name)}</strong><small>{command.description ? shownTitle(pluginId, command.description) : ""}</small></div>
                       </button>
                     ))}
                   </div>

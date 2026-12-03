@@ -1,5 +1,28 @@
 # Notible release notes
 
+## 0.98.1
+
+Core 0.98.1 · plugin API 1.28 · MCP server 1.4.0 · official plugins: Graph 0.11.8, Habits 0.9.3, Library 0.3.1, Note schemas 0.2.2, Sync 0.4.11, Sync Simple 0.5.12, Tables 0.7.2, Teams 0.1.5.
+
+### Improved
+
+- **Move to… with search and Undo:** **Move to…** has a search field and lists projects, folders and other places in their own groups, with the path of each one, so places with the same name are easy to tell apart. After a move, the notice offers **Undo**. If the item was changed or moved somewhere else in the meantime, Notible asks you to open it again instead of moving it.
+- **Dragging in the sidebar:** drop a row onto a project or folder to move it inside, or next to an item of the same kind in the same place to change the order. A row that cannot take the drop no longer shows a drop marker, and an item can never be dropped inside itself.
+- **Shorter New item forms in project views:** the **+ New** form shows the title and the main fields, with the rest under **More fields**. A new item takes the status, priority, type or due date the view is filtered on, so it appears where you made it.
+- **Project views:** Kanban shows every column of the workflow, empty ones included, with **In review** before **Done**; **Show all statuses** and **Show primary statuses** switch between the full and the short set. The calendar marks today. A timeline with a few close dates opens on a readable range instead of stretching one day across the screen, and its legend also shows To do, In review and Issue.
+- **Automations:** **New automation** starts as a switched-off draft with no actions, so nothing runs until you have set it up. Deleting a rule asks first.
+- **The / menu:** code block tools appear only when the cursor is in a code block, the Columns block is no longer offered there, the small note table is called **Markdown table** and the Tables plugin's **Insert data table** puts a data table in the note.
+- **Language switch:** plugin names, views, tabs and commands follow a language change at once, without restarting Notible.
+
+### Fixed
+
+- **Notes keep their structure when saved and opened again:** a line holding only ` ``` ` stays a line of text and no longer swallows the rest of the note as code; typing ` ``` ` on an empty line and pressing Enter starts a code block. A `|` or a line break inside a table cell stays in that cell. Checklists written with `*` stay checklists, and `inline code` is shown as code and kept. Lines inside a code block are no longer picked up as tasks or tags.
+- Pasting several lines into a table cell places them below the table instead of squeezing them into one cell.
+- Date fields accept 2026-12-03, 3.12.2026 and 12/3/2026 in every language. In a Tables number column, a number that cannot be read stays in the cell with **Enter a valid number.**, so you can correct it.
+- On a short window the sidebar keeps about six rows of the notes tree; the list of plugin views gives way first and scrolls on its own.
+- Tag suggestions in Properties open above or below the field so they are never cut off; Habits names its button **Remove habit**; finance entries show their title and kind apart; the **Remove** button for a plugin is marked as a destructive action.
+- Checking for language packs no longer leaves a failed request behind when the optional catalogue is missing.
+
 ## 0.98.0
 
 Core 0.98.0 · plugin API 1.28 · MCP server 1.4.0.

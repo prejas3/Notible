@@ -210,6 +210,15 @@ export function computeFinanceSummary(
   };
 }
 
+export function formatFinanceAmount(value: number, currency: string, locale: string): string {
+  const options = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+  if (/^[A-Z]{3}$/u.test(currency)) {
+    return new Intl.NumberFormat(locale, { ...options, style: "currency", currency, currencyDisplay: "code" }).format(value);
+  }
+  const amount = new Intl.NumberFormat(locale, options).format(value);
+  return currency ? `${amount} ${currency}` : amount;
+}
+
 export const FINANCE_HEADERS = ["record_type", "title", "kind", "amount", "currency", "date", "category", "vendor", "recurrence", "status", "person", "hours", "billable_rate", "cost_rate", "description", "billable"];
 
 export function financeRows(entries: PluginObject[], timeEntries: PluginObject[]): string[][] {

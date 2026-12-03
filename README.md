@@ -1,7 +1,7 @@
-# Notible 0.98.0
+# Notible 0.98.1
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-111827.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.98.0-2563eb.svg)](package.json)
+[![Version](https://img.shields.io/badge/version-0.98.1-2563eb.svg)](package.json)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078d4.svg)](https://szymonjankiewicz.com/p/notible)
 
 Notible is a local-first workspace for notes, projects, tasks, and structured knowledge. Its compact Core owns your data, navigation, search, and editing; a public plugin system adds boards, planning, automation, whiteboards, finance, calendars, themes, and more.

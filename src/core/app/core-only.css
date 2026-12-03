@@ -654,7 +654,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .core-backup-open-folder { margin: 12px 0; }
 .core-backup-row-actions { display: flex; flex: 0 0 auto; gap: 8px; }
 .core-button-danger { border-color: var(--core-danger); background: var(--core-surface); color: var(--core-danger); font-weight: 400; }
-.core-button-danger:hover { background: var(--core-danger); color: var(--core-on-accent); }
+.core-button.core-button-danger:hover:not(:disabled) { border-color: var(--core-danger); background: var(--core-danger); color: var(--core-on-accent); }
 .is-spinning { animation: core-spin 0.8s linear infinite; }
 @keyframes core-spin { to { transform: rotate(360deg); } }
 .core-restore-confirm { max-inline-size: min(100%, var(--core-measure)); margin-top: 16px; border: 1px solid var(--core-danger); border-radius: 8px; padding: 14px 16px; background: var(--core-bg); }
@@ -917,7 +917,7 @@ body { min-width: 0; }
   -webkit-backdrop-filter: var(--notible-sidebar-filter, none);
   backdrop-filter: var(--notible-sidebar-filter, none);
 }
-.core-sidebar-content { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; gap: inherit; overflow-y: auto; }
+.core-sidebar-content { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; gap: inherit; overflow: clip; }
 .core-brand { padding: 0 10px; }
 .core-brand-text { font-size: 23px; }
 .core-sidebar-actions { flex-wrap: nowrap; gap: 6px; padding: 0 4px; }
@@ -937,7 +937,15 @@ body { min-width: 0; }
 .core-row-delete-actions button { width: auto; border: 1px solid var(--core-border); border-radius: 6px; padding: 6px 10px; background: var(--core-raised); font-size: 12px; }
 .core-row-delete-actions .core-button-danger { border-color: var(--core-danger); background: var(--core-danger); color: var(--core-on-accent); }
 .core-move-wrap { position: relative; }
-.core-move-menu { top: calc(100% + 6px); right: 0; left: auto; max-height: 260px; overflow: auto; }
+.core-create-menu.core-move-menu { top: calc(100% + 6px); right: 0; left: auto; width: min(390px, calc(100vw - 32px)); min-width: 0; overflow-x: hidden; }
+.core-move-menu > input { box-sizing: border-box; width: 100%; margin-bottom: 4px; }
+.core-move-results { max-height: min(305px, 42vh); overflow: hidden auto; overscroll-behavior: contain; }
+.core-move-heading { padding: 8px 8px 3px; margin: 0; color: var(--core-muted); font-size: 11px; font-weight: 600; }
+.core-move-menu button[aria-selected="true"] { background: var(--core-selected-soft); color: var(--core-ink); }
+.core-move-menu button > span { display: grid; min-width: 0; gap: 2px; }
+.core-move-menu button strong, .core-move-menu button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-move-menu button strong { font-weight: 500; }
+.core-move-menu button small { color: var(--core-muted); font-size: 11px; }
 .core-create-button, .core-icon-action {
   display: inline-grid;
   place-items: center;
@@ -1047,9 +1055,14 @@ body { min-width: 0; }
 /* CCS/1 RULE:reserve a scrollport for navigation even with all plugin slots filled. */
 .core-sidebar-notes .core-search,
 .core-sidebar-notes .core-search-filters { flex: none; }
-.core-sidebar-note-scroll { flex: 1; min-block-size: 128px; overflow-y: auto; contain: size; padding: 0 2px; }
-.core-sidebar-tree-scroll { min-block-size: clamp(160px, 30dvh, 260px); }
-.core-sidebar-notes { min-block-size: min-content; }
+.core-sidebar-note-scroll { flex: 1; min-block-size: 0; overflow-y: auto; contain: size; padding: 0 2px; }
+/* CCS/1 RULE:SIDEBAR-TREE-FLOOR (NO-137) The tree keeps about six rows on a short
+   window; the plugin view list gives way first and scrolls in its own box above it.
+   The notes section must not shrink below the tree's floor (min 0 let the tree
+   overflow onto Sidebar widgets). */
+.core-sidebar-notes { min-block-size: auto; }
+.core-sidebar-tree-scroll { min-block-size: min(216px, 28dvh); }
+.core-sidebar-content > .core-nav { flex: 0 1 auto; min-block-size: 72px; max-block-size: 42%; overflow-y: auto; }
 .core-sidebar-note-scroll .core-object-row:focus-visible strong {
   white-space: normal;
   overflow-wrap: anywhere;

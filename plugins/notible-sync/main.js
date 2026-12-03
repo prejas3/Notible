@@ -2973,7 +2973,7 @@ export default {
   manifest: {
     id: "notible.sync",
     name: "Notible Sync",
-    version: "0.4.10",
+    version: "0.4.11",
     apiVersion: "1.26",
     description: "Keep this workspace the same on your own computers through your Google Drive. Everything is encrypted on your computer first, so neither Notible nor Google can read it.",
     author: "Notible",
@@ -3012,7 +3012,7 @@ export default {
 
     this._disposables.push(context.commands.register({
       id: "now",
-      name: t("Secure Sync: sync now"),
+      get name() { return t("Secure Sync: sync now"); },
       description: t("Push this device's snapshot and take in the others."),
       execute: () => sync.run(),
     }));

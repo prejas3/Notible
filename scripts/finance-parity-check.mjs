@@ -4,13 +4,15 @@
 import assert from "node:assert/strict";
 import {
   computeFinanceSummary, financeSummary, FINANCE_HEADERS, financeCsv, financeRows,
-  financeImportRow, financeCsvUnguard, crc32, xlsxBytes, bytesToBase64,
+  financeImportRow, financeCsvUnguard, crc32, xlsxBytes, bytesToBase64, formatFinanceAmount,
 } from "../plugins/builtin/finance.ts";
 import { parseDelimited } from "../plugins/builtin/views.ts";
 
 const entry = (props) => ({ id: Math.random().toString(36).slice(2), type: "financial_entry", title: "e", props: JSON.stringify(props) });
 const time = (props) => ({ id: Math.random().toString(36).slice(2), type: "time_entry", title: "t", props: JSON.stringify(props) });
 const alertKeys = (s) => s.alerts.map((a) => a.key);
+assert.equal(formatFinanceAmount(14500, "PLN", "en-GB").replace(/\s/gu, " "), "PLN 14,500.00");
+assert.equal(formatFinanceAmount(14500, "PLN", "pl-PL").replace(/\s/gu, " "), "14 500,00 PLN");
 
 // computeFinanceSummary
 {

@@ -6,6 +6,7 @@ import type { PluginContext, PluginObject, PluginType } from "../../packages/plu
 import "./surface.css";
 import "./properties-editor.css";
 import { Select, Combobox, DatePicker } from "../../src/core/ui/index.ts";
+import { PopoverLayer, usePopover } from "../../src/core/ui/anchorPopover.ts";
 import { DependencyList } from "./DependencyList.tsx";
 // Rendered inside another builtin surface, which supplies the provider.
 import { useT } from "./i18n.tsx";
@@ -90,6 +91,7 @@ function TagsField({ label, value, onChange, context, objectId }: { label: strin
   const suggestions = focused && draft.trim() && !dismissed
     ? pool.filter((tag) => !tags.includes(tag) && tag.toLowerCase().includes(draft.trim().toLowerCase()))
     : [];
+  const { anchorRef, panelRef, style, placement } = usePopover(suggestions.length > 0);
   const active = highlight >= 0 && highlight < suggestions.length ? suggestions[highlight] : "";
   function onKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
     if (event.key === "ArrowDown" && suggestions.length) {
@@ -119,6 +121,7 @@ function TagsField({ label, value, onChange, context, objectId }: { label: strin
         {tags.map((tag) => <span key={tag} className="properties-editor-tag" style={{ background: tagColor(tag) }}>{tag}<button type="button" aria-label={`Remove ${tag}`} onClick={() => onChange(tags.filter((existing) => existing !== tag))}>×</button></span>)}
         <span className="properties-editor-tag-input-wrap">
           <input
+            ref={(node) => { anchorRef.current = node; }}
             value={draft}
             placeholder={t("Add tag…")}
             onChange={(event) => { setDraft(event.target.value); setHighlight(-1); setDismissed(false); }}
@@ -127,11 +130,13 @@ function TagsField({ label, value, onChange, context, objectId }: { label: strin
             onBlur={() => { commit(draft); setFocused(false); }}
           />
           {suggestions.length > 0 && (
-            <div className="properties-editor-tag-suggest">
-              {suggestions.map((tag, index) => (
-                <button key={tag} type="button" className={index === highlight ? "active" : ""} onMouseDown={(event) => { event.preventDefault(); commit(tag); }}>{tag}</button>
-              ))}
-            </div>
+            <PopoverLayer>
+              <div ref={panelRef} style={style} className={`nb-popover nb-popover-${placement} properties-editor-tag-suggest`}>
+                {suggestions.map((tag, index) => (
+                  <button key={tag} type="button" className={index === highlight ? "active" : ""} onMouseDown={(event) => { event.preventDefault(); commit(tag); }}>{tag}</button>
+                ))}
+              </div>
+            </PopoverLayer>
           )}
         </span>
       </div>
@@ -226,7 +231,7 @@ function labelOf(value: string): string {
 // Shown open, above the fold, in this order when present. Everything else
 // (ids, reminders, recurrence, ...) is secondary and lives in the collapsed
 // "More properties" section below.
-const PRIMARY_FIELD_ORDER = ["status", "priority", "severity", "assignee", "due", "targetDate", "startDate"];
+const PRIMARY_FIELD_ORDER = ["amount", "status", "priority", "severity", "assignee", "due", "targetDate", "startDate"];
 
 /** The built-in General/Other split for a type that has never been
  * customized — same rule `PropertiesEditor` uses to render by default.

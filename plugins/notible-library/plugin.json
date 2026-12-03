@@ -1,7 +1,7 @@
 {
   "id": "notible.library",
   "name": "Library",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "apiVersion": "1.28",
   "minCoreVersion": "0.96.0",
   "entry": "main.js",

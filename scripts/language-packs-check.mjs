@@ -3,7 +3,24 @@ import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const { validateLanguageCatalog, repoFromInput, isValidRepo, isOfficialReleaseUrl } = await import(pathToFileURL(resolve(root, "src/core/app/marketSource.ts")).href);
+const { validateLanguageCatalog, fetchLanguageSources, LANGUAGE_CATALOG_URL, repoFromInput, isValidRepo, isOfficialReleaseUrl } = await import(pathToFileURL(resolve(root, "src/core/app/marketSource.ts")).href);
+
+const originalFetch = globalThis.fetch;
+let status = 404;
+try {
+  globalThis.fetch = () => assert.fail("desktop catalogue requests must use native fetch");
+  globalThis.window = { __TAURI_INTERNALS__: { invoke: async (command, args) => {
+    assert.equal(command, "market_fetch");
+    assert.equal(args.url, LANGUAGE_CATALOG_URL);
+    throw `${args.url} returned ${status}${status === 404 ? " Not Found" : ""}`;
+  } } };
+  assert.deepEqual(await fetchLanguageSources(), []);
+  status = 503;
+  await assert.rejects(() => fetchLanguageSources(), /503/u);
+} finally {
+  delete globalThis.window;
+  globalThis.fetch = originalFetch;
+}
 
 // --- catalogue ---------------------------------------------------------------
 const good = { schemaVersion: 1, generatedAt: "2026-09-21T00:00:00Z", languages: [

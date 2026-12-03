@@ -312,7 +312,7 @@ for (const dead of ["sameStatus", "dateProximity", "closeDate"]) {
 assert.ok(source.includes("context.views.register({"), "the graph's home is a registered view, not a modal");
 assert.ok(/context\.views\.register\(\{[\s\S]{0,240}mount:/.test(source), "a view without a mount renders nothing at all");
 assert.ok(/context\.views\.register\(\{[\s\S]{0,240}id: "surface"/.test(source), "the view id is slug-like and stable: it lands in the section string and a data attribute");
-assert.ok(/context\.views\.register\(\{[\s\S]{0,240}title: (?:t\()?"Graph"/.test(source), "the title is the nav label verbatim, so it stays short enough for the rail");
+assert.ok(/context\.views\.register\(\{[\s\S]{0,240}title: tr\("Graph"\)/.test(source), "the host translates the short nav label when it renders");
 // One surface, two homes. Two copies of it drift, and the half that drifts is
 // always the one nobody opened while working on the other.
 assert.equal((source.match(/mountSurface\(context, host/g) ?? []).length, 2, "the view and the modal mount the same implementation");

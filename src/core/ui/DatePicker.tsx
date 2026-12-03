@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { usePopover, PopoverLayer } from "./anchorPopover.ts";
 import { clampDate, formatDate, monthGrid, normaliseTime, parseDate, withTime } from "./logic.ts";
 import "./core-ui.css";
@@ -76,6 +76,8 @@ export function DatePicker({
   const panelStyle = { ...style, minWidth: Math.max(Number(style.minWidth) || 0, 240) };
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [text, setText] = useState(() => formatDate(model, locale));
+  const [invalid, setInvalid] = useState(false);
+  const errorId = useId();
   const [view, setView] = useState(() => {
     const base = datePart || todayIso();
     return { year: +base.slice(0, 4), month: +base.slice(5, 7) };
@@ -84,6 +86,7 @@ export function DatePicker({
 
   useEffect(() => {
     setText(formatDate(model, locale));
+    setInvalid(false);
     // A value set from outside (or a typed one, committed) shows its own month.
     if (datePart) setView({ year: +datePart.slice(0, 4), month: +datePart.slice(5, 7) });
   }, [model, locale, datePart]);
@@ -104,14 +107,17 @@ export function DatePicker({
   const commitText = () => {
     const parsed = parseDate(text.trim(), locale);
     if (parsed === null) {
-      setText(formatDate(model, locale)); // revert
+      setInvalid(true);
       return;
     }
+    setInvalid(false);
     if (parsed === "") {
       onChange("");
       return;
     }
-    onChange(withTime(clampDate(parsed, min, max), time ? timePart : ""));
+    const next = withTime(clampDate(parsed, min, max), time ? timePart : "");
+    setText(formatDate(next, locale));
+    if (next !== model) onChange(next);
   };
 
   const pickDay = (iso: string) => {
@@ -126,7 +132,10 @@ export function DatePicker({
       setOpen(false);
       return;
     }
-    onChange(withTime(clampDate(iso, min, max), time ? timePart : ""));
+    const next = withTime(clampDate(iso, min, max), time ? timePart : "");
+    setInvalid(false);
+    setText(formatDate(next, locale));
+    onChange(next);
     if (!time) setOpen(false);
   };
 
@@ -156,9 +165,12 @@ export function DatePicker({
         value={text}
         disabled={disabled}
         aria-label={ariaLabel}
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? errorId : undefined}
         placeholder={placeholder ?? (locale === "pl" ? "dd.mm.rrrr" : "yyyy-mm-dd")}
         onChange={(e) => {
           setText(e.target.value);
+          setInvalid(false);
           // The month follows a complete date as it is typed (R4 T10).
           const typed = parseDate(e.target.value.trim(), locale);
           if (typed) setView({ year: +typed.slice(0, 4), month: +typed.slice(5, 7) });
@@ -175,6 +187,7 @@ export function DatePicker({
           }
         }}
       />
+      {invalid && <span id={errorId} className="nb-datepicker-error" role="alert">{locale === "pl" ? "Wpisz poprawną datę." : "Enter a valid date."}</span>}
       {open && !disabled && (
         <PopoverLayer>
           <div ref={panelRef} className={`nb-popover nb-popover-${placement} nb-datepicker-panel`} style={panelStyle}>
@@ -229,13 +242,15 @@ export function DatePicker({
             )}
             </div>
             <div className="nb-dp-foot">
-              <button type="button" onClick={() => { onChange(""); setText(""); setOpen(false); }}>
+              <button type="button" onClick={() => { onChange(""); setText(""); setInvalid(false); setOpen(false); }}>
                 {locale === "pl" ? "Wyczyść" : "Clear"}
               </button>
               <button
                 type="button"
                 onClick={() => {
                   const t = clampDate(todayIso(), min, max);
+                  setInvalid(false);
+                  setText(formatDate(t, locale));
                   onChange(withTime(t, time ? timePart : ""));
                   setView({ year: +t.slice(0, 4), month: +t.slice(5, 7) });
                   if (!time) setOpen(false);

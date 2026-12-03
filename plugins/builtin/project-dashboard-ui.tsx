@@ -1,11 +1,11 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, DragEvent as ReactDragEvent, PointerEvent as ReactPointerEvent } from "react";
 import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import type { PluginContext, PluginObject, PluginType } from "../../packages/plugin-api/src/index.ts";
 import { ViewContent, dateLabel, selectOptions } from "./views-ui.tsx";
 import { shownStatuses } from "./task-statuses.ts";
 import { CalendarMonthView } from "./CalendarMonthView.tsx";
-import { financeSummary, financeCsv, financeRows, financeImportRow, FINANCE_HEADERS, xlsxBytes, bytesToBase64, type FinanceSummary, type FinanceAlert } from "./finance.ts";
+import { financeSummary, financeCsv, financeRows, financeImportRow, formatFinanceAmount, FINANCE_HEADERS, xlsxBytes, bytesToBase64, type FinanceSummary, type FinanceAlert } from "./finance.ts";
 import { parseDelimited } from "./views.ts";
 import { PropertiesEditor } from "./PropertiesEditor.tsx";
 import { cascadeDependents, dateRangeOf, depsOf, earliestStartFor, endKeyOf, isoDay, wouldCycle, type Dep, type DependencyKind } from "./ganttCascade.ts";
@@ -235,8 +235,26 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
   // what this chart always showed before the month-navigation toolbar
   // existed. Navigating months or jumping to Today overrides it with an
   // explicit `manualWindow`; "Fit" clears that override.
-  const fitRangeMin = min - pad;
-  const fitRangeSpan = span + pad * 2;
+  const shortRange = max - min <= (zoom === "day" ? 1 : 7) * DAY_MS;
+  const anchor = new Date(min);
+  anchor.setHours(0, 0, 0, 0);
+  const end = new Date(max);
+  end.setHours(0, 0, 0, 0);
+  if (shortRange && zoom === "month") {
+    anchor.setDate(1);
+    anchor.setMonth(anchor.getMonth() - 1);
+    end.setDate(1);
+    end.setMonth(end.getMonth() + 2);
+  } else if (shortRange && zoom === "week") {
+    anchor.setDate(anchor.getDate() - ((anchor.getDay() + 6) % 7) - 7);
+    end.setTime(anchor.getTime());
+    end.setDate(end.getDate() + 21);
+  } else if (shortRange) {
+    anchor.setDate(anchor.getDate() - 2);
+    end.setDate(end.getDate() + 3);
+  }
+  const fitRangeMin = shortRange ? anchor.getTime() : min - pad;
+  const fitRangeSpan = shortRange ? end.getTime() - fitRangeMin : span + pad * 2;
   const rangeMin = manualWindow ? manualWindow.start : fitRangeMin;
   const rangeSpan = manualWindow ? Math.max(manualWindow.end - manualWindow.start, DAY_MS) : fitRangeSpan;
   const pct = (t: number) => Math.min(Math.max(((t - rangeMin) / rangeSpan) * 100, 0), 100);
@@ -512,7 +530,14 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
         options={[{ value: "all", label: t("Dependencies: All") }, { value: "selected", label: t("Dependencies: Selected") }]}
       />
       <button type="button" className={manualWindow === null ? "active" : ""} onClick={() => setManualWindow(null)}>{t("Fit")}</button>
-      <span className="pd-gantt-key" aria-label={t("Colours")}><i className="pd-gantt-bar is-in-progress" />{t("In progress")}<i className="pd-gantt-bar is-blocked" />{t("Blocked")}<i className="pd-gantt-bar is-done" />{t("Done")}</span>
+      <span className="pd-gantt-key" aria-label={t("Colours")}>
+        <i className="pd-gantt-bar is-todo" />{t("To do")}
+        <i className="pd-gantt-bar is-in-progress" />{t("In progress")}
+        <i className="pd-gantt-bar is-review" />{t("In review")}
+        <i className="pd-gantt-bar is-blocked" />{t("Blocked")}
+        <i className="pd-gantt-bar is-done" />{t("Done")}
+        {dated.some(({ item }) => item.type === "issue") && <><i className="pd-gantt-bar pd-gantt-bar-issue" />{t("Issue")}</>}
+      </span>
     </div>
     {/* The dates on top, where the eye starts (R4 T13). Same inset as .pd-gantt-track-overlay
         so a 0-100% position here lands on the gridline it names. */}
@@ -531,7 +556,9 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
         const isDone = statusKey.includes("done");
         const isInProgress = statusKey.includes("progress") || statusKey.includes("doing");
         const isBlocked = statusKey.includes("blocked") || statusKey.includes("waiting");
-        const barStatusClass = (isDone ? " is-done" : isBlocked ? " is-blocked" : isInProgress ? " is-in-progress" : "") + (item.id === selectedId ? " is-selected" : "");
+        const isReview = /^(?:in[ -])?review$/u.test(statusKey);
+        const isTodo = /^to[ -]?do$/u.test(statusKey);
+        const barStatusClass = (isDone ? " is-done" : isBlocked ? " is-blocked" : isInProgress ? " is-in-progress" : isReview ? " is-review" : isTodo ? " is-todo" : "") + (item.id === selectedId ? " is-selected" : "");
         const isMilestone = item.type === "milestone";
         return <div
           className="pd-gantt-row"
@@ -684,6 +711,9 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
   const [entries, setEntries] = useState<PluginObject[]>([]);
   const [projectProps, setProjectProps] = useState<Record<string, unknown>>({});
   const [entryTitle, setEntryTitle] = useState("");
+  const [entryTitleInvalid, setEntryTitleInvalid] = useState(false);
+  const titleErrorId = useId();
+  const entryTitleRef = useRef<HTMLInputElement>(null);
   const [entryValues, setEntryValues] = useState<Record<string, unknown>>({});
   const [budgetDraft, setBudgetDraft] = useState({ baseCurrency: "", plannedBudget: "", approvedBudget: "", openingCash: "", budgetAlertThreshold: "80" });
   const [timeDraft, setTimeDraft] = useState({ title: "", person: "", date: "", hours: "", billableRate: "", costRate: "", billable: true });
@@ -964,7 +994,12 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
   }
 
   async function createEntry() {
-    if (!entryTitle.trim()) { setError("Title is required."); return; }
+    if (!entryTitle.trim()) {
+      setEntryTitleInvalid(true);
+      entryTitleRef.current?.focus();
+      return;
+    }
+    setEntryTitleInvalid(false);
     setError(""); setNotice("");
     try {
       await context.data.objects.create({ type: "financial_entry", title: entryTitle.trim(), parentId: containerId, props: JSON.stringify(entryValues) });
@@ -1215,7 +1250,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
         const cur = summary?.reportingCurrency ?? "";
         const unavailable = !!summary && !summary.monetaryTotalsAvailable;
         const money = (value: number | undefined) =>
-          unavailable ? "—" : `${Number(value ?? 0).toFixed(2)}${cur ? ` ${cur}` : ""}`;
+          unavailable ? "—" : formatFinanceAmount(value ?? 0, cur, pdLocale());
         const rows: Array<[string, string]> = [
           [t("Actual cost"), money(summary?.actualCost)],
           [t("Actual income"), money(summary?.actualIncome)],
@@ -1223,17 +1258,17 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
           [t("Billable revenue"), money(summary?.billableRevenue)],
           [t("Margin"), money(summary?.margin)],
           [t("Forecast at completion"), money(summary?.forecastAtCompletion)],
-          [t("Budget used %"), `${Number(summary?.budgetUsedPercent ?? 0).toFixed(2)}%`],
+          [t("Budget used %"), new Intl.NumberFormat(pdLocale(), { style: "percent", maximumFractionDigits: 2 }).format((summary?.budgetUsedPercent ?? 0) / 100)],
         ];
         // Nothing recorded yet: one sentence instead of seven zeros (V-SURFACES-06).
         const nothingYet = !summary || [summary.actualCost, summary.actualIncome, summary.timeCost, summary.billableRevenue].every((value) => !value);
         if (nothingYet) return <p className="pd-finance-empty">{t("No costs, income or time recorded yet. Set a budget below, or add a time entry or a cost to this project.")}</p>;
-        return <div className="pd-metrics">{rows.map(([label, value]) => <div key={label}><strong>{value}</strong><span>{label}</span></div>)}</div>;
+        return <div className="pd-metrics">{rows.map(([label, value]) => <div key={label}><strong title={value}>{value}</strong><span>{label}</span></div>)}</div>;
       })()}
       {summary && !summary.monetaryTotalsAvailable && summary.currencyBreakdown.length > 0 && (
         <div className="pd-finance-alerts" role="status">
           {summary.currencyBreakdown.map((b) => (
-            <span key={b.currency}>{t("{currency}: cost {cost}, income {income}", { currency: b.currency, cost: b.actualCost.toFixed(2), income: b.actualIncome.toFixed(2) })}</span>
+            <span key={b.currency}>{t("{currency}: cost {cost}, income {income}", { currency: b.currency, cost: formatFinanceAmount(b.actualCost, "", pdLocale()), income: formatFinanceAmount(b.actualIncome, "", pdLocale()) })}</span>
           ))}
         </div>
       )}
@@ -1251,7 +1286,11 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
       <div className="pd-card">
         <h3>{t("New financial entry")}</h3>
         <div className="pd-finance-entry-form">
-          <label>{t("Title")}<input value={entryTitle} onChange={(event) => setEntryTitle(event.target.value)} /></label>
+          <label>{t("Title")}<input ref={entryTitleRef} value={entryTitle} aria-invalid={entryTitleInvalid || undefined}
+            aria-describedby={entryTitleInvalid ? titleErrorId : undefined}
+            onChange={(event) => { setEntryTitle(event.target.value); setEntryTitleInvalid(false); }} />
+            {entryTitleInvalid && <small id={titleErrorId} className="pd-finance-field-error" role="alert">{t("Title is required.")}</small>}
+          </label>
         </div>
         <PropertiesEditor type={financeTypeDef} values={entryValues} onChange={setEntryValues} context={context} />
         <button type="button" className="pd-primary" onClick={() => void createEntry()}>{t("Add entry")}</button>
@@ -1293,7 +1332,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
 
       <div className="pd-card">
         <h3>{t("Entries")} · {entries.length}</h3>
-        {entries.length === 0 ? <p className="pd-muted">{t("No financial or time entries for this project yet.")}</p> : <div className="pd-record-list">{entries.map((entry) => <button type="button" key={entry.id} onClick={() => void host?.openObject(entry.id)}><strong>{entry.title || "Untitled"}</strong><small>{entry.type}</small></button>)}</div>}
+        {entries.length === 0 ? <p className="pd-muted">{t("No financial or time entries for this project yet.")}</p> : <div className="pd-record-list">{entries.map((entry) => <button type="button" key={entry.id} onClick={() => void host?.openObject(entry.id)}><strong>{entry.title || t("Untitled")}</strong><small>{entry.type === "financial_entry" ? t("Financial entry") : t("Time entry")}</small></button>)}</div>}
       </div>
     </div>}
   </section>;

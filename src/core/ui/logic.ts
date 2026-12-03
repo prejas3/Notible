@@ -3,7 +3,8 @@
  *  `scripts/ui-baseline-check.mjs` under `node --experimental-strip-types`. */
 
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(T\d{2}:\d{2})?$/;
-const PL = /^(\d{2})\.(\d{2})\.(\d{4})$/;
+const DOTTED = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/;
+const US = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
 
 function validYmd(y: number, m: number, d: number): boolean {
   if (m < 1 || m > 12 || d < 1 || d > 31) return false;
@@ -11,19 +12,17 @@ function validYmd(y: number, m: number, d: number): boolean {
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
-/** `"27.08.2026"` + `pl` → `"2026-08-27"`; ISO passthrough for other locales;
- *  `""` → `""`; anything unparseable → `null`. */
-export function parseDate(text: string, locale: string): string | null {
-  if (text === "") return "";
-  if (locale === "pl") {
-    const m = PL.exec(text.trim());
-    if (!m) return null;
-    const [, dd, mm, yyyy] = m;
-    return validYmd(+yyyy, +mm, +dd) ? `${yyyy}-${mm}-${dd}` : null;
-  }
-  const m = ISO.exec(text.trim());
-  if (!m) return null;
-  return validYmd(+m[1], +m[2], +m[3]) ? `${m[1]}-${m[2]}-${m[3]}` : null;
+/** Accept ISO, day.month.year and US month/day/year in every UI language. */
+export function parseDate(text: string, _locale: string): string | null {
+  const raw = text.trim();
+  if (!raw) return "";
+  const iso = ISO.exec(raw);
+  const dotted = DOTTED.exec(raw);
+  const us = US.exec(raw);
+  const parts = iso ? iso.slice(1, 4) : dotted ? [dotted[3], dotted[2], dotted[1]] : us ? [us[3], us[1], us[2]] : null;
+  if (!parts) return null;
+  const [year, month, day] = parts;
+  return validYmd(+year, +month, +day) ? `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}` : null;
 }
 
 /** ISO (optionally with `THH:mm`) → the locale's display form. Time is

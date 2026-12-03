@@ -15,6 +15,7 @@ assert.match(renderCoreMarkdown("**bold** and *italic*"), /<strong>bold<\/strong
 assert.match(renderCoreMarkdown("plain [[Wiki Link]] text"), /core-md-wikilink/, "wikilink parsing regressed after adding mark alternatives");
 
 // --- a tab stays a visible gap and stays "\t" as text
+assert.equal(inlineHtml("Use `a < b` and `**literal**`."), "Use <code>a &lt; b</code> and <code>**literal**</code>.");
 assert.equal(inlineHtml("a\tb"), 'a<span class="core-md-tab">\t</span>b', "a tab should render as a gap span");
 
 // --- hyperlinks: every character stays text (caret math), only web/mail URLs

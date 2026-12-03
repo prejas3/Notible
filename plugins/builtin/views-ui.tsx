@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { FileText, ListChecks, Bug, Folder, LayoutDashboard, BookText, BookCopy, BookMarked, PenLine, User, MapPin, Spline, GitBranch, CircleDashed, ChevronsUp, ChevronUp, Minus, ChevronDown, MoreHorizontal } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { FileText, ListChecks, Bug, Folder, LayoutDashboard, BookText, BookCopy, BookMarked, PenLine, User, MapPin, Spline, GitBranch, CircleDashed, ChevronsUp, ChevronUp, Minus, ChevronDown, MoreHorizontal, SlidersHorizontal, X } from "lucide-react";
 import "./surface.css";
 import "./views-ui.css";
 import type {
@@ -11,6 +11,7 @@ import type {
 import {
   VIEW_LAYOUTS,
   viewsFromObject,
+  viewCreateDefaults,
   passesTypeFilter,
   monthGrid,
   parseDelimited,
@@ -387,14 +388,14 @@ export function dateLabel(value: string): string {
   return formatDate(day, appLocale().startsWith("pl") ? "pl" : "en") || value;
 }
 
-function ViewsTable({ objects, view, statusOptions, priorityOptions, onOpenObject, onUpdateProp, onCreate, onPersistView }: {
+function ViewsTable({ objects, view, statusOptions, priorityOptions, onOpenObject, onUpdateProp, addRow, onPersistView }: {
   objects: PluginObject[];
   view: PluginViewDefinition;
   statusOptions: string[];
   priorityOptions: string[];
   onOpenObject: (id: string) => void;
   onUpdateProp: (id: string, key: string, value: string) => void;
-  onCreate: (type?: string) => void;
+  addRow?: (defaults: Record<string, string>) => ReactNode;
   onPersistView: (patch: Partial<PluginViewDefinition>) => void;
 }) {
   const t = useT();
@@ -458,10 +459,6 @@ function ViewsTable({ objects, view, statusOptions, priorityOptions, onOpenObjec
     },
   });
 
-  if (objects.length === 0) {
-    return <div className="plugin-view-empty"><p>{t("Nothing here yet.")}</p><button type="button" className="btn-primary" onClick={() => onCreate()}>{t("Add the first one")}</button></div>;
-  }
-
   return <div className="plugin-view-table-wrap" style={{ overflowX: "auto" }}>
     <table className="plugin-view-table" style={{ width: table.getCenterTotalSize(), minWidth: "100%" }}>
       <thead>
@@ -490,6 +487,7 @@ function ViewsTable({ objects, view, statusOptions, priorityOptions, onOpenObjec
         {table.getRowModel().rows.map((row) => <tr key={row.id}>
           {row.getVisibleCells().map((cell) => <td key={cell.id} style={{ width: cell.column.getSize() }}>{flexRender(cell.column.columnDef.cell ?? ((c) => c.getValue()), cell.getContext())}</td>)}
         </tr>)}
+        {addRow && <tr><td colSpan={table.getVisibleLeafColumns().length}>{addRow(Object.fromEntries(columnFilters.filter(({ id }) => id === "status" || id === "priority").map(({ id, value }) => [id, String(value)])))}</td></tr>}
       </tbody>
     </table>
   </div>;
@@ -622,7 +620,8 @@ export function ViewContent({
   typeIcons,
   onRename,
   onTrash,
-  creating,
+  addRow,
+  addColumnItem,
   onQuickCreate,
 }: {
   layout: ViewLayout;
@@ -635,16 +634,14 @@ export function ViewContent({
   priorityOptions: string[];
   onOpenObject: (id: string) => void;
   onUpdateProp: (id: string, key: string, value: string) => void;
-  /** `date` prefills the new-record form's due date (calendar: click an empty
-   * day); `status` prefills it for the Kanban column's own "+" button. */
   onCreate: (type?: string, date?: string, status?: string) => void;
   onPersistView?: (patch: Partial<PluginViewDefinition>) => void;
   /** Card/row menu: rename in place and move to trash (T4). */
   onRename?: (id: string, title: string) => void;
   onTrash?: (id: string) => void;
-  /** The quick-add form is open above: no "Nothing here yet" under it (T3). */
-  creating?: boolean;
-  /** Create a record without the form: the calendar's own "new task" box (T9). */
+  addRow?: (defaults: Record<string, string>) => ReactNode;
+  addColumnItem?: (column: string, header?: boolean) => ReactNode;
+  /** Create a record with the calendar day as its due date. */
   onQuickCreate?: (title: string, fields: Record<string, string>) => void;
 }) {
   const t = useT();
@@ -833,18 +830,17 @@ export function ViewContent({
     };
   }, [kanbanBoard]);
 
-  if (objects.length === 0 && (layout !== "kanban" || statusOptions.length > 6)) {
-    if (creating) return null;
+  if (objects.length === 0 && (layout === "gallery" || (!addRow && layout !== "kanban"))) {
     return <div className="plugin-view-empty"><p>{t("Nothing here yet.")}</p><button type="button" className="btn-primary" onClick={() => onCreate()}>{t("Add the first one")}</button></div>;
   }
 
   if (layout === "table") {
     if (!view || !onPersistView) return null;
-    return <ViewsTable objects={objects} view={view} statusOptions={statusOptions} priorityOptions={priorityOptions} onOpenObject={onOpenObject} onUpdateProp={onUpdateProp} onCreate={onCreate} onPersistView={onPersistView} />;
+    return <ViewsTable objects={objects} view={view} statusOptions={statusOptions} priorityOptions={priorityOptions} onOpenObject={onOpenObject} onUpdateProp={onUpdateProp} addRow={addRow} onPersistView={onPersistView} />;
   }
 
   // Shared by Kanban (columns) and List (collapsible groups): schema statuses
-  // that are in use, PLUS any status actually stored on a record that the
+  // that are in use, plus any status actually stored on a record that the
   // schema doesn't list (e.g. "Resolved" typed in Properties before it was
   // added to the type) — those used to collapse into "No status"; now each
   // gets its own group. Schema order first (the project's own lifecycle
@@ -861,16 +857,21 @@ export function ViewContent({
     const schemaCols = everyStatus ? statusOptions : statusOptions.filter((status) => seen.has(status.toLowerCase()));
     const extraCols = [...seen.values()].filter((label) => !schemaByLower.has(label.toLowerCase()));
     const hasUnstatused = objects.some((object) => !textProp(object, "status").trim());
-    const columns = [...schemaCols, ...extraCols, ...(hasUnstatused ? ["__none__"] : [])];
+    const columns = [...schemaCols, ...extraCols];
+    if (everyStatus) {
+      // Imported review states may be outside the built-in task schema.
+      const review = columns.findIndex((status) => /^(?:in[ -])?review$/iu.test(status));
+      const done = columns.findIndex((status) => status.toLowerCase() === "done");
+      if (done >= 0 && review > done) columns.splice(done, 0, ...columns.splice(review, 1));
+    }
+    if (hasUnstatused) columns.push("__none__");
     const grouped = new Map(columns.map((column) => [column, [] as PluginObject[]]));
     objects.forEach((object) => { grouped.get(colFor(textProp(object, "status")))?.push(object); });
     return { columns, grouped };
   };
 
   if (layout === "kanban") {
-    // Empty columns only on a short, simple workflow (a new project's four). With all 11 statuses a
-    // row of empty columns pushed the ones holding the work off screen (0.94.0).
-    const { columns, grouped } = groupByStatus(statusOptions.length <= 6);
+    const { columns, grouped } = groupByStatus(true);
     return <><div className="plugin-view-kanban" ref={setKanbanBoard}>{columns.map((column) => {
       const items = grouped.get(column) ?? [];
       const isDropTarget = dragId !== null && dropCol === column;
@@ -885,7 +886,7 @@ export function ViewContent({
           <span title={column.toLowerCase() === "triage" ? t("New work nobody has sorted yet") : undefined}>{column === "__none__" ? t("No status") : t(labelOf(column))}</span>
           <span className="plugin-view-kanban-count">{items.length}</span>
           <span className="plugin-view-kanban-head-actions">
-            <button type="button" className="plugin-view-kanban-head-btn" aria-label={t("Add to {column}", { column: column === "__none__" ? t("No status") : t(labelOf(column)) })} onClick={() => onCreate(undefined, undefined, column === "__none__" ? undefined : column)}>+</button>
+            {!isCollapsed && (addColumnItem?.(column, true) ?? <button type="button" className="plugin-view-kanban-head-btn" aria-label={t("Add to {column}", { column: column === "__none__" ? t("No status") : t(labelOf(column)) })} onClick={() => onCreate(undefined, undefined, column === "__none__" ? undefined : column)}>+</button>)}
             <span className="plugin-view-submenu">
               <button type="button" className="plugin-view-kanban-head-btn" aria-haspopup="true" aria-expanded={kanbanColMenu === column} onClick={() => setKanbanColMenu((current) => current === column ? null : column)}>…</button>
               {kanbanColMenu === column && <div className="plugin-view-submenu-panel" role="menu" style={{ left: "auto", right: 0, top: "100%", marginLeft: 0, marginTop: 3 }}>
@@ -913,6 +914,7 @@ export function ViewContent({
             {tags.length > 0 && <div className="plugin-view-kanban-tags">{tags.map((tag) => <span key={tag} className="plugin-view-tag" style={{ background: tagColor(tag) }}>{tag}</span>)}</div>}
           </article>;
         })}
+        {!isCollapsed && addColumnItem?.(column)}
       </section>;
     })}
       {dragId && dragPos && (() => {
@@ -963,7 +965,7 @@ export function ViewContent({
               onClick={() => { if (didDrag.current) { didDrag.current = false; return; } onOpenObject(object.id); }}>{object.title || t("Untitled")}</button>)}
             {calAdding === cell.iso && <input className="plugin-view-cal-new" autoFocus placeholder={t("New task…")} aria-label={t("New task on {date}", { date: dateLabel(cell.iso) })}
               onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setCalAdding(null); } if (event.key === "Enter") { const title = event.currentTarget.value.trim(); setCalAdding(null); if (title) onQuickCreate?.(title, { due: cell.iso }); } }}
-              onBlur={(event) => { const title = event.currentTarget.value.trim(); setCalAdding(null); if (title) onQuickCreate?.(title, { due: cell.iso }); }} />}
+              onBlur={() => setCalAdding(null)} />}
             {items.length > 3 && !expanded && <button type="button" className="plugin-view-cal-more" onClick={() => setCalExpanded(cell.iso)}>+{items.length - 3} {t("more")}</button>}
             {expanded && <button type="button" className="plugin-view-cal-more" onClick={() => setCalExpanded(null)}>{t("Show less")}</button>}
           </div>;
@@ -1041,9 +1043,12 @@ export function ViewContent({
         {!collapsed && items.map(listRow)}
       </section>;
     })}
+    {addRow?.({})}
     {cardMenuNode}
   </div>;
 }
+
+type ComposerPosition = { kind: "toolbar" | "row" } | { kind: "column"; column: string };
 
 function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }: Props) {
   const t = useT();
@@ -1077,7 +1082,12 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
   }, [context, initialContainerId]);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
-  const [newOpen, setNewOpen] = useState(false);
+  const [composer, setComposer] = useState<ComposerPosition | null>(null);
+  const composerRef = useRef<ComposerPosition | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const creatingRef = useRef(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [newType, setNewType] = useState("task");
   const [newTitle, setNewTitle] = useState("");
   const [newContent, setNewContent] = useState("");
@@ -1100,15 +1110,30 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
 
   const active = useMemo(() => views.find((view) => view.id === activeId) ?? views[0], [activeId, views]);
   const typeFilter = active?.typeFilter ?? "";
-  const newRecordLabel = createRecordLabel(typeFilter, t);
+  const queryDefaults = viewCreateDefaults(active?.query ?? active?.source?.query);
+  const defaultType = typeFilter || queryDefaults.type || (active?.source?.scope.kind === "type" ? active.source.scope.type : "task");
+  const newRecordLabel = createRecordLabel(defaultType, t);
 
-  function toggleNewRecord() {
-    if (!newOpen && typeFilter && newType !== typeFilter) {
-      setNewType(typeFilter);
-      setNewStatus("");
-      setNewPriority("");
-    }
-    setNewOpen(!newOpen);
+  function closeComposer(restoreFocus: boolean) {
+    composerRef.current = null;
+    setComposer(null);
+    if (restoreFocus) triggerRef.current?.focus();
+  }
+
+  useEffect(() => closeComposer(false), [active?.id, active?.layout, defaultType]);
+
+  function openComposer(position: ComposerPosition, overrides: Record<string, string> = {}) {
+    const defaults = { ...queryDefaults, ...overrides };
+    const statuses = shownStatuses(selectOptions(types, defaultType, "status"), containerProps, defaultType);
+    setNewType(defaultType);
+    setNewStatus(defaults.status ?? statuses[0] ?? "");
+    setNewPriority(defaults.priority ?? "");
+    setNewDue(defaults.due ?? "");
+    setNewTitle("");
+    setNewContent("");
+    setDetailsOpen(false);
+    composerRef.current = position;
+    setComposer(position);
   }
   // No typeFilter → this is the tasks board; read task's schema, not whatever
   // type happens to sort first in types.list() (that gave Kanban the wrong
@@ -1233,10 +1258,10 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
 
   async function quickCreate(title: string, fields: Record<string, string>) {
     if (!container) return;
-    const type = typeFilter || "task";
+    const type = defaultType;
     try {
-      const status = shownStatuses(selectOptions(types, type, "status"), containerProps, type)[0] ?? "";
-      const priority = selectOptions(types, type, "priority")[0] ?? "";
+      const status = queryDefaults.status ?? shownStatuses(selectOptions(types, type, "status"), containerProps, type)[0] ?? "";
+      const priority = queryDefaults.priority ?? "";
       await context.data.objects.create({ type, title, content: JSON.stringify({ type: "doc", content: [{ type: "paragraph" }] }), parentId: container.id, props: JSON.stringify({ status, priority, ...fields }) });
       await refreshRecords();
       host?.notifyChanged();
@@ -1281,26 +1306,30 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
 
   async function createRecord(event: FormEvent) {
     event.preventDefault();
-    if (!container || !newTitle.trim()) return;
-    // "Create and add another" keeps the form open for the next one (T3).
-    const again = ((event.nativeEvent as SubmitEvent).submitter as HTMLElement | null)?.dataset.again === "1";
+    if (!container || !newTitle.trim() || creatingRef.current) return;
+    const placement = composerRef.current;
+    creatingRef.current = true;
+    setCreating(true);
+    setError("");
     try {
-      const newStatusOptions = shownStatuses(selectOptions(types, newType, "status"), containerProps, newType);
-      const newPriorityOptions = selectOptions(types, newType, "priority");
-      const status = newStatus || newStatusOptions[0] || "";
       // Core validates `content` as JSON (require_json), so a plain textarea
       // string can't go through raw — wrap it in a ProseMirror doc, same shape
       // as core-data-api's createNote. Empty stays a single empty paragraph.
       const body = newContent.trim();
       const content = JSON.stringify({ type: "doc", content: [body ? { type: "paragraph", content: [{ type: "text", text: body }] } : { type: "paragraph" }] });
-      await context.data.objects.create({ type: newType, title: newTitle.trim(), content, parentId: container.id, props: JSON.stringify({ status, priority: newPriority || newPriorityOptions[0] || "", due: newDue }) });
-      setNewTitle(""); setNewContent("");
-      if (again) newTitleRef.current?.focus();
-      else { setNewDue(""); setNewStatus(""); setNewPriority(""); setNewOpen(false); }
+      await context.data.objects.create({ type: newType, title: newTitle.trim(), content, parentId: container.id, props: JSON.stringify({ status: newStatus, priority: newPriority, due: newDue }) });
+      if (composerRef.current === placement) {
+        setNewTitle("");
+        setNewContent("");
+        newTitleRef.current?.focus();
+      }
       await refreshRecords();
       host?.notifyChanged();
     } catch (value) {
       setError(value instanceof Error ? value.message : String(value));
+    } finally {
+      creatingRef.current = false;
+      setCreating(false);
     }
   }
 
@@ -1356,6 +1385,43 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
     return list;
   }, [objects, search, sortField, sortDir, active?.layout, priorityOptions]);
 
+  const createForm = composer && (() => {
+    const statuses = statusChoices(shownStatuses(selectOptions(types, newType, "status"), containerProps, newType), newStatus);
+    const priorities = statusChoices(selectOptions(types, newType, "priority"), newPriority);
+    return <form className={`plugin-view-create-form is-${composer.kind}`} aria-busy={creating}
+      onSubmit={(event) => void createRecord(event)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeComposer(true); }
+      }}>
+      <div className="plugin-view-create-line">
+        <label className="plugin-view-create-title">
+          <input ref={newTitleRef} autoFocus aria-label={t("Title")} placeholder={t("Title")} value={newTitle} onChange={(event) => setNewTitle(event.target.value)} />
+        </label>
+        <button type="button" className="plugin-view-create-icon" aria-label={t("More fields")} title={t("More fields")} aria-expanded={detailsOpen} onClick={() => setDetailsOpen(!detailsOpen)}><SlidersHorizontal size={15} aria-hidden="true" /></button>
+        <button type="submit" className="btn-primary" disabled={creating || !newTitle.trim()}>{t("Add")}</button>
+        <button type="button" className="plugin-view-create-icon" aria-label={t("Close")} title={t("Close")} onClick={() => closeComposer(true)}><X size={15} aria-hidden="true" /></button>
+      </div>
+      {detailsOpen && <div className="plugin-view-create-details">
+        {pickableTypes.length > 1 && <label>{t("Type")} <Select ariaLabel={t("Type")} value={newType} onChange={(next) => {
+          setNewType(next);
+          setNewStatus(shownStatuses(selectOptions(types, next, "status"), containerProps, next)[0] ?? "");
+          setNewPriority("");
+        }} options={pickableTypes.map((type) => ({ value: type.name, label: t(labelOf(type.name)) }))} /></label>}
+        {statuses.length > 0 && <label>{t("Status")} <Select ariaLabel={t("Status")} value={newStatus} onChange={setNewStatus} options={[{ value: "", label: t("No status") }, ...statuses.map((value) => ({ value, label: t(labelOf(value)) }))]} /></label>}
+        {priorities.length > 0 && <label>{t("Priority")} <Select ariaLabel={t("Priority")} value={newPriority} onChange={setNewPriority} options={[{ value: "", label: t("None") }, ...priorities.map((value) => ({ value, label: t(labelOf(value)) }))]} /></label>}
+        <label>{t("Due")} <DatePicker value={newDue} ariaLabel={t("Due")} placeholder={t("Choose a date")} onChange={setNewDue} /></label>
+        <label className="plugin-view-create-content">{t("Notes")} <textarea value={newContent} onChange={(event) => setNewContent(event.target.value)} rows={2} /></label>
+      </div>}
+    </form>;
+  })();
+
+  const addRow = (defaults: Record<string, string>) => composer?.kind === "row" ? createForm :
+    <button type="button" className="plugin-view-quick-add" onClick={() => openComposer({ kind: "row" }, defaults)}>+ {t("Add row")}</button>;
+  const addColumnItem = (column: string, header = false) => !header && composer?.kind === "column" && composer.column === column ? createForm :
+    <button type="button" className={header ? "plugin-view-kanban-head-btn" : "plugin-view-quick-add"}
+      aria-label={header ? t("Add to {column}", { column: column === "__none__" ? t("No status") : t(labelOf(column)) }) : undefined}
+      onClick={() => openComposer({ kind: "column", column }, { status: column === "__none__" ? "" : column })}>{header ? "+" : `+ ${t("Add")}`}</button>;
+
   return <article className="plugin-domain-view" data-plugin-view="notible.views">
     {!initialContainerId && <>
       <h2 className="settings-h2">{t("Views and Dashboards")}</h2>
@@ -1364,29 +1430,12 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
     {error && <div role="alert" className="plugin-view-error">{error}</div>}
     {container && <>
       <div className="plugin-view-tabs" role="tablist">{views.map((view) => <div key={view.id} className={`plugin-view-tab${view.id === active?.id ? " active" : ""}`} role="tab" aria-selected={view.id === active?.id} onClick={() => chooseView(view.id)}>{renamingId === view.id ? <input autoFocus value={renameValue} onChange={(event) => setRenameValue(event.target.value)} onBlur={() => { const name = renameValue.trim(); setRenamingId(null); if (name && name !== view.name) void persistViews(views.map((candidate) => candidate.id === view.id ? { ...candidate, name } : candidate)); }} onFocus={(event) => event.currentTarget.select()} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") setRenamingId(null); }} onClick={(event) => event.stopPropagation()} aria-label={t("View name")} /> : <button type="button" onDoubleClick={(event) => { event.stopPropagation(); setRenamingId(view.id); setRenameValue(view.name); }}>{viewLabel(view)} · {layoutLabel(view.layout)}</button>}{views.length > 1 && <button type="button" className="plugin-view-tab-delete" onClick={(event) => { event.stopPropagation(); if (view.id === active?.id && views.length > 1) chooseView(views.find((candidate) => candidate.id !== view.id)?.id ?? ""); setDeletedView({ view, index: views.indexOf(view) }); void persistViews(views.filter((candidate) => candidate.id !== view.id)); }} aria-label={t("Delete view {name}", { name: view.name })} title={t("Delete view")}>×</button>}</div>)}<button type="button" onClick={() => { const created = { id: queryId("view"), name: t("New view"), layout: "table" as const }; setActiveId(created.id); setRenamingId(created.id); setRenameValue(created.name); void persistViews([...views, created]); }}>+ {t("New view")}</button><button type="button" onClick={() => { if (!active) return; const copy = { ...active, id: queryId("view"), name: `${active.name} copy` }; setActiveId(copy.id); void persistViews([...views, copy]); }}>{t("Duplicate view")}</button></div>
-      <div className="plugin-view-toolbar">{!initialContainerId && <span className="plugin-view-picker"><Select ariaLabel={t("Source")} value={active?.dataSourceId ? `saved:${active.dataSourceId}` : active?.source?.scope.kind === "workspace" ? "workspace" : active?.source?.scope.kind === "type" ? `type:${active.source.scope.type}` : "current"} onChange={(value) => { if (!active) return; const source = value === "workspace" ? { version: 1 as const, scope: { kind: "workspace" as const } } : value.startsWith("type:") ? { version: 1 as const, scope: { kind: "type" as const, type: value.slice(5) } } : value.startsWith("saved:") ? undefined : { version: 1 as const, scope: { kind: "container" as const, id: container.id } }; void persistViews(views.map((view) => view.id === active.id ? { ...view, source, dataSourceId: value.startsWith("saved:") ? value.slice(6) : undefined } : view)); }} options={[{ value: "current", label: t("Current container") }, { value: "workspace", label: t("Entire workspace") }, ...types.map((type) => ({ value: `type:${type.name}`, label: t(labelOf(type.name)) })), ...dataSources.map((source) => ({ value: `saved:${source.id}`, label: source.name }))]} /></span>}<span className="plugin-view-picker plugin-view-labelled"><span className="plugin-view-sort-label">{t("Showing")}</span><Select ariaLabel={t("Showing")} value={typeFilter} placeholder={t("All types")} onChange={(next) => { if (!active) return; void persistViews(views.map((view) => view.id === active.id ? { ...view, typeFilter: next || undefined } : view)); }} options={[{ value: "", label: t("All types") }, ...pickableTypes.map((type) => ({ value: type.name, label: t(labelOf(type.name)) }))]} /></span><span className="plugin-view-layouts" title={t("Changes how this view shows its items")}>{VIEW_LAYOUTS.map((layout) => <button type="button" key={layout} className={active?.layout === layout ? "active" : ""} onClick={() => { if (!active) return; void persistViews(views.map((view) => view.id === active.id ? { ...view, layout } : view)); }}>{layoutLabel(layout)}</button>)}</span><input type="search" className="plugin-view-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("Search…")} aria-label={t("Search")} />{active?.layout !== "table" && <span className="plugin-view-sort"><span className="plugin-view-sort-label">{t("Sort")}</span><Select ariaLabel={t("Sort by")} value={sortField} placeholder={t("Sort")} onChange={(next) => setSort(next as SortField | "", next === "created_at" || next === "updated_at" ? "desc" : "asc")} options={[{ value: "", label: t("Manual") }, { value: "title", label: t("Title") }, { value: "created_at", label: t("Created") }, { value: "updated_at", label: t("Updated") }, { value: "due", label: t("Due date") }, { value: "priority", label: t("Priority") }]} />{sortField && <button type="button" className="plugin-view-sort-dir" aria-label={sortDir === "asc" ? t("Ascending") : t("Descending")} onClick={() => setSort(sortField, sortDir === "asc" ? "desc" : "asc")}>{sortDir === "asc" ? "↑" : "↓"}</button>}</span>}<button type="button" className={active && (active.query ? active.query.children.length > 0 : (active.source?.query?.children.length ?? 0) > 0) ? "active" : ""} onClick={() => setQueryOpen((current) => !current)}>{t("Filters")}</button><button type="button" className="btn-primary" aria-expanded={newOpen} onClick={toggleNewRecord}>+ {newRecordLabel}</button><span className="plugin-view-more"><button type="button" className={moreOpen || importOpen ? "active" : ""} aria-expanded={moreOpen} aria-label={t("More actions")} title={t("More actions")} onClick={() => setMoreOpen((current) => !current)}>⋯</button>{moreOpen && <span className="plugin-view-more-menu" role="menu"><button type="button" role="menuitem" onClick={() => { setMoreOpen(false); void handleExportCsv(); }}>{t("Export CSV")}</button><button type="button" role="menuitem" onClick={() => { setMoreOpen(false); setImportOpen((current) => !current); }}>{t("Import CSV")}</button>{offersStatusSet && <button type="button" role="menuitemcheckbox" aria-checked={!simpleStatuses} onClick={() => { setMoreOpen(false); void setStatusSet(!simpleStatuses); }}>{simpleStatuses ? t("Show all 11 statuses") : t("Show 4 statuses")}</button>}</span>}</span></div>
+      <div className="plugin-view-toolbar">{!initialContainerId && <span className="plugin-view-picker"><Select ariaLabel={t("Source")} value={active?.dataSourceId ? `saved:${active.dataSourceId}` : active?.source?.scope.kind === "workspace" ? "workspace" : active?.source?.scope.kind === "type" ? `type:${active.source.scope.type}` : "current"} onChange={(value) => { if (!active) return; const source = value === "workspace" ? { version: 1 as const, scope: { kind: "workspace" as const } } : value.startsWith("type:") ? { version: 1 as const, scope: { kind: "type" as const, type: value.slice(5) } } : value.startsWith("saved:") ? undefined : { version: 1 as const, scope: { kind: "container" as const, id: container.id } }; void persistViews(views.map((view) => view.id === active.id ? { ...view, source, dataSourceId: value.startsWith("saved:") ? value.slice(6) : undefined } : view)); }} options={[{ value: "current", label: t("Current container") }, { value: "workspace", label: t("Entire workspace") }, ...types.map((type) => ({ value: `type:${type.name}`, label: t(labelOf(type.name)) })), ...dataSources.map((source) => ({ value: `saved:${source.id}`, label: source.name }))]} /></span>}<span className="plugin-view-picker plugin-view-labelled"><span className="plugin-view-sort-label">{t("Showing")}</span><Select ariaLabel={t("Showing")} value={typeFilter} placeholder={t("All types")} onChange={(next) => { if (!active) return; void persistViews(views.map((view) => view.id === active.id ? { ...view, typeFilter: next || undefined } : view)); }} options={[{ value: "", label: t("All types") }, ...pickableTypes.map((type) => ({ value: type.name, label: t(labelOf(type.name)) }))]} /></span><span className="plugin-view-layouts" title={t("Changes how this view shows its items")}>{VIEW_LAYOUTS.map((layout) => <button type="button" key={layout} className={active?.layout === layout ? "active" : ""} onClick={() => { if (!active) return; void persistViews(views.map((view) => view.id === active.id ? { ...view, layout } : view)); }}>{layoutLabel(layout)}</button>)}</span><input type="search" className="plugin-view-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("Search…")} aria-label={t("Search")} />{active?.layout !== "table" && <span className="plugin-view-sort"><span className="plugin-view-sort-label">{t("Sort")}</span><Select ariaLabel={t("Sort by")} value={sortField} placeholder={t("Sort")} onChange={(next) => setSort(next as SortField | "", next === "created_at" || next === "updated_at" ? "desc" : "asc")} options={[{ value: "", label: t("Manual") }, { value: "title", label: t("Title") }, { value: "created_at", label: t("Created") }, { value: "updated_at", label: t("Updated") }, { value: "due", label: t("Due date") }, { value: "priority", label: t("Priority") }]} />{sortField && <button type="button" className="plugin-view-sort-dir" aria-label={sortDir === "asc" ? t("Ascending") : t("Descending")} onClick={() => setSort(sortField, sortDir === "asc" ? "desc" : "asc")}>{sortDir === "asc" ? "↑" : "↓"}</button>}</span>}<button type="button" className={active && (active.query ? active.query.children.length > 0 : (active.source?.query?.children.length ?? 0) > 0) ? "active" : ""} onClick={() => setQueryOpen((current) => !current)}>{t("Filters")}</button><span className="plugin-view-create-anchor"><button ref={triggerRef} type="button" className="btn-primary" aria-expanded={composer?.kind === "toolbar"} onClick={() => composer?.kind === "toolbar" ? closeComposer(false) : openComposer({ kind: "toolbar" }, active?.layout === "table" ? active.columnFilters : undefined)}>+ {newRecordLabel}</button>{composer?.kind === "toolbar" && createForm}</span><span className="plugin-view-more"><button type="button" className={moreOpen || importOpen ? "active" : ""} aria-expanded={moreOpen} aria-label={t("More actions")} title={t("More actions")} onClick={() => setMoreOpen((current) => !current)}>⋯</button>{moreOpen && <span className="plugin-view-more-menu" role="menu"><button type="button" role="menuitem" onClick={() => { setMoreOpen(false); void handleExportCsv(); }}>{t("Export CSV")}</button><button type="button" role="menuitem" onClick={() => { setMoreOpen(false); setImportOpen((current) => !current); }}>{t("Import CSV")}</button>{offersStatusSet && <button type="button" role="menuitemcheckbox" aria-checked={!simpleStatuses} onClick={() => { setMoreOpen(false); void setStatusSet(!simpleStatuses); }}>{simpleStatuses ? t("Show all statuses") : t("Show primary statuses")}</button>}</span>}</span></div>
       {queryOpen && active && <PluginQueryBuilder query={active.query ?? active.source?.query} fields={queryFields} onApply={applyQuery} onClose={() => setQueryOpen(false)} />}
       {importOpen && container && <CsvImportPanel containerId={container.id} types={types} context={context} onClose={() => setImportOpen(false)} onImported={() => { setImportOpen(false); void refreshRecords(); host?.notifyChanged(); }} />}
-      {newOpen && (() => {
-        const statusChoicesForNew = shownStatuses(selectOptions(types, newType, "status"), containerProps, newType);
-        const priorityChoicesForNew = selectOptions(types, newType, "priority");
-        return <form className="plugin-view-create-form" onSubmit={(event) => void createRecord(event)} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setNewOpen(false); } }}>
-          <label className="plugin-view-create-title">{t("Title")} <input ref={newTitleRef} autoFocus required value={newTitle} onChange={(event) => setNewTitle(event.target.value)} /></label>
-          {pickableTypes.length > 1 && <label>{t("Type")} <Select ariaLabel={t("Type")} value={newType} onChange={(next) => { setNewType(next); setNewStatus(""); setNewPriority(""); }} options={pickableTypes.map((type) => ({ value: type.name, label: t(labelOf(type.name)) }))} /></label>}
-          {statusChoicesForNew.length > 0 && <label>{t("Status")} <Select ariaLabel={t("Status")} value={newStatus || statusChoicesForNew[0]} onChange={(next) => setNewStatus(next)} options={statusChoicesForNew.map((value) => ({ value, label: t(labelOf(value)) }))} /></label>}
-          {priorityChoicesForNew.length > 0 && <label>{t("Priority")} <Select ariaLabel={t("Priority")} value={newPriority || priorityChoicesForNew[0]} onChange={(next) => setNewPriority(next)} options={priorityChoicesForNew.map((value) => ({ value, label: t(labelOf(value)) }))} /></label>}
-          <label>{t("Due")} <DatePicker value={newDue} ariaLabel={t("Due")} onChange={(next) => setNewDue(next)} /></label>
-          <label className="plugin-view-create-content">{t("Notes")} <textarea value={newContent} placeholder={t("Optional")} onChange={(event) => setNewContent(event.target.value)} rows={2} /></label>
-          <div className="plugin-view-create-actions">
-            <button type="submit" className="btn-primary">{t("Create")}</button>
-            <button type="submit" data-again="1">{t("Create and add another")}</button>
-            <button type="button" onClick={() => setNewOpen(false)}>{t("Cancel")}</button>
-          </div>
-        </form>;
-      })()}
       {deletedView && <div className="plugin-view-undo" role="status">{t("Deleted view {name}", { name: deletedView.view.name })}<button type="button" onClick={() => { const restored = views.filter((view) => view.id !== deletedView.view.id); restored.splice(Math.min(deletedView.index, restored.length), 0, deletedView.view); setDeletedView(null); setActiveId(deletedView.view.id); void persistViews(restored); }}>{t("Undo")}</button></div>}
       <div className="plugin-view-summary">{loading ? t("Loading…") : search ? `${visibleObjects.length} / ${t("{count} items", { count: objects.length })}` : t("{count} items", { count: objects.length })} · {active ? viewLabel(active) : t("No view")}</div>
-      {active && <div key={active.layout} className="plugin-view-content-fade"><ViewContent layout={active.layout} objects={visibleObjects} view={active} typeIcons={typeIcons} statusOptions={shownStatusOptions.length > 0 ? shownStatusOptions : ["todo", "doing", "done"]} priorityOptions={priorityOptions.length > 0 ? priorityOptions : ["low", "medium", "high"]} onOpenObject={(id) => void host?.openObject(id)} onUpdateProp={(id, key, value) => void updateProp(id, key, value)} onCreate={(type, date, status) => { if (type) setNewType(type); if (date) setNewDue(date); setNewStatus(status ?? ""); setNewOpen(true); }} onPersistView={(patch) => { if (active) void persistViews(views.map((view) => view.id === active.id ? { ...view, ...patch } : view)); }} onRename={(id, title) => void renameRecord(id, title)} onTrash={(id) => void trashRecord(id)} creating={newOpen} onQuickCreate={(title, fields) => void quickCreate(title, fields)} /></div>}
+      {active && <div key={active.layout} className="plugin-view-content-fade"><ViewContent layout={active.layout} objects={visibleObjects} view={active} typeIcons={typeIcons} statusOptions={shownStatusOptions.length > 0 ? shownStatusOptions : ["todo", "doing", "done"]} priorityOptions={priorityOptions.length > 0 ? priorityOptions : ["low", "medium", "high"]} onOpenObject={(id) => void host?.openObject(id)} onUpdateProp={(id, key, value) => void updateProp(id, key, value)} onCreate={() => openComposer({ kind: "toolbar" })} onPersistView={(patch) => { if (active) void persistViews(views.map((view) => view.id === active.id ? { ...view, ...patch } : view)); }} onRename={(id, title) => void renameRecord(id, title)} onTrash={(id) => void trashRecord(id)} addRow={addRow} addColumnItem={addColumnItem} onQuickCreate={(title, fields) => void quickCreate(title, fields)} /></div>}
     </>}
   </article>;
 }

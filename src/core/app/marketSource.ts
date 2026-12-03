@@ -56,10 +56,11 @@ async function fetchViaRust(url: string, maxBytes: number): Promise<Uint8Array> 
  * Read a response body, aborting as soon as it passes `maxBytes`. Content-Length
  * is only an early hint — a chunked or lying response still gets cut off at the
  * ceiling instead of being buffered whole. GitHub release URLs are fetched in
- * Rust (CORS); everything else over the WebView `fetch`.
+ * Rust (CORS). The optional language catalogue goes through Rust too, so a
+ * missing catalogue doesn't produce a failed WebView request in DevTools.
  */
 export async function fetchWithByteCeiling(url: string, maxBytes: number): Promise<Uint8Array> {
-  if (inTauri() && isGithubReleaseUrl(url)) return fetchViaRust(url, maxBytes);
+  if (inTauri() && (isGithubReleaseUrl(url) || url === LANGUAGE_CATALOG_URL)) return fetchViaRust(url, maxBytes);
   const response = await fetch(url, { cache: "no-store" });
   if (!response.ok) throw new Error(`${url} returned ${response.status}`);
   const hint = Number(response.headers.get("content-length"));
@@ -259,7 +260,7 @@ export async function fetchLanguageSources(): Promise<LanguageSource[]> {
   try {
     return validateLanguageCatalog(await fetchJson(LANGUAGE_CATALOG_URL));
   } catch (value) {
-    if (value instanceof Error && /\b404\b/u.test(value.message)) return [];
+    if (/ returned 404(?: Not Found)?$/u.test(value instanceof Error ? value.message : String(value))) return [];
     throw value;
   }
 }

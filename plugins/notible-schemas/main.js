@@ -464,7 +464,7 @@ function createSchemas(context) {
         signature,
         disposable: context.commands.register({
           id: `new-${schema.id}`,
-          name: t("New {name}", { name: schema.name }),
+          get name() { return t("New {name}", { name: schema.name }); },
           description: t("Creates a {type} from the schema \"{name}\".", { type: schema.targetType, name: schema.name }),
           creates: { objectType: schema.targetType, label: schema.name },
           execute: (input) => createFrom(schema.id, input),
@@ -889,7 +889,7 @@ const plugin = {
   manifest: {
     id: "notible.schemas",
     name: "Schemas",
-    version: "0.2.1",
+    version: "0.2.2",
     apiVersion: "1.25",
     permissions: ["data.read", "data.write", "workspace.ui"],
   },
@@ -904,13 +904,13 @@ const plugin = {
     // No object.updated listener, so our own update can't loop.
     context.events.on("object.created", ({ id }) => { void schemas.applyTo(id); });
     context.events.on("workspace.changed", () => schemas.scanSoon());
-    context.views.register({ id: "schemas", title: schemas.t("Schemas"), nav: true, navIcon: "file-text", mount: ({ container }) => mountConfigurator(context, schemas, container) });
-    context.views.registerObjectTab({ id: "schemas", label: schemas.t("Schemas"), objectTypes: CONTAINER_TYPES, order: 80, mount: (container, tab) => mountContainerTab(context, schemas, container, tab.objectId) });
+    context.views.register({ id: "schemas", title: "Schemas", nav: true, navIcon: "file-text", mount: ({ container }) => mountConfigurator(context, schemas, container) });
+    context.views.registerObjectTab({ id: "schemas", label: "Schemas", objectTypes: CONTAINER_TYPES, order: 80, mount: (container, tab) => mountContainerTab(context, schemas, container, tab.objectId) });
     // Views, settings and commands share one id namespace in the host: "schemas" is the view.
     context.settings.register({ id: "settings-link", title: schemas.t("Schemas"), mount: ({ container }) => mountSettingsLink(context, schemas, container) });
     context.commands.register({
       id: "manage",
-      name: schemas.t("Schemas: manage"),
+      get name() { return schemas.t("Schemas: manage"); },
       description: schemas.t("Open the Schemas screen."),
       execute: () => context.ui.openView("schemas"),
     });

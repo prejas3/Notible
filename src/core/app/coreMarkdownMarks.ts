@@ -11,19 +11,20 @@ export function escapeHtml(value: string) {
 
 /** Inline mark syntax this dialect recognizes, checked in this order so
  * `**bold**` matches before the single-star italic pattern does. */
-export const INLINE_MARK_PATTERN = /\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|==(.+?)==|\*(.+?)\*|!\[([^\]]*)\]\(([^)]*)\)|(\[\[([^\]|]+)(?:\|[^\]]+)?\]\])|(\[\^([^\]\s]+)\])|\[([^[\]]+)\]\(((?:https?:\/\/|mailto:)[^\s()]+)\)/gu;
+export const INLINE_MARK_PATTERN = /`([^`]+)`|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|==(.+?)==|\*(.+?)\*|!\[([^\]]*)\]\(([^)]*)\)|(\[\[([^\]|]+)(?:\|[^\]]+)?\]\])|(\[\^([^\]\s]+)\])|\[([^[\]]+)\]\(((?:https?:\/\/|mailto:)[^\s()]+)\)/gu;
 
 /** A web or mail address a link may point at — nothing else (no javascript:,
  * no file:), since a link in a synced note is untrusted input. */
 export const LINK_URL = /^(?:https?:\/\/|mailto:)[^\s()]+$/iu;
 
 export function inlineHtml(value: string) {
-  return escapeHtml(value).replace(INLINE_MARK_PATTERN, (_match, bold, underline, strike, highlight, italic, imageAlt, imageSrc, wikilink, wikilinkTarget, footnote, footnoteLabel, linkText, linkUrl) => {
+  return escapeHtml(value).replace(INLINE_MARK_PATTERN, (_match, code, bold, underline, strike, highlight, italic, imageAlt, imageSrc, wikilink, wikilinkTarget, footnote, footnoteLabel, linkText, linkUrl) => {
     // `[text](url)` keeps every character as text, like a wikilink: the spans
     // carry no mark delimiter, so it serializes and caret-measures as plain
     // text. CSS hides the two `.core-md-link-mark` parts until the caret is
     // in the link (`.is-editing`), leaving the text and a small arrow.
     if (linkUrl !== undefined) return `<span class="core-md-link" data-url="${linkUrl}" title="Ctrl+click to open ${linkUrl}"><span class="core-md-link-mark">[</span>${linkText}<span class="core-md-link-mark">](${linkUrl})</span></span>`;
+    if (code !== undefined) return `<code>${code}</code>`;
     if (bold !== undefined) return `<strong>${bold}</strong>`;
     if (underline !== undefined) return `<u>${underline}</u>`;
     if (strike !== undefined) return `<s>${strike}</s>`;
@@ -122,7 +123,7 @@ export function insertFootnote(body: string, offset: number): { body: string; ca
   return { body: next, caret: next.length, label };
 }
 
-export const MARK_DELIMITERS: Record<string, string> = { strong: "**", b: "**", em: "*", i: "*", u: "__", s: "~~", strike: "~~", del: "~~", mark: "==" };
+export const MARK_DELIMITERS: Record<string, string> = { code: "`", strong: "**", b: "**", em: "*", i: "*", u: "__", s: "~~", strike: "~~", del: "~~", mark: "==" };
 
 
 /**

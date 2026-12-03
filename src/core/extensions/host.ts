@@ -640,6 +640,7 @@ export class ExtensionHost {
       const registration = kind === "command"
         ? {
             ...value,
+            get name() { return (value as CommandRegistration).name; },
             execute: (input?: unknown) => {
               this.lastCommandRun.set(manifest.id, Date.now());
               try {

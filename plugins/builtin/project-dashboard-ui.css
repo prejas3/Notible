@@ -39,7 +39,7 @@
 .pd-card { display: grid; gap: 10px; }
 .pd-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .pd-metrics div { border: 1px solid var(--notible-border); border-radius: 8px; padding: 14px; }
-.pd-metrics strong { display: block; color: var(--notible-text); font-size: 20px; }
+.pd-metrics strong { display: block; color: var(--notible-text); font-size: 18px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .pd-metrics span { display: block; margin-top: 3px; color: var(--notible-muted); font-size: 12px; }
 .pd-record-list { display: grid; gap: 10px; }
 .pd-record-list div { display: flex; justify-content: space-between; gap: 10px; border: 1px solid var(--notible-border); border-radius: 8px; padding: 12px 14px; }
@@ -98,7 +98,7 @@
 :where(.pd-gantt-bar).is-in-progress { background: var(--notible-accent); opacity: 1; }
 /* Stage-specific colors, reusing the same palette as the type badges above
    so a milestone/cycle/release reads as the same "thing" in both places. */
-.pd-gantt-bar-issue { background: var(--notible-color-amber); opacity: 1; }
+.pd-gantt-bar-issue { background: var(--notible-color-blue); opacity: 1; }
 .pd-gantt-bar-cycle { background: var(--notible-color-blue); opacity: 1; }
 .pd-gantt-bar-release { background: var(--notible-color-green); opacity: 1; }
 .pd-gantt-bar-milestone { background: var(--notible-color-violet); opacity: 1; }
@@ -390,6 +390,11 @@
 .pd-metrics div:first-child { border-inline-start: 0; }
 .pd-record-list { gap: 0; }
 .pd-record-list div { border: 0; border-bottom: 1px solid var(--notible-border-subtle); border-radius: 0; }
+/* NO-137: finance entries are buttons (they open the entry); title left, kind right. */
+.pd-record-list > button { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; width: 100%; min-width: 0; border: 0; border-bottom: 1px solid var(--notible-border-subtle); padding: 12px 14px; background: transparent; color: var(--notible-text); font: inherit; text-align: start; cursor: pointer; }
+.pd-record-list > button:hover { background: var(--notible-hover); }
+.pd-record-list > button strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.pd-record-list > button small { flex: none; }
 .pd-plan-col { padding: 14px; background: var(--notible-hover); border-radius: 8px; }
 .pd-plan-card { padding: 12px; border-radius: 6px; background: var(--notible-surface); }
 .pd-more { position: relative; display: inline-flex; }
@@ -398,12 +403,16 @@
 .pd-finance-toolbar .pd-more-menu button:hover { background: var(--notible-hover); }
 .pd-finance-empty { margin: 4px 0 16px; color: var(--notible-muted); font-size: 13px; }
 /* Metrics in an even grid with labels of one height (V-SURFACES-06). */
-.pd-metrics { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.pd-metrics { grid-template-columns: repeat(auto-fill, minmax(min(100%, 172px), 1fr)); }
+.pd-finance-field-error { color: var(--notible-danger); }
 .pd-metrics span { min-height: 2.6em; }
 
 /* R4 T13: dates above the bars; blocked work stands out; a key says what the colours mean. */
 .pd-gantt-axis.pd-gantt-axis-top { margin-top: 0; margin-bottom: 6px; }
-:where(.pd-gantt-bar).is-blocked { background: var(--notible-warning); opacity: .9; }
+.pd-gantt-bar.is-blocked { background: var(--notible-warning); opacity: .9; }
+.pd-gantt-bar.is-todo { background: var(--notible-muted); opacity: 1; }
+.pd-gantt-bar.is-review { background: var(--notible-color-violet); opacity: 1; }
+.pd-gantt-bar.is-done { background: var(--notible-color-green); opacity: .7; }
 .pd-gantt-key { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; color: var(--notible-muted); font-size: 12px; }
 .pd-gantt-key > i.pd-gantt-bar { position: static; display: inline-block; width: 14px; height: 8px; min-width: 0; border-radius: 3px; margin-inline-start: 6px; cursor: default; }
 /* The Dependencies picker is one control in the row, not a full-width bar. */

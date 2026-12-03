@@ -93,7 +93,7 @@ export function PluginHotkeySettings() {
       <div className="core-plugin-hotkey-list">
         {rows.map((row) => (
           <div className="core-setting-row" key={`${row.pluginId}:${row.commandId}`}>
-            <div><label>{t(row.name)}</label><small>{coreHost.getPluginContext(row.pluginId)?.manifest.name ?? row.pluginId}</small></div>
+            <div><label>{coreHost.getPluginContext(row.pluginId)?.i18n.t(row.name) ?? t(row.name)}</label><small>{coreHost.getPluginContext(row.pluginId)?.manifest.name ?? row.pluginId}</small></div>
             <HotkeyRecorder {...row} />
           </div>
         ))}

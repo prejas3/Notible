@@ -1,5 +1,27 @@
 # System aktualizacji Notible
 
+## 0.98.1
+
+Core 0.98.1 · API pluginów 1.28 · serwer MCP 1.4.0 · oficjalne pluginy (etykiety po zmianie języka, drobne poprawki): Graph 0.11.8, Habits 0.9.3, Library 0.3.1, Note schemas 0.2.2, Sync 0.4.11, Sync Simple 0.5.12, Tables 0.7.2, Teams 0.1.5. Karty NO-131, NO-132, NO-134, NO-135, NO-136, NO-137 w jednym commicie.
+
+### Ulepszenia
+
+- **Przenieś do… z wyszukiwaniem i Cofnij:** pole wyszukiwania, grupy projekty / foldery / inne miejsca ze ścieżką; po przeniesieniu **Cofnij**. Jeśli element zmienił się w międzyczasie, Notible prosi o ponowne otwarcie zamiast przenosić. Rust (`move_object`) w transakcji odrzuca przeniesienie do siebie, do potomka i do nieistniejącego rodzica.
+- **Przeciąganie w pasku bocznym:** upuszczenie na projekt lub folder przenosi do środka, obok elementu tego samego rodzaju zmienia kolejność; wiersz, który nie przyjmie upuszczenia, nie pokazuje znacznika.
+- **Krótsze formularze nowego elementu w widokach projektu:** tytuł i główne pola, reszta pod **Więcej pól**; nowy element dostaje status, priorytet, typ lub termin z filtra widoku.
+- **Widoki projektu:** Kanban pokazuje wszystkie kolumny (także puste), **Do sprawdzenia** przed **Gotowe**; kalendarz zaznacza dziś; oś czasu przy kilku bliskich datach otwiera się na czytelnym zakresie, legenda ma też Do zrobienia, Do sprawdzenia i Zgłoszenie.
+- **Automatyzacje:** nowa reguła to wyłączony szkic bez akcji; usunięcie reguły pyta o potwierdzenie.
+- **Menu /:** narzędzia bloku kodu tylko w bloku kodu, blok Kolumny ukryty, **Tabela Markdown** i **Wstaw tabelę danych** (Tables).
+- **Zmiana języka:** nazwy pluginów, widoki, karty i komendy przełączają się od razu.
+
+### Poprawki
+
+- **Notatka zachowuje strukturę po zapisie i ponownym otwarciu:** samotne ` ``` ` zostaje tekstem (ucieczka `\`), ` ``` ` + Enter na pustej linii zaczyna blok kodu; `|` i łamanie linii w komórce tabeli zostają w komórce (`\|`, `<br>`); checklisty z `*`; `kod w linii`. Linie w bloku kodu nie są już zadaniami ani tagami (Rust).
+- Wklejenie kilku linii do komórki tabeli ląduje pod tabelą.
+- Pola dat przyjmują ISO, d.m.rrrr i m/d/rrrr w każdym języku; kolumna liczbowa w Tables zostawia błędny tekst z **Wpisz poprawną liczbę.**
+- Niski pasek boczny zachowuje ok. sześć wierszy drzewa; lista widoków pluginów ustępuje pierwsza.
+- Podpowiedzi tagów we Właściwościach w popoverze; **Usuń nawyk**; wiersze wpisów finansowych; przycisk **Usuń** pluginu jako akcja niszcząca; katalog pakietów językowych pobierany przez Rust (bez błędnego żądania).
+
 ## 0.98.0
 
 Core 0.98.0 · API pluginów 1.28 · serwer MCP 1.4.0 · oficjalne pluginy (tłumaczenia i Nib w stopce paska bocznego): Nib 0.2.4, ReportIt 0.1.18, Note schemas 0.2.1, Sync 0.4.10, Sync Simple 0.5.11, Teams 0.1.4.
