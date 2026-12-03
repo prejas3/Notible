@@ -5,6 +5,10 @@ import Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'node:crypto';
 
 const FINANCE_TYPES = new Set(['financial_entry', 'time_entry', 'vendor']);
+// NO-71: a project's budget settings (migration 013 in db.rs, the finance
+// dashboard in plugins/builtin/project-dashboard-ui.tsx) are finance data too:
+// hidden from every MCP read while finance is off, never written over MCP.
+const FINANCE_PROP_KEYS = new Set(['baseCurrency', 'plannedBudget', 'approvedBudget', 'openingCash', 'budgetAlertThreshold', 'financeVisibility']);
 
 /**
  * MCP-SETTINGS (Hive #29): the user's switches in Settings → MCP server, read
@@ -178,11 +182,36 @@ export function openDb(dbPath, { readonly = true } = {}) {
 const MCP_EDITABLE_TYPES = new Set(['task', 'issue', 'note', 'todo', 'ticket', 'knowledge_article', 'bookmark']);
 const MCP_CREATABLE_TYPES = new Set(['task', 'issue', 'note']);
 
-function assertEditable(row) {
-  if (!row) throw new Error('Object not found.');
+/**
+ * NO-71: the user's "Protect from AI" mark (`_protected`, set in the app).
+ * Same rule as the cleanup check below and `item_problem` in mcp_cleanup.rs,
+ * except that an item with no props yet is not protected. Props that cannot
+ * be read mean unknown protection, which fails closed.
+ */
+function isProtected(row) {
+  if (row.props == null || row.props === '') return false;
+  let props;
+  try { props = JSON.parse(row.props); } catch { return true; }
+  if (!props || typeof props !== 'object' || Array.isArray(props)) return true;
+  return '_protected' in props && props._protected !== false;
+}
+
+/**
+ * NO-71: whether an MCP read may see this row at all. Trashed and archived
+ * items are hidden, and finance ones while finance is off. Every tool treats
+ * a hidden row exactly like a missing one, errors included, so a known id
+ * does not reveal that the item exists or what kind it is.
+ */
+function isReadable(db, row) {
+  if (!row || row.trashed_at != null || row.archived_at != null) return false;
+  return includeFinance(db) || !FINANCE_TYPES.has(row.type);
+}
+
+function assertEditable(db, row) {
+  if (!isReadable(db, row)) throw new Error('Object not found.');
   if (FINANCE_TYPES.has(row.type)) throw new Error('Finance objects are private and cannot be changed through MCP.');
   if (!MCP_EDITABLE_TYPES.has(row.type)) throw new Error(`Objects of type "${row.type}" cannot be changed through MCP.`);
-  if (row.trashed_at != null) throw new Error('Trashed objects cannot be changed through MCP.');
+  if (isProtected(row)) throw new Error('This item is protected from AI in Notible: it can be read but not changed through MCP.');
 }
 
 function cleanPropsPatch(patch) {
@@ -190,6 +219,7 @@ function cleanPropsPatch(patch) {
   if (typeof patch !== 'object' || Array.isArray(patch)) throw new Error('propsPatch must be an object.');
   for (const key of Object.keys(patch)) {
     if (key.startsWith('_')) throw new Error(`Protected property "${key}" cannot be changed through MCP.`);
+    if (FINANCE_PROP_KEYS.has(key)) throw new Error(`"${key}" is finance data and cannot be changed through MCP.`);
   }
   return patch;
 }
@@ -202,19 +232,36 @@ export function documentFromText(text) {
   return JSON.stringify({ type: 'doc', content });
 }
 
+const notWritable = (key) => key.startsWith('_') || FINANCE_PROP_KEYS.has(key);
+
+function propsObject(raw) {
+  const value = parseJsonSafe(raw);
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
 /**
  * MCP-CLEANUP (Hive #22): `_` properties are app-owned (e.g. `_protected`).
  * Every MCP write keeps the row's current ones and drops any in `nextProps`,
  * so neither an edit nor an undo of one can remove a protection the user set.
+ * NO-71: the same holds for a project's budget settings (FINANCE_PROP_KEYS),
+ * which a proposal may not even show.
  */
 export function keepAppOwnedProps(currentProps, nextProps) {
-  const parse = (raw) => {
-    const value = parseJsonSafe(raw);
-    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  };
-  const merged = Object.fromEntries(Object.entries(parse(nextProps)).filter(([key]) => !key.startsWith('_')));
-  for (const [key, value] of Object.entries(parse(currentProps))) if (key.startsWith('_')) merged[key] = value;
+  const merged = Object.fromEntries(Object.entries(propsObject(nextProps)).filter(([key]) => !notWritable(key)));
+  for (const [key, value] of Object.entries(propsObject(currentProps))) if (notWritable(key)) merged[key] = value;
   return JSON.stringify(merged);
+}
+
+/** NO-71: props as an MCP read may see them; budget settings only with finance on. */
+function readableProps(db, props) {
+  if (includeFinance(db) || !props || typeof props !== 'object' || Array.isArray(props)) return props;
+  return Object.fromEntries(Object.entries(props).filter(([key]) => !FINANCE_PROP_KEYS.has(key)));
+}
+
+function readablePropsText(db, raw) {
+  if (includeFinance(db)) return raw;
+  const value = parseJsonSafe(raw);
+  return value && typeof value === 'object' && !Array.isArray(value) ? JSON.stringify(readableProps(db, value)) : raw;
 }
 
 function snapshot(row) {
@@ -228,7 +275,7 @@ function historyAvailable(db) {
 /** Build a side-effect-free update proposal. The caller must explicitly apply it. */
 export function proposeObjectUpdate(db, { id, title, content, propsPatch, expectedUpdatedAt }) {
   const row = db.prepare('SELECT * FROM objects WHERE id = ?').get(id);
-  assertEditable(row);
+  assertEditable(db, row);
   if (expectedUpdatedAt != null && String(row.updated_at) !== String(expectedUpdatedAt)) {
     throw new Error('Conflict: the object changed since it was read. Fetch it again before proposing changes.');
   }
@@ -245,7 +292,9 @@ export function proposeObjectUpdate(db, { id, title, content, propsPatch, expect
   if (!after.title) throw new Error('Title cannot be empty.');
   const changes = Object.keys(after).filter((key) => after[key] !== before[key]);
   if (changes.length === 0) throw new Error('The proposal does not change anything.');
-  return { objectId: row.id, objectType: row.type, expectedUpdatedAt: row.updated_at, before, after, changes };
+  // Hidden props are left out of what the client sees; applying keeps them (keepAppOwnedProps).
+  const shown = (side) => ({ ...side, props: readablePropsText(db, side.props) });
+  return { objectId: row.id, objectType: row.type, expectedUpdatedAt: row.updated_at, before: shown(before), after: shown(after), changes };
 }
 
 /** Apply a previously returned proposal with optimistic locking and history. */
@@ -253,7 +302,7 @@ export function applyObjectUpdate(db, proposal) {
   assertEditsAllowed(db);
   return db.transaction(() => {
     const row = db.prepare('SELECT * FROM objects WHERE id = ?').get(proposal.objectId);
-    assertEditable(row);
+    assertEditable(db, row);
     if (String(row.updated_at) !== String(proposal.expectedUpdatedAt)) {
       throw new Error('Conflict: the object changed after the proposal was prepared. Nothing was written.');
     }
@@ -278,8 +327,9 @@ export function createObjectViaMcp(db, { type, title, content = '', props = {}, 
   cleanPropsPatch(props);
   return db.transaction(() => {
     if (parentId) {
-      const parent = db.prepare('SELECT id, type FROM objects WHERE id = ? AND trashed_at IS NULL').get(parentId);
-      if (!parent || parent.type !== 'project') throw new Error('parentId must reference an active project.');
+      // NO-71: a protected, archived or trashed project is refused exactly like a missing one.
+      const parent = db.prepare('SELECT * FROM objects WHERE id = ?').get(parentId);
+      if (!isReadable(db, parent) || parent.type !== 'project' || isProtected(parent)) throw new Error('parentId must reference an active project.');
     }
     const id = randomUUID();
     const now = Date.now();
@@ -295,7 +345,7 @@ export function restoreMcpChange(db, { objectId, historyId, expectedUpdatedAt })
   assertEditsAllowed(db);
   return db.transaction(() => {
     const row = db.prepare('SELECT * FROM objects WHERE id = ?').get(objectId);
-    assertEditable(row);
+    assertEditable(db, row);
     if (expectedUpdatedAt != null && String(row.updated_at) !== String(expectedUpdatedAt)) {
       throw new Error('Conflict: the object changed after the MCP update. Nothing was restored.');
     }
@@ -360,12 +410,14 @@ function parentOf(db, id) {
   return db.prepare("SELECT to_id FROM relations WHERE from_id = ? AND kind = 'in' LIMIT 1").get(id)?.to_id ?? null;
 }
 
+/** Parent titles; a hidden ancestor (NO-71: trashed, archived, finance while off) shows as "…". */
 function pathOf(db, id) {
   const titles = [];
   const seen = new Set([id]);
   for (let current = parentOf(db, id); current && !seen.has(current) && titles.length < 64; current = parentOf(db, current)) {
     seen.add(current);
-    titles.unshift(db.prepare('SELECT title FROM objects WHERE id = ?').get(current)?.title ?? '?');
+    const row = db.prepare('SELECT * FROM objects WHERE id = ?').get(current);
+    titles.unshift(!row ? '?' : isReadable(db, row) ? row.title : '…');
   }
   return titles.join(' / ');
 }
@@ -417,7 +469,9 @@ export function previewTrashNotes(db, { ids, scopeId = 'workspace' }, now = Date
   const unique = cleanIds(ids);
   const session = liveSession(db, now);
   const items = unique.map((id) => {
-    const row = db.prepare('SELECT * FROM objects WHERE id = ?').get(id);
+    const found = db.prepare('SELECT * FROM objects WHERE id = ?').get(id);
+    // NO-71: a trashed, archived or (finance off) finance id reads exactly like a missing one.
+    const row = isReadable(db, found) ? found : undefined;
     const excluded = exclusion(db, row, scopeId, session);
     return {
       id,
@@ -526,13 +580,15 @@ export function listNotes(db, { type, limit = 50 } = {}) {
 
 export function getNote(db, id) {
   const row = db.prepare('SELECT * FROM objects WHERE id = ?').get(id);
-  if (!row) return null;
-  if (!includeFinance(db) && FINANCE_TYPES.has(row.type)) return null;
+  // NO-71: trashed and archived items are left out of every read, as the
+  // panel says, also when the id is known; finance ones while finance is off.
+  if (!isReadable(db, row)) return null;
 
   // MCP-SETTINGS (Hive #29, Codex review): a hidden object must not leak
   // through a readable note's relations either, in or out. A relation whose
-  // other end no longer exists (type NULL) stays, as before.
-  const hidden = includeFinance(db) ? '' : "AND (o.type IS NULL OR o.type NOT IN ('financial_entry','time_entry','vendor'))";
+  // other end no longer exists (id NULL) stays, as before.
+  const hidden = `AND (o.id IS NULL OR (o.trashed_at IS NULL AND o.archived_at IS NULL
+    ${includeFinance(db) ? '' : "AND o.type NOT IN ('financial_entry','time_entry','vendor')"}))`;
   const relationsOut = db
     .prepare(
       `SELECT r.kind, r.to_id AS id, o.title, o.type
@@ -553,7 +609,7 @@ export function getNote(db, id) {
     type: row.type,
     title: row.title,
     text: tiptapToText(row.content),
-    props: parseJsonSafe(row.props),
+    props: readableProps(db, parseJsonSafe(row.props)),
     created_at: row.created_at,
     updated_at: row.updated_at,
     archived_at: row.archived_at,
@@ -577,10 +633,20 @@ export function listTypes(db) {
 export function listChanges(db, { after = 0, limit = 100 } = {}) {
   const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'integration_events'").get();
   if (!exists) return [];
+  // NO-71: events of an item that is now trashed, archived or (finance off) a
+  // finance item are left out, judged by the item as it is now. An event whose
+  // item no longer exists (purged) stays, as before.
+  const finance = includeFinance(db) ? '' : "AND e.object_type NOT IN ('financial_entry','time_entry','vendor')";
+  const financeNow = includeFinance(db) ? '' : "AND o.type NOT IN ('financial_entry','time_entry','vendor')";
   return db.prepare(
-    `SELECT id, event, object_id, object_type, occurred_at, payload
-     FROM integration_events WHERE id > ?
-       ${includeFinance(db) ? '' : "AND object_type NOT IN ('financial_entry','time_entry','vendor')"}
-     ORDER BY id ASC LIMIT ?`
-  ).all(after, Math.min(Math.max(limit, 1), 1000)).map((row) => ({ ...row, payload: parseJsonSafe(row.payload) }));
+    `SELECT e.id, e.event, e.object_id, e.object_type, e.occurred_at, e.payload
+     FROM integration_events e LEFT JOIN objects o ON o.id = e.object_id
+     WHERE e.id > ? ${finance}
+       AND (o.id IS NULL OR (o.trashed_at IS NULL AND o.archived_at IS NULL ${financeNow}))
+     ORDER BY e.id ASC LIMIT ?`
+  ).all(after, Math.min(Math.max(limit, 1), 1000)).map((row) => {
+    const payload = parseJsonSafe(row.payload);
+    if (payload && typeof payload === 'object' && payload.props) payload.props = readableProps(db, payload.props);
+    return { ...row, payload };
+  });
 }

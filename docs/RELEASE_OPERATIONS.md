@@ -12,21 +12,21 @@ lokalnej nie nadpisujemy produkcyjnych manifestów ani bucketu.
 
 ## Current release
 
-- The published release is `0.96.0` (`latest.json` pub_date 2026-10-08). Next: `0.97.0`, see `RELEASE_CHECKLIST_0.97.0.md` (internal, not published).
+- The published release is `0.97.0` (`latest.json` pub_date 2026-10-12; GitHub Release `v0.97.0`). Next: `0.98.0`.
 - Cloudflare R2 bucket: `notible-updates`.
 - Objects are uploaded at the bucket root; do not create a version subfolder.
 - Public update manifest: `https://updates.szymonjankiewicz.com/latest.json`.
 - `latest.json` points the Windows updater to the signed NSIS installer:
-  `https://updates.szymonjankiewicz.com/Notible_0.96.0_x64-setup.exe`.
+  `https://updates.szymonjankiewicz.com/Notible_0.97.0_x64-setup.exe`.
 - Intended rule: old installers stay in the bucket and are never removed by a release. No script in this repo deletes or lifecycle-expires bucket objects; uploads are manual (dashboard or `wrangler r2 object put`).
 - Checked 12.10.2026 with read-only HEAD requests, this is not what the bucket holds: `Notible_<v>_x64-setup.exe` returns 404 for every version from 0.22.0 to 0.81.2 (0.80.2 among them), 200 for 0.81.3 through 0.96.0. Cause outside the repo; see "Old installers" below.
 
-Published `0.96.0` objects (the same six-file layout for every release):
+Published `0.97.0` objects (the same six-file layout for every release):
 
-- `Notible_0.96.0_x64-setup.exe`
-- `Notible_0.96.0_x64-setup.exe.sig`
-- `Notible_0.96.0_x64_en-US.msi`
-- `Notible_0.96.0_x64_en-US.msi.sig`
+- `Notible_0.97.0_x64-setup.exe`
+- `Notible_0.97.0_x64-setup.exe.sig`
+- `Notible_0.97.0_x64_en-US.msi`
+- `Notible_0.97.0_x64_en-US.msi.sig`
 - `latest.json`
 - `SHA256SUMS`
 
@@ -52,6 +52,9 @@ Published `0.96.0` objects (the same six-file layout for every release):
 8. Run `npm run release:validate-package`; it must confirm exactly six files, both installer hashes, the manifest version and the signed NSIS URL.
 9. Upload all six objects directly into the root of the `notible-updates` R2 bucket. Replace `latest.json` and `SHA256SUMS` when prompted.
 10. Verify `latest.json` reports the new version and the signed NSIS URL before testing “Check for updates”.
+11. Push the version's commit to the public repo (`origin`, github.com/prejas3/Notible), then create the GitHub Release from `release/<version>/updater/`. Attach only the exe, the msi and `SHA256SUMS`; no `.sig`, no `latest.json`. R2 stays the updater's source.
+    `gh release create vX.Y.Z --repo prejas3/Notible --target main --title "Notible X.Y.Z" --latest --notes-file <notes.md> Notible_X.Y.Z_x64-setup.exe Notible_X.Y.Z_x64_en-US.msi SHA256SUMS`
+    For the notes, use the English `notes` from `latest.json` (without internal tracker references), under a short header covering Windows x64, NSIS or MSI, the official page and self-updating installs. Check the downloaded exe's SHA-256 against `SHA256SUMS`.
 
 ## Canonical local release layout
 

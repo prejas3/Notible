@@ -143,7 +143,7 @@ assert.equal(changed.props.status, 'closed');
 assert.ok(changed.historyId > 0);
 assert.throws(() => applyObjectUpdate(rw, proposal), /Conflict/, 'proposal cannot overwrite newer data');
 assert.throws(() => proposeObjectUpdate(rw, { id: 'n3', propsPatch: { _views: [] } }), /Protected/);
-assert.throws(() => proposeObjectUpdate(rw, { id: 'n6', title: 'Leak' }), /Finance/);
+assert.throws(() => proposeObjectUpdate(rw, { id: 'n6', title: 'Leak' }), /^Error: Object not found\.$/, 'finance off: a finance id reads as missing');
 
 const created = createObjectViaMcp(rw, { type: 'task', title: 'MCP task', parentId: 'p1', props: { status: 'triage' } });
 assert.equal(created.title, 'MCP task');
@@ -153,17 +153,23 @@ assert.throws(() => createObjectViaMcp(rw, { type: 'note', title: 'Bad parent', 
 const restored = restoreMcpChange(rw, { objectId: 'n3', historyId: changed.historyId, expectedUpdatedAt: changed.updated_at });
 assert.deepEqual(restored.props, {}, 'undo restores the previous snapshot');
 
-// Hive #22: the user protects n3 after an MCP edit; undoing that edit keeps the protection.
+// Hive #22: an undo keeps app-owned props set after the edit.
 const edited = applyObjectUpdate(rw, proposeObjectUpdate(rw, { id: 'n3', title: 'Renamed by MCP' }));
-rw.prepare(`UPDATE objects SET props = '{"_protected":true,"status":"open"}' WHERE id = 'n3'`).run();
+rw.prepare(`UPDATE objects SET props = '{"_views":[1],"status":"open"}' WHERE id = 'n3'`).run();
 const undoneEdit = restoreMcpChange(rw, { objectId: 'n3', historyId: edited.historyId });
 assert.equal(undoneEdit.title, 'Quarterly report', 'undo restored the title');
-assert.equal(undoneEdit.props._protected, true, 'undo keeps the app-owned protection set later');
+assert.deepEqual(undoneEdit.props._views, [1], 'undo keeps the app-owned props set later');
 assert.equal(undoneEdit.props.status, undefined, 'and restores the ordinary props');
-// An MCP edit prepared before the user protected the note cannot drop it either.
+// NO-71 1(a): once the user protects an item from AI, MCP cannot change it, not even with an
+// edit prepared earlier or an undo of its own edit. Nothing is written.
 const early = proposeObjectUpdate(rw, { id: 'n3', propsPatch: { status: 'done' } });
+const second = applyObjectUpdate(rw, proposeObjectUpdate(rw, { id: 'n3', title: 'Second MCP edit' }));
 rw.prepare(`UPDATE objects SET props = '{"_protected":true}' WHERE id = 'n3'`).run();
-assert.equal(applyObjectUpdate(rw, early).props._protected, true, 'apply keeps the current app-owned props');
+const lockedAt = getNote(rw, 'n3').updated_at;
+assert.throws(() => applyObjectUpdate(rw, { ...early, expectedUpdatedAt: lockedAt }), /protected from AI/, 'apply refused after protection');
+assert.throws(() => restoreMcpChange(rw, { objectId: 'n3', historyId: second.historyId }), /protected from AI/, 'undo refused after protection');
+assert.throws(() => proposeObjectUpdate(rw, { id: 'n3', title: 'x' }), /protected from AI/, 'propose refused');
+assert.equal(getNote(rw, 'n3').title, 'Second MCP edit', 'protected item is still readable and unchanged');
 assert.equal(keepAppOwnedProps('{"_protected":true,"a":1}', '{"_protected":false,"_x":1,"b":2}'), '{"b":2,"_protected":true}');
 
 // --- MCP-SETTINGS (Hive #29): the app's switches, env can only narrow ------
@@ -200,6 +206,119 @@ assert.equal(getNote(rw, 'n2').title, 'Shopping', 'nothing was written');
 setting('allow_edits', '1');
 assert.equal(mcpSettings(rw, { NOTIBLE_MCP_APPROVAL_MODE: 'propose-only' }).allowEdits, false, 'in-app AI stays propose-only with edits on');
 for (const name of Object.keys(lib)) assert.ok(!/^set|write.*setting/i.test(name), `no settings writer exported: ${name}`);
+
+// --- NO-71: what the panel promises is what the server does ----------------
+const insObject = rw.prepare(`INSERT INTO objects (id, type, title, content, props, created_at, updated_at, archived_at, trashed_at)
+  VALUES (?, ?, ?, ?, ?, 1, 1, NULL, NULL)`);
+// 1(a) "Protect from AI": readable, not editable over MCP (edits are on here).
+insObject.run('guarded', 'note', 'Guarded', documentFromText('keep me'), '{"_protected":true}');
+insObject.run('unguarded', 'note', 'Unguarded', '{}', '{"_protected":false}');
+insObject.run('garbledEdit', 'note', 'Garbled props', '{}', 'not json');
+assert.equal(getNote(rw, 'guarded').text, 'keep me', 'protected items stay readable');
+assert.throws(() => proposeObjectUpdate(rw, { id: 'guarded', content: '' }), /protected from AI/);
+const forged = { objectId: 'guarded', expectedUpdatedAt: getNote(rw, 'guarded').updated_at, after: { title: 'Guarded', content: '', props: '{}' } };
+assert.throws(() => applyObjectUpdate(rw, forged), /protected from AI/, 'a hand-made proposal is refused at apply');
+assert.equal(getNote(rw, 'guarded').text, 'keep me', 'content not blanked');
+assert.equal(proposeObjectUpdate(rw, { id: 'unguarded', title: 'Still editable' }).changes[0], 'title', '_protected:false is not protected');
+assert.throws(() => proposeObjectUpdate(rw, { id: 'garbledEdit', title: 'x' }), /protected from AI/, 'unreadable props fail closed');
+// 2: trashed and archived items are not readable by id, nor through a readable item's relations.
+assert.equal(getNote(rw, 'n4'), null, 'archived item hidden by id');
+assert.equal(getNote(rw, 'n5'), null, 'trashed item hidden by id');
+assert.throws(() => proposeObjectUpdate(rw, { id: 'n4', title: 'x' }), /^Error: Object not found\.$/);
+rw.prepare('INSERT INTO relations VALUES (?,?,?)').run('n2', 'n5', 'link');
+rw.prepare('INSERT INTO relations VALUES (?,?,?)').run('n4', 'n2', 'link');
+rw.prepare('INSERT INTO relations VALUES (?,?,?)').run('n2', 'gone', 'link');
+const n2Related = getNote(rw, 'n2');
+assert.ok(!relatedIds(n2Related, 'outgoing').includes('n5'), 'no relation to a trashed item');
+assert.ok(!relatedIds(n2Related, 'incoming').includes('n4'), 'no relation from an archived item');
+assert.ok(!/Deleted note about milk|Old note/.test(JSON.stringify(n2Related)), 'their titles appear nowhere');
+assert.ok(relatedIds(n2Related, 'outgoing').includes('gone'), 'a relation to a missing object stays, as before');
+// 3: with finance off, a cleanup preview of a finance id says nothing about it.
+rw.prepare('INSERT INTO relations VALUES (?,?,?)').run('n6', 'p1', 'in');
+const financePreview = previewTrashNotes(rw, { ids: ['n6'] }).items[0];
+assert.deepEqual([financePreview.title, financePreview.path, financePreview.version, financePreview.excluded], [null, null, null, 'not found']);
+assert.ok(!JSON.stringify(financePreview).includes('Confidential cost'));
+setting('include_finance', '1');
+assert.equal(previewTrashNotes(rw, { ids: ['n6'] }).items[0].title, 'Confidential cost', 'finance on: as before');
+setting('include_finance', '0');
+// ALSO: a project's budget settings are finance data: hidden when finance is off, never written over MCP.
+const budget = { baseCurrency: 'PLN', plannedBudget: 5000, approvedBudget: 4800, openingCash: 100, budgetAlertThreshold: 80, financeVisibility: 'private' };
+rw.prepare('UPDATE objects SET props = ? WHERE id = ?').run(JSON.stringify({ ...budget, owner: 'Ann' }), 'p1');
+rw.prepare('INSERT INTO integration_events VALUES (?,?,?,?,?,?)').run(3, 'object.updated', 'p1', 'project', 125, JSON.stringify({ title: 'Notible', props: { ...budget, owner: 'Ann' } }));
+assert.deepEqual(getNote(rw, 'p1').props, { owner: 'Ann' }, 'finance off: budget props hidden in get_note');
+assert.deepEqual(listChanges(rw, { after: 2 })[0].payload.props, { owner: 'Ann' }, 'and in list_changes');
+setting('include_finance', '1');
+assert.deepEqual(getNote(rw, 'p1').props, { ...budget, owner: 'Ann' }, 'finance on: shown');
+assert.deepEqual(listChanges(rw, { after: 2 })[0].payload.props, { ...budget, owner: 'Ann' });
+setting('include_finance', '0');
+insObject.run('budgetNote', 'note', 'Budget note', '{}', '{"approvedBudget":9,"tag":"x"}');
+assert.deepEqual(getNote(rw, 'budgetNote').props, { tag: 'x' });
+const budgetProposal = proposeObjectUpdate(rw, { id: 'budgetNote', title: 'Renamed' });
+assert.ok(!JSON.stringify(budgetProposal).includes('approvedBudget'), 'a proposal does not reveal hidden props');
+applyObjectUpdate(rw, budgetProposal);
+assert.deepEqual(JSON.parse(rw.prepare("SELECT props FROM objects WHERE id = 'budgetNote'").get().props), { tag: 'x', approvedBudget: 9 }, 'and applying it keeps them');
+assert.throws(() => proposeObjectUpdate(rw, { id: 'budgetNote', propsPatch: { approvedBudget: 1 } }), /finance/i, 'budget props are never written over MCP');
+setting('include_finance', '1');
+assert.throws(() => proposeObjectUpdate(rw, { id: 'budgetNote', propsPatch: { plannedBudget: null } }), /finance/i, 'not even with finance on');
+assert.throws(() => createObjectViaMcp(rw, { type: 'note', title: 'B', props: { openingCash: 1 } }), /finance/i);
+setting('include_finance', '0');
+
+// --- NO-71 round 2 (security review F1-F3 + list_changes) -------------------
+// F1: create_object cannot add an item to a protected or archived project; the refusal reads like a missing parent.
+insObject.run('pGuard', 'project', 'Guarded project', '{}', '{"_protected":true}');
+insObject.run('pArch', 'project', 'Archived project', '{}', '{}');
+rw.prepare("UPDATE objects SET archived_at = 5 WHERE id = 'pArch'").run();
+insObject.run('pTrash', 'project', 'Trashed project', '{}', '{}');
+rw.prepare("UPDATE objects SET trashed_at = 5 WHERE id = 'pTrash'").run();
+const parentError = (parentId) => { try { createObjectViaMcp(rw, { type: 'note', title: 'Child', parentId }); return 'created'; } catch (e) { return e.message; } };
+const childrenOf = (id) => rw.prepare("SELECT COUNT(*) AS n FROM relations WHERE to_id = ? AND kind = 'in'").get(id).n;
+assert.equal(parentError('pGuard'), parentError('nowhere'), 'protected parent refused like a missing one');
+assert.equal(parentError('pArch'), parentError('nowhere'), 'archived parent refused like a missing one');
+assert.equal(parentError('pTrash'), parentError('nowhere'), 'trashed parent refused like a missing one');
+assert.equal(childrenOf('pGuard') + childrenOf('pArch'), 0, 'nothing was added');
+assert.equal(rw.prepare("SELECT COUNT(*) AS n FROM objects WHERE title = 'Child'").get().n, 0, 'no orphan item either');
+// F2: a cleanup preview of a trashed or archived id says nothing about it; hidden ancestors are masked in a path.
+for (const id of ['n4', 'n5']) {
+  const item = previewTrashNotes(rw, { ids: [id] }).items[0];
+  assert.deepEqual([item.title, item.path, item.version, item.excluded, item.incomingLinks], [null, null, null, 'not found', 0], `preview of ${id} reads as missing`);
+}
+insObject.run('underArch', 'note', 'Under archived', '{}', '{}');
+insObject.run('underTrash', 'note', 'Under trashed', '{}', '{}');
+insObject.run('underFin', 'note', 'Under finance', '{}', '{}');
+rw.prepare('INSERT INTO relations VALUES (?,?,?)').run('underArch', 'pArch', 'in');
+rw.prepare('INSERT INTO relations VALUES (?,?,?)').run('underTrash', 'pTrash', 'in');
+rw.prepare('INSERT INTO relations VALUES (?,?,?)').run('underFin', 'n6', 'in');
+const pathsOf = () => previewTrashNotes(rw, { ids: ['underArch', 'underTrash', 'underFin'] }).items.map((item) => item.path);
+assert.deepEqual(pathsOf(), ['…', '…', 'Notible / …'], 'trashed, archived and (finance off) finance ancestors are masked');
+assert.ok(!/Archived project|Trashed project|Confidential cost/.test(JSON.stringify(pathsOf())));
+setting('include_finance', '1');
+assert.deepEqual(pathsOf(), ['…', '…', 'Notible / Confidential cost'], 'finance on: a finance ancestor is shown');
+setting('include_finance', '0');
+// F3: with finance off, edit errors do not tell finance, trashed or archived ids from missing ones.
+const editError = (id) => { try { proposeObjectUpdate(rw, { id, title: 'z' }); return 'proposed'; } catch (e) { return e.message; } };
+for (const id of ['n6', 'n4', 'n5']) assert.equal(editError(id), editError('nowhere'), `edit error for ${id} matches a missing id`);
+const applyError = (objectId) => { try { applyObjectUpdate(rw, { objectId, expectedUpdatedAt: 0, after: { title: 'z', content: '', props: '{}' } }); return 'applied'; } catch (e) { return e.message; } };
+for (const id of ['n6', 'n4', 'n5']) assert.equal(applyError(id), applyError('nowhere'), `apply error for ${id} matches a missing id`);
+const undoError = (objectId) => { try { restoreMcpChange(rw, { objectId, historyId: 1 }); return 'restored'; } catch (e) { return e.message; } };
+for (const id of ['n6', 'n4', 'n5']) assert.equal(undoError(id), undoError('nowhere'), `undo error for ${id} matches a missing id`);
+setting('include_finance', '1');
+assert.match(editError('n6'), /Finance/, 'finance on: the item is readable, so the real reason is given');
+setting('include_finance', '0');
+// list_changes: no events of items that are now trashed or archived, nor finance ones (finance off); finance props stripped.
+const ev = rw.prepare('INSERT INTO integration_events VALUES (?,?,?,?,?,?)');
+ev.run(10, 'object.updated', 'n4', 'note', 130, JSON.stringify({ title: 'Old note' }));
+ev.run(11, 'object.updated', 'n5', 'note', 131, JSON.stringify({ title: 'Deleted note about milk' }));
+ev.run(12, 'object.updated', 'n6', 'note', 132, JSON.stringify({ title: 'Confidential cost' })); // object_type stale, current type is finance
+ev.run(13, 'object.updated', 'budgetNote', 'note', 133, JSON.stringify({ title: 'Renamed', props: { approvedBudget: 9, plannedBudget: 1, tag: 'x' } }));
+ev.run(14, 'object.deleted', 'purged', 'note', 134, JSON.stringify({ title: 'Purged' }));
+const since10 = () => listChanges(rw, { after: 9 });
+assert.deepEqual(since10().map((e) => e.id), [13, 14], 'trashed, archived and finance events left out; a purged item keeps its delete event');
+assert.deepEqual(since10()[0].payload.props, { tag: 'x' }, 'finance off: budget props stripped from a list_changes payload');
+assert.ok(!/Old note|Deleted note about milk|Confidential cost|approvedBudget|plannedBudget/.test(JSON.stringify(since10())));
+setting('include_finance', '1');
+assert.deepEqual(since10().map((e) => e.id), [12, 13, 14], 'finance on: finance events listed');
+assert.deepEqual(since10()[1].payload.props, { approvedBudget: 9, plannedBudget: 1, tag: 'x' });
+setting('include_finance', '0');
 
 // --- MCP-CLEANUP (Hive #13): preview + submit only ---------------------------
 // Same vector as `fingerprint_matches_the_mcp_server_vector` in mcp_cleanup.rs.
@@ -253,7 +372,7 @@ preview = previewTrashNotes(rw, { ids: ['c2', 'c2', 'locked', 'fav', 'folder', '
 const why = Object.fromEntries(preview.items.map((item) => [item.id, item.excluded ?? 'ok']));
 assert.deepEqual(why, {
   c2: 'ok', locked: 'protected', fav: 'protected (opens on start)', folder: 'contains other items',
-  n3: 'not a note (only notes can be cleaned up)', n4: 'already trashed or archived', n5: 'already trashed or archived',
+  n3: 'not a note (only notes can be cleaned up)', n4: 'not found', n5: 'not found',
   missing: 'not found', evil: 'ok',
 }, 'duplicates collapse; tasks, protected, the favourite, containers, archived and trashed are excluded');
 assert.equal(preview.items.find((item) => item.id === 'c2').incomingLinks, 1);

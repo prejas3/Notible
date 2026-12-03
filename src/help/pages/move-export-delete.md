@@ -21,6 +21,7 @@ Right-clicking a row offers the rest: add something inside it, **Rename** (also 
 ## Import
 
 - **Import Markdown** at the bottom of the sidebar turns a .md file into a note.
+- **From Windows Explorer:** right-click a .md file and choose **Open with → Notible**. It becomes a note and opens, in the Notible window that is already open if there is one. The file itself is not changed. Opening the same file again goes back to the same note, unless that note is in the trash or archived. Files up to 5 MB, saved as UTF-8.
 - **Import here…** in a container's right-click menu brings an exported JSON file back, inside that container.
 
 ## Delete and restore

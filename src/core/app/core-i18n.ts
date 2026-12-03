@@ -20,7 +20,7 @@ const legacyPolish: Record<string, Translation> = {
   "Note content": "Note content",
   "Core settings sections": "Core settings sections",
   "Optional command input": "Optional command input",
-  "Plugin commands": "Komendy pluginów",
+  "Plugin commands": "Komendy wtyczek",
   "Writing commands": "Komendy edytora",
   "Backlinks and document stats": "Odnośniki zwrotne i statystyki dokumentu",
   "Search results": "Wyniki wyszukiwania",
@@ -36,7 +36,7 @@ const legacyPolish: Record<string, Translation> = {
   "Link another note with [[title]] to see it here.": "Użyj [[tytuł]] w innej notatce, aby zobaczyć ją tutaj.",
   "Open source note": "Otwórz notatkę źródłową",
   "Optional text or JSON input": "Opcjonalny tekst lub dane JSON",
-  "Active plugin settings": "Aktywne ustawienia pluginów",
+  "Active plugin settings": "Aktywne ustawienia wtyczek",
   "Create": "Utwórz",
   "Back to parent": "Wróć do elementu nadrzędnego",
   "Move to trash": "Przenieś do kosza",
@@ -87,7 +87,7 @@ const legacyPolish: Record<string, Translation> = {
   "Search…": "Szukaj…",
   Search: "Szukaj",
   // Plugin host / authoring
-  "Re-read this plugin from disk": "Wczytaj ponownie ten plugin z dysku",
+  "Re-read this plugin from disk": "Wczytaj ponownie tę wtyczkę z dysku",
   "No folder chosen": "Nie wybrano folderu",
   "Choose…": "Wybierz…",
   // Workspace dashboard (notible.views). Resolved through the shared `app`
@@ -175,7 +175,7 @@ const legacyPolish: Record<string, Translation> = {
   "Move target": "Cel przeniesienia",
   "Next month": "Następny miesiąc",
   "Paste an object id…": "Wklej identyfikator obiektu…",
-  Plugins: "Pluginy",
+  Plugins: "Wtyczki",
   "Previous month": "Poprzedni miesiąc",
   "Print / Save as PDF": "Drukuj / Zapisz jako PDF",
   Project: "Projekt",
@@ -203,15 +203,15 @@ const legacyPolish: Record<string, Translation> = {
   "Zoom in": "Powiększ",
   "Zoom out": "Pomniejsz",
   // Plugin Matrix
-  "Search plugins": "Szukaj pluginów",
-  "Search plugins…": "Szukaj pluginów…",
+  "Search plugins": "Szukaj wtyczek",
+  "Search plugins…": "Szukaj wtyczek…",
   // Community plugin market (Model A — unsigned install)
   Install: "Zainstaluj",
   "Install {name} {version}?": "Zainstalować {name} {version}?",
   "Published by {author}. It is not reviewed or verified by Notible for this version. Once installed it runs with full access to your notes and the internet, like any plugin.":
-    "Publikowany przez {author}. Nie jest przeglądany ani weryfikowany przez Notible dla tej wersji. Po instalacji działa z pełnym dostępem do Twoich notatek i internetu, jak każdy plugin.",
+    "Opublikowana przez {author}. Ta wersja nie jest weryfikowana przez Notible. Po instalacji działa z pełnym dostępem do Twoich notatek i internetu, jak każda wtyczka.",
   "Community plugins are published by other people and are not reviewed by Notible. You install them at your own risk.":
-    "Pluginy społeczności są publikowane przez inne osoby i nie są przeglądane przez Notible. Instalujesz je na własną odpowiedzialność.",
+    "Wtyczki społeczności są publikowane przez inne osoby i nie są przeglądane przez Notible. Instalujesz je na własną odpowiedzialność.",
   // Container module picker
   project: "projekt",
   folder: "folder",
@@ -251,6 +251,9 @@ const english: Record<string, Translation> = {
   "{count} days ago": { one: "{count} day ago", other: "{count} days ago" },
   "in {count} days": { one: "in {count} day", other: "in {count} days" },
   "{count} days": { one: "{count} day", other: "{count} days" },
+  "Exported {count} objects to “{file}”.": { one: "Exported {count} object to “{file}”.", other: "Exported {count} objects to “{file}”." },
+  "Imported {count} objects.": { one: "Imported {count} object.", other: "Imported {count} objects." },
+  "Removed {count} unused images.": { one: "Removed {count} unused image.", other: "Removed {count} unused images." },
   "{count} items moved to the trash.": { one: "{count} item moved to the trash.", other: "{count} items moved to the trash." },
   "{count} items deleted for good.": { one: "{count} item deleted for good.", other: "{count} items deleted for good." },
   "Create {count} tasks": { one: "Create {count} task", other: "Create {count} tasks" },

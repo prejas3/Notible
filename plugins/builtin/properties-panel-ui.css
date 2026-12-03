@@ -8,7 +8,8 @@
    whole panel) far past the actual sidebar width. */
 .pp-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; min-width: 0; }
 .pp-heading { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
-.pp-customize-btn { display: inline-flex; align-items: center; margin-left: auto; }
+.pp-customize-btn { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+.pp-customize-btn:hover { background: var(--notible-hover); color: var(--notible-text); }
 .pp-order-editor { display: grid; gap: 16px; }
 .pp-order-section h4 { margin: 0 0 6px; color: var(--notible-muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
 .pp-order-list { display: grid; gap: 2px; min-height: 8px; margin: 0; padding: 0; list-style: none; }

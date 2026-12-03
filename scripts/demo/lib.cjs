@@ -29,7 +29,8 @@ async function openObject(ctx, title) {
   const search = ctx.page.locator(".core-search input");
   if (!(await search.isVisible())) await ctx.page.locator(".core-search-action").click();
   await search.fill(title);
-  const hit = ctx.page.locator(".core-search-hit", { hasText: title }).first();
+  const heading = ctx.page.locator("strong").and(ctx.page.getByText(title, { exact: true }));
+  const hit = ctx.page.locator(".core-search-hit", { has: heading }).first();
   await hit.waitFor({ timeout: 8000 });
   await hit.click();
 }

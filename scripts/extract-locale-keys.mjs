@@ -73,6 +73,13 @@ export function collectKeys() {
       // matter most, because they are the ones with grammar in them.
       // tCore: the same catalogue, called outside React (Markdown renderer, error boundary).
       for (const match of source.matchAll(/\b(?:t|tr|tCore)\(\s*"([^"]+)"\s*[,)]/g)) keys.add(match[1]);
+      // Built-in object tabs provide labels and descriptions to the module picker.
+      if (dir === "plugins/builtin") {
+        for (const match of source.matchAll(/label: "([^"]+)"(?:, description: "([^"]+)")?, objectTypes:/g)) {
+          keys.add(match[1]);
+          if (match[2]) keys.add(match[2]);
+        }
+      }
       // Single-quoted keys too: a key that itself contains "quotes" (Hive #28).
       for (const match of source.matchAll(/\b(?:t|tr|tCore)\(\s*'([^']+)'\s*[,)]/g)) keys.add(match[1]);
     }

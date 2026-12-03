@@ -34,6 +34,12 @@ Turn built-in plugins on and off, install from the market, and change each plugi
 
 Backups and the trash. See [Move, export and delete](help:move-export-delete#delete-and-restore).
 
+## MCP server
+
+Lets an AI assistant on this computer (Claude Code, Codex or another MCP client) work with your notes. The panel shows how to connect one and what it may and may not do. **Allow edits** lets it create and change notes, tasks and issues; each change is recorded and can be undone. **Include finance data** (off at first) lets it read finance items. It can never permanently delete anything, and it never changes finance items or a project's budget settings.
+
+A note you mark **Protect from AI** (right-click it in the sidebar) can still be read, but the assistant cannot change it or move it to the trash. Items in the trash or archived are hidden from it completely. These settings are stored on this computer only.
+
 ## Updates and About
 
-Check for and install updates, and see which version you are running and what changed in it. Plugin API and developer details are under **Technical details** in About.
+Check for and install updates, and see which version you are running and what changed in it. **Report a bug** and **Send feedback** open a new issue on GitHub in your browser; a bug report is filled in with your Notible version and operating system. Plugin API and developer details are under **Technical details** in About.

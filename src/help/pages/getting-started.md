@@ -30,5 +30,6 @@ Some blocks come from plugins, and appear only while that plugin is on.
 - **Search** is the magnifier next to **+** (or `Ctrl+K`). It finds notes, settings and pages of this Help.
 - **Help** — what you are reading — is at the bottom of the sidebar, or press `F1` anywhere.
 - **Settings** is at the bottom of the sidebar: appearance, languages, hotkeys, plugins, recovery and updates.
+- **Found a bug or have an idea?** **Report a bug** and **Send feedback** at the end of Help's list of pages (and in Settings → About) open a new issue on GitHub in your browser. Nothing is sent until you submit it there.
 
 ![Search finds pages of this Help too](help/help-search.webp)

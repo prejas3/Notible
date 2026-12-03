@@ -32,9 +32,9 @@ tombstone remains the authoritative deletion marker for that object.
 
 ## MCP
 
-Run `mcp-server/index.js` with `NOTIBLE_DB_PATH` pointing to `notible.db`. Available read-only tools are `search_notes`, `list_notes`, `get_note`, `list_types`, and `list_changes`. The MCP server never mutates the workspace.
+Run `mcp-server/index.js` with `NOTIBLE_DB_PATH` pointing to `notible.db`; the installed app bundles it, and Settings → MCP server shows a ready-made client configuration. Read tools are `search_notes`, `list_notes`, `get_note`, `list_types`, and `list_changes`. With **Allow edits** on (the default), `propose_object_update`, `apply_object_update`, `undo_mcp_update`, and `create_object` make recorded, undoable changes to notes, tasks, and issues; cleanup tools can only ask the user to move notes to the Trash. Nothing is ever permanently deleted. See [`mcp-server/README.md`](../mcp-server/README.md) for the full contract.
 
-Finance objects (`financial_entry`, `time_entry`, and `vendor`) are excluded from all MCP reads and the change stream by default. A user who explicitly wants to expose them can start the server with `NOTIBLE_INCLUDE_FINANCE=1`. This is a local permission boundary; integrations must never enable it silently.
+Trashed and archived items are invisible to MCP: asking for one by id answers as if it did not exist. Items marked **Protect from AI** can be read but not changed. Finance objects (`financial_entry`, `time_entry`, and `vendor`) and a project's budget settings are excluded from all MCP reads and the change stream unless the user turns on **Include finance data** in Settings → MCP server; they are never editable over MCP. Environment variables can only narrow access (`NOTIBLE_INCLUDE_FINANCE=0`, `NOTIBLE_MCP_APPROVAL_MODE=propose-only`). This is a local permission boundary; integrations must never widen it silently.
 
 ## Import
 

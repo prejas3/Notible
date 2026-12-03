@@ -2,15 +2,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { renderCoreMarkdown } from "../core/app/CoreMarkdownEditor.tsx";
 import { tCore } from "../core/app/core-i18n.ts";
+import { GITHUB_REPOSITORY_URL } from "../core/app/github-links.ts";
 import { HELP_CHAPTERS, HELP_ORDER } from "./index.ts";
 import { HELP_PAGES } from "./pages.ts";
 import { renderHelpPage } from "./render.ts";
 import "./help.css";
 
-export function HelpScreen({ target, onNavigate, onOpenSettingsPlugins }: {
+export function HelpScreen({ target, onNavigate, onOpenSettingsPlugins, onReportBug, onSendFeedback, onOpenRepository }: {
   target: { id: string; slug?: string };
   onNavigate: (id: string, slug?: string) => void;
   onOpenSettingsPlugins: () => void;
+  onReportBug: () => void;
+  onSendFeedback: () => void;
+  onOpenRepository: React.MouseEventHandler<HTMLAnchorElement>;
 }) {
   const page = HELP_PAGES.get(target.id) ?? HELP_PAGES.get(HELP_ORDER[0]);
   const html = useMemo(() => (page ? renderHelpPage(page.body, renderCoreMarkdown) : ""), [page]);
@@ -82,6 +86,11 @@ export function HelpScreen({ target, onNavigate, onOpenSettingsPlugins }: {
             ))}
           </div>
         ))}
+        <div className="core-help-chapter">
+          <button type="button" onClick={onReportBug}>{tCore("Report a bug")}</button>
+          <button type="button" onClick={onSendFeedback}>{tCore("Send feedback")}</button>
+          <a className="core-help-link" href={GITHUB_REPOSITORY_URL} onClick={onOpenRepository}>{tCore("GitHub repository")}</a>
+        </div>
       </nav>
       <article
         ref={articleRef}

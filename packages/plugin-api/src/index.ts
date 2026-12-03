@@ -254,7 +254,7 @@ export interface ViewMountContext {
   /** Present when the surface was opened inside a container object. */
   containerId?: string;
   theme: { mode: "paper" | "night"; token(name: string): string };
-  openObject(id: string): Promise<void>;
+  openObject(id: string, options?: { focusTitle?: boolean }): Promise<void>;
   /** Tell the host this surface changed data it does not own. */
   notifyChanged(): void;
 }
@@ -1334,8 +1334,8 @@ export const UI_SLOTS = [
   "editor.footer",
   "object.properties",
   "settings.section",
-  // API 1.22. One floating box in the bottom-left corner of the note area,
-  // for a helper character. One occupant at a time: the user picks it in
+  // API 1.22. The helper dock in the sidebar footer, above Import Markdown,
+  // Help and Settings. One occupant at a time: the user picks it in
   // Settings → Plugins. Core draws "Helper · name (id)" under it.
   "workspace.corner",
 ] as const;

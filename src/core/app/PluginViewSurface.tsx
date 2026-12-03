@@ -1,8 +1,7 @@
-import { tCore } from "./core-i18n.ts";
+import { tCore, useCoreI18n } from "./core-i18n.ts";
 import { Component, useEffect, useState, type ComponentType, type ErrorInfo, type ReactNode } from "react";
-import type { ViewRegistration } from "../../../packages/plugin-api/src/index";
+import type { ViewMountContext, ViewRegistration } from "../../../packages/plugin-api/src/index";
 import { extensionHost } from "../extensions/runtime";
-import { useI18n } from "../../lib/i18n";
 import { getObject, type NObject } from "../../lib/api";
 import { PluginDomMount } from "./CorePluginSurfaces";
 
@@ -12,8 +11,10 @@ export interface PluginViewItem {
   registration: ViewRegistration;
 }
 
+type OpenObjectOptions = Parameters<ViewMountContext["openObject"]>[1];
+
 export interface PluginViewHostBridge {
-  openObject(id: string): Promise<void>;
+  openObject: ViewMountContext["openObject"];
   notifyChanged(): void;
 }
 
@@ -31,8 +32,8 @@ function registeredView(pluginId: string, viewId = "surface"): PluginViewItem | 
 
 /** Core host for plugin-owned view surfaces. Legacy views remain available in
  * the normal workspace until their equivalence row is explicitly migrated. */
-export function PluginViewsSurface({ onClose, onOpenObject }: { onClose?: () => void; onOpenObject?: (object: NObject) => void }) {
-  const { t } = useI18n();
+export function PluginViewsSurface({ onClose, onOpenObject }: { onClose?: () => void; onOpenObject?: (object: NObject, options?: OpenObjectOptions) => void }) {
+  const { t } = useCoreI18n();
   const [items, setItems] = useState<PluginViewItem[]>(registeredViews);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
@@ -51,9 +52,9 @@ export function PluginViewsSurface({ onClose, onOpenObject }: { onClose?: () => 
     <section className="plugin-view-host" data-plugin-view-host>
       <header className="plugin-view-host-header">
         <div>
-          <p className="settings-plugins-eyebrow">Core extension host</p>
-          <h1 className="settings-h2">Plugin surfaces</h1>
-          <p className="settings-intro">Rendered by Core from public plugin registrations. Legacy workspace views remain available for comparison.</p>
+          <p className="settings-plugins-eyebrow">{t("Core extension host")}</p>
+          <h1 className="settings-h2">{t("Plugin surfaces")}</h1>
+          <p className="settings-intro">{t("Rendered by Core from public plugin registrations. Legacy workspace views remain available for comparison.")}</p>
         </div>
         {onClose && <button type="button" className="btn-icon" onClick={onClose} aria-label={t("Close")}>×</button>}
       </header>
@@ -70,15 +71,15 @@ export function PluginViewsSurface({ onClose, onOpenObject }: { onClose?: () => 
               <small>{item.pluginId}</small>
             </button>
           ))}
-          {items.length === 0 && <p className="settings-intro">No plugin views are active.</p>}
+          {items.length === 0 && <p className="settings-intro">{t("No plugin views are active.")}</p>}
         </nav>
         <div className="plugin-view-host-content">
           <PluginViewRegistrationSurface
             item={selected}
             host={{
-              openObject: async (id) => {
+              openObject: async (id, options) => {
                 const object = await getObject(id);
-                if (object) onOpenObject?.(object);
+                if (object) onOpenObject?.(object, options);
               },
               notifyChanged: () => window.dispatchEvent(new Event("notible:workspace-changed")),
             }}
@@ -114,6 +115,7 @@ function resolveViewComponent(module: Record<string, unknown>): ComponentType<Pl
 }
 
 export function PluginViewRegistrationSurface({ item, host, viewProps }: { item?: PluginViewItem; host?: PluginViewHostBridge; viewProps?: Omit<PluginViewComponentProps, "context" | "host"> }) {
+  const { t } = useCoreI18n();
   const [Component, setComponent] = useState<ComponentType<PluginViewComponentProps> | null>(null);
   const [failed, setFailed] = useState(false);
   const render = item?.registration.render;
@@ -138,7 +140,7 @@ export function PluginViewRegistrationSurface({ item, host, viewProps }: { item?
     return () => { active = false; };
   }, [item?.key, render]);
 
-  if (!item) return <div className="settings-section"><p className="settings-intro">Select an active plugin view.</p></div>;
+  if (!item) return <div className="settings-section"><p className="settings-intro">{t("Select an active plugin view.")}</p></div>;
 
   // A view registered through the *public* contract renders itself into a
   // plain element. Until this branch existed, `mount` worked for slots and
@@ -171,7 +173,7 @@ export function PluginContainerView({
   onUseLegacy,
 }: {
   containerId: string;
-  onOpenObject: (id: string) => void;
+  onOpenObject: (id: string, options?: OpenObjectOptions) => void;
   onUseLegacy: () => void;
 }) {
   return <PluginContainerSurface pluginId="notible.views" containerId={containerId} onOpenObject={onOpenObject} onUseLegacy={onUseLegacy} />;
@@ -188,9 +190,10 @@ export function PluginContainerSurface({
 }: {
   pluginId: string;
   containerId: string;
-  onOpenObject?: (id: string) => void;
+  onOpenObject?: (id: string, options?: OpenObjectOptions) => void;
   onUseLegacy: () => void;
 }) {
+  const { t } = useCoreI18n();
   const [item, setItem] = useState<PluginViewItem | undefined>(() => registeredView(pluginId));
   useEffect(() => {
     const refresh = () => setItem(registeredView(pluginId));
@@ -198,14 +201,14 @@ export function PluginContainerSurface({
     return extensionHost.onChange(refresh).dispose;
   }, [pluginId]);
   const host: PluginViewHostBridge = {
-    openObject: async (id) => {
+    openObject: async (id, options) => {
       const object = await getObject(id);
-      if (object) onOpenObject?.(object.id);
+      if (object) onOpenObject?.(object.id, options);
     },
     notifyChanged: () => window.dispatchEvent(new Event("notible:workspace-changed")),
   };
   return <section className="plugin-container-view" data-plugin-container-view={pluginId}>
-    <div className="plugin-container-view-toolbar"><span>Plugin-owned container view</span><button type="button" className="btn-icon" onClick={onUseLegacy}>Use legacy view</button></div>
-    {item ? <PluginViewRegistrationSurface item={item} host={host} viewProps={{ initialContainerId: containerId }} /> : <div className="settings-section" role="alert"><p className="settings-intro">The {pluginId} plugin is not active.</p><button type="button" className="btn-primary" onClick={onUseLegacy}>Use legacy view</button></div>}
+    <div className="plugin-container-view-toolbar"><span>{t("Plugin-owned container view")}</span><button type="button" className="btn-icon" onClick={onUseLegacy}>{t("Use legacy view")}</button></div>
+    {item ? <PluginViewRegistrationSurface item={item} host={host} viewProps={{ initialContainerId: containerId }} /> : <div className="settings-section" role="alert"><p className="settings-intro">{t("The {pluginId} plugin is not active.", { pluginId })}</p><button type="button" className="btn-primary" onClick={onUseLegacy}>{t("Use legacy view")}</button></div>}
   </section>;
 }

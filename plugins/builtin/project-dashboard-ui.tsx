@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, DragEvent as ReactDragEvent, PointerEvent as ReactPointerEvent } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import type { PluginContext, PluginObject, PluginType } from "../../packages/plugin-api/src/index.ts";
 import { ViewContent, dateLabel, selectOptions } from "./views-ui.tsx";
 import { shownStatuses } from "./task-statuses.ts";
@@ -43,6 +43,7 @@ function isConflict(value: unknown) { return errorMessage(value).toLowerCase().i
 function labelOf(value: string): string {
   if (!value) return value;
   if (value.toLowerCase() === "todo") return "To do";
+  if (value.toLowerCase() === "review") return "In review";
   const spaced = value.replaceAll(/[-_]/g, " ");
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
@@ -705,6 +706,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
   // editing here, same as Finance's entry form — they used to be created as
   // bare notes with no schema fields exposed (Feedback #5 item 2).
   const [planningCreateType, setPlanningCreateType] = useState<"milestone" | "cycle" | "release">("milestone");
+  const [planningCreateOpen, setPlanningCreateOpen] = useState(false);
   const [planningTitle, setPlanningTitle] = useState("");
   const [planningValues, setPlanningValues] = useState<Record<string, unknown>>({});
   const [editingPlanningId, setEditingPlanningId] = useState<string | null>(null);
@@ -762,6 +764,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
       // switching type carried fields the new type has no schema for.
       setPlanningTitle("");
       setPlanningValues({});
+      setPlanningCreateOpen(false);
       await refresh();
       host?.notifyChanged();
     } catch (value) { setError(errorMessage(value)); }
@@ -1080,17 +1083,23 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
 
     {tab === "tasks" && <div className="pd-panel core-view-in" key="tasks">
       <div className="pd-panel-actions">
-        <button type="button" className="pd-primary" onClick={() => void createTask()}>+ New task</button>
-        <label className="pd-filter">Status
+        <button type="button" className="pd-primary" onClick={() => void createTask()}>+ {t("New task")}</button>
+        <label className="pd-filter">{t("Status")}
           <div className="pd-multiselect-menu">
-            <button type="button" className="pd-multiselect-toggle" onClick={() => setStatusMenuOpen((current) => !current)}>{statusFilters.length === 0 ? "All" : `${statusFilters.length} selected`}</button>
-            {statusMenuOpen && <div className="pd-multiselect-panel" role="menu" onMouseLeave={() => setStatusMenuOpen(false)}>
-              {statusOptions.map((option) => <label key={option}><input type="checkbox" checked={statusFilters.includes(option)} onChange={(event) => setStatusFilters((current) => event.target.checked ? [...current, option] : current.filter((value) => value !== option))} />{labelOf(option)}</label>)}
+            <button type="button" className="pd-multiselect-toggle" aria-expanded={statusMenuOpen} onClick={() => setStatusMenuOpen((current) => !current)}>{statusFilters.length === 0 ? t("All") : t("Selected: {count}", { count: statusFilters.length })}</button>
+            {statusMenuOpen && <div className="pd-multiselect-panel" role="group" aria-label={t("Status")} onMouseLeave={() => setStatusMenuOpen(false)}>
+              {statusOptions.map((option) => <label key={option}>
+                <span className="pd-status-checkbox">
+                  <input type="checkbox" checked={statusFilters.includes(option)} onChange={(event) => setStatusFilters((current) => event.target.checked ? [...current, option] : current.filter((value) => value !== option))} />
+                  <Check size={12} aria-hidden="true" />
+                </span>
+                {t(labelOf(option))}
+              </label>)}
             </div>}
           </div>
         </label>
-        <label className="pd-filter">{t("Priority")}<Select value={priorityFilter} ariaLabel={t("Priority")} placeholder={t("All")} onChange={(next) => setPriorityFilter(next)} options={priorityOptions.map((option) => ({ value: option, label: labelOf(option) }))} /></label>
-        <label className="pd-filter">{t("Due")}<Select value={dueFilter} ariaLabel={t("Due")} placeholder={t("Any")} onChange={(next) => setDueFilter(next as typeof dueFilter)} options={[{ value: "overdue", label: "Overdue" }, { value: "today", label: "Today" }, { value: "this_week", label: "This week" }, { value: "no_date", label: "No date" }]} /></label>
+        <label className="pd-filter">{t("Priority")}<Select value={priorityFilter} ariaLabel={t("Priority")} placeholder={t("All")} onChange={(next) => setPriorityFilter(next)} options={priorityOptions.map((option) => ({ value: option, label: t(labelOf(option)) }))} /></label>
+        <label className="pd-filter">{t("Due")}<Select value={dueFilter} ariaLabel={t("Due")} placeholder={t("Any")} onChange={(next) => setDueFilter(next as typeof dueFilter)} options={[{ value: "overdue", label: t("Overdue") }, { value: "today", label: t("Today") }, { value: "this_week", label: t("This week") }, { value: "no_date", label: t("No date") }]} /></label>
         {propertyKeys.length > 0 && <label className="pd-filter">{t("Property")}<Select value={propertyFilterKey} ariaLabel={t("Property")} placeholder={t("None")} onChange={(next) => { setPropertyFilterKey(next); setPropertyFilterValue(""); }} options={propertyKeys.map((key) => ({ value: key, label: labelOf(key) }))} /></label>}
         {propertyFilterKey && <label className="pd-filter">{t("Value")}<Select value={propertyFilterValue} ariaLabel={t("Value")} placeholder={t("Any")} onChange={(next) => setPropertyFilterValue(next)} options={propertyValueOptions.map((value) => ({ value, label: value }))} /></label>}
       </div>
@@ -1107,9 +1116,14 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
     </div>}
 
     {tab === "milestones" && <div className="pd-panel pd-panel-narrow core-view-in" key="milestones">
-      <div className="pd-card pd-create">
+      <div className="pd-panel-actions">
+        {!loading && planning.length === 0 && <p className="pd-muted">{t("No milestones, cycles or releases yet.")}</p>}
+        <button type="button" className="pd-primary" aria-expanded={planningCreateOpen} onClick={() => setPlanningCreateOpen((open) => !open)}>
+          {t("New planning item")}
+        </button>
+      </div>
+      {planningCreateOpen && <div className="pd-card pd-create">
         <div className="pd-create-head">
-          <h3>{t("New planning item")}</h3>
           <p className="pd-muted">{t("A milestone is a date to hit, a cycle is a stretch of work, a release is something you ship.")}</p>
         </div>
         <div className="pd-create-row">
@@ -1128,14 +1142,14 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
           </label>
           <label className="pd-field">
             <span>{t("Title")}</span>
-            <input placeholder={t("What is it called?")} value={planningTitle} onChange={(event) => setPlanningTitle(event.target.value)} />
+            <input autoFocus placeholder={t("What is it called?")} value={planningTitle} onChange={(event) => setPlanningTitle(event.target.value)} />
           </label>
         </div>
         <PropertiesEditor type={planningCreateTypeDef} values={planningValues} onChange={setPlanningValues} context={context} />
         <div className="pd-create-actions">
           <button type="button" className="pd-primary" disabled={!planningTitle.trim()} onClick={() => void createPlanningItemWithValues()}>{t("Create")}</button>
         </div>
-      </div>
+      </div>}
 
       {editingPlanningRecord && <div className="pd-card">
         <h3>{editingPlanningRecord.title || "Untitled"}</h3>
@@ -1147,9 +1161,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
         </div>
       </div>}
 
-      {planning.length === 0
-        ? <p className="pd-muted">{t("No milestones, cycles or releases yet.")}</p>
-        : <div className="pd-plan-board">
+      {planning.length > 0 && <div className="pd-plan-board">
             {([["milestone", t("Milestones")], ["release", t("Releases")], ["cycle", t("Cycles")]] as const).map(([kind, heading]) => {
               const items = planning.filter((item) => item.type === kind);
               return <section className="pd-plan-col" key={kind}>

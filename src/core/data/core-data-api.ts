@@ -109,8 +109,14 @@ export function clearHistory(objectId: string): Promise<number> {
   return invoke("clear_history", { objectId });
 }
 
-export function trashObject(id: string): Promise<PluginObject | null> {
-  return invoke<PluginObject | null>("trash_object", { id }).then((object) => { notifyWorkspaceChanged(); notifyObjectEvent("trashed", object); return object; });
+export function trashObject(id: string, expectedUpdatedAt?: number): Promise<PluginObject | null> {
+  return invoke<PluginObject | null>("trash_object", { id, expectedUpdatedAt }).then((object) => {
+    if (object) {
+      notifyWorkspaceChanged();
+      notifyObjectEvent("trashed", object);
+    }
+    return object;
+  });
 }
 
 export function restoreObject(id: string): Promise<PluginObject | null> {

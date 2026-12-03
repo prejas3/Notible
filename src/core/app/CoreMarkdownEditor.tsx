@@ -1,6 +1,8 @@
 import { tCore, tr, useCoreI18n } from "./core-i18n.ts";
 import { forwardRef, useEffect, useMemo, useRef, useState, type KeyboardEvent, type UIEvent } from "react";
 import type { CodeBlockEditorBridge } from "./codeBlockMounts.ts";
+import { detectCodeLanguage } from "./codeLanguage.ts";
+import { highlightEditorCode } from "./codeHighlight.ts";
 import { CODE_FORMAT_ACTIONS, formatCode, type CodeFormatAction } from "./codeFormat.ts";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -94,6 +96,12 @@ function markdownFromPastedHtml(html: string): string | null {
       return;
     }
     if (tag === "strong" && node.style?.fontWeight === "normal") tag = "span";
+    // CCS/1 WHY: Source editors can use colored <b> tokens inside preformatted
+    // divs. Unwrap those tokens so they do not count as rich-text formatting.
+    if (tag === "b" && node.style.color && !node.style.fontWeight) {
+      const wrapper = node.closest<HTMLElement>("div[style]");
+      if (wrapper && /^pre(?:-wrap)?$/u.test(wrapper.style.whiteSpace)) tag = "span";
+    }
     if (/^h[4-6]$/u.test(tag)) {
       const h3 = doc.createElement("h3");
       h3.append(...Array.from(node.childNodes));
@@ -126,7 +134,7 @@ function markdownFromPastedHtml(html: string): string | null {
     paragraph.append(...Array.from(body.childNodes));
     body.append(paragraph);
   }
-  const hasStructure = linked || body.querySelector("ul, ol, table, h1, h2, h3, blockquote, strong, b, em, i, u, s, strike, del");
+  const hasStructure = linked || body.querySelector("ul, ol, table, h1, h2, h3, blockquote, hr, strong, b, em, i, u, s, strike, del");
   if (!hasStructure) return null;
   const markdown = markdownFromCoreHtml(body);
   return markdown.trim() ? markdown : null;
@@ -141,32 +149,104 @@ function looksLikeCode(text: string): boolean {
   if (!trimmed || /^```/u.test(trimmed)) return false;
   const lines = trimmed.split("\n");
   if (lines.length < 2) return false;
-  const punctLines = lines.filter((line) => /[{};]|=>|^\s*(#|\/\/)/u.test(line)).length;
+  const nonHeadingLines = lines.filter((line) => !/^#{1,3} +\S/u.test(line));
+  const punctLines = nonHeadingLines.filter((line) => /[{};]|=>|^\s*(#|\/\/)/u.test(line)).length;
   const indentLines = lines.filter((line) => /^(\s{2,}|\t)/u.test(line)).length;
-  const keywordHit = /\b(function|const|let|var|def|class|import|export|public|private|static|return|SELECT|INSERT|UPDATE|#include|package|fn)\b/u.test(trimmed);
+  const keyword = /\b(function|const|let|var|def|class|import|export|public|private|static|return|SELECT|INSERT|UPDATE|package|fn)\b|^\s*#include\b/u;
+  const keywordHit = nonHeadingLines.some((line) => keyword.test(line));
+  // CCS/1 WHY: A Python comment followed by imports also resembles a Markdown heading.
+  const afterComment = lines.slice(1).filter((line) => line.trim());
+  if (/^# +\S/u.test(lines[0]) && afterComment.length > 0 &&
+      afterComment.every((line) => /^import +\w+(?:\.\w+)*(?: +as +\w+)? *$/u.test(line))) return true;
   return keywordHit && (punctLines / lines.length > 0.25 || indentLines / lines.length > 0.35);
 }
 
-/** Best-effort language tag for the fenced block a code-shaped paste gets
- * wrapped in — covers the languages CoreMarkdownEditor's syntax styling
- * (see core-code-lang / renderCoreMarkdown) is most likely to see: web,
- * Python, SQL, C-family, Java, Go, Rust, PHP, shell, CSS. Returns "" (no
- * tag) rather than guessing wrong when nothing matches confidently. */
-function detectCodeLanguage(text: string): string {
-  const trimmed = text.trim();
-  if (/<\/?[a-z][\w-]*[^>]*>/iu.test(trimmed) && /<\/\w+>|\/>/u.test(trimmed)) return "html";
-  if (/^\s*(SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM|CREATE\s+TABLE)\b/iu.test(trimmed)) return "sql";
-  if (/^\s*(#!\/bin\/(ba)?sh|\$\s+\w|sudo\s+\w)/mu.test(trimmed)) return "bash";
-  if (/^\s*(import|from)\s+\S+.*$|:\s*$/mu.test(trimmed) && /\bdef\s+\w+\s*\(.*\):/u.test(trimmed)) return "python";
-  if (/^\s*(package\s+main|func\s+\w+\s*\()/mu.test(trimmed)) return "go";
-  if (/^\s*fn\s+\w+\s*\(.*\)\s*(->|\{)/mu.test(trimmed) || /\blet\s+mut\b/u.test(trimmed)) return "rust";
-  if (/^\s*#include\s*<\w+>/mu.test(trimmed) || /\bstd::\w+/u.test(trimmed)) return "cpp";
-  if (/\bpublic\s+(static\s+)?(class|void)\b/u.test(trimmed) || /System\.out\.println/u.test(trimmed)) return "java";
-  if (/<\?php/u.test(trimmed) || /\$\w+\s*=(?!=)/u.test(trimmed) && /;\s*$/mu.test(trimmed)) return "php";
-  if (/^\s*[.#]?[\w-]+\s*\{[\s\S]*:[\s\S]*;[\s\S]*\}/mu.test(trimmed) && !/\bfunction\b|\bconst\b/u.test(trimmed)) return "css";
-  if (/:\s*(string|number|boolean|any|unknown|void)\b|\binterface\s+\w+|<\w+>\s*\(/u.test(trimmed)) return "typescript";
-  if (/\b(function|const|let|var)\b|=>|console\.log/u.test(trimmed)) return "javascript";
-  return "";
+/** A checklist line. `\s*`, not `\s+`: see the checklist branch of renderCoreMarkdown. */
+const TASK_LINE = /^\t*- (?:\[ \]|\[[xX]\])\s*/u;
+
+/** CCS/1 RULE: A pasted fence with no language gets the detected one (NO-127),
+ * like a block typed into. A named fence, "```text" included, keeps its name. */
+export function labelBareFences(markdown: string): string {
+  const lines = markdown.split("\n");
+  let open = -1;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    if (open >= 0) {
+      if (line.trim() !== "```") continue;
+      if (/^[ \t]*```[ \t]*$/u.test(lines[open] ?? "")) {
+        const language = detectCodeLanguage(lines.slice(open + 1, index).join("\n"));
+        if (language) lines[open] = (lines[open] ?? "").replace(/```[ \t]*$/u, "```" + language);
+      }
+      open = -1;
+    } else if (/^[ \t]*```[ \t]*[\w+-]*[ \t]*$/u.test(line)) open = index;
+  }
+  return lines.join("\n");
+}
+
+/** Recognize the editor's Markdown block syntax in the plain clipboard flavor. */
+function markdownBlocksFromPaste(text: string, dashList: boolean, codeLike: boolean): string | null {
+  const lines = text.split("\n");
+  const fence = /^[ \t]*```[ \t]*[\w+-]*[ \t]*$/u;
+  let insideFence = false;
+  let inComment = false;
+  const sourceLines = lines.map((line) => {
+    if (insideFence) {
+      if (line.trim() === "```") insideFence = false;
+      return "";
+    }
+    if (!inComment && fence.test(line)) insideFence = true;
+    if (!inComment && !/^[ \t]*\/\*/u.test(line)) return line;
+    inComment = !line.includes("*/");
+    return "";
+  });
+  const hasDistinctBlock = sourceLines.some((line, index) =>
+    fence.test(line) ||
+    /^(?:---+[ \t]*$|>[ \t]|!\[[^\]]*\]\([^)]+\)$|:::[ \t]+(?:columns|calendar)[ \t]*$)/u.test(line) ||
+    (isTableRow(line) && isTableSeparatorRow(sourceLines[index + 1] ?? "")));
+  // CCS/1 RULE: Multiline lists can override a code match based on indentation or comments alone.
+  const hasHeading = sourceLines.some((line) => /^#{1,3} +\S/u.test(line));
+  const hasOtherBlock = hasDistinctBlock || (!codeLike && hasHeading);
+  const listLine = (line: string) => !line.trimStart().includes("\t");
+  const hasList = sourceLines.some((line) => listLine(line) && (
+    /^\d+\. +\S/u.test(line) || (dashList && /^[ \t]*- +\S/u.test(line))));
+  const hasMultilineList = hasList && text.trimEnd().includes("\n");
+  const hasCodePunctuation = lines.some((line) => /[{};]|=>/u.test(line));
+  if (!hasOtherBlock && (!hasMultilineList || (codeLike && hasCodePunctuation))) return null;
+  if (!dashList) return text;
+
+  let inFence = false;
+  let inBulletList = false;
+  const indents = [0];
+  return lines.map((line, index) => {
+    if (inFence) {
+      if (line.trim() === "```") inFence = false;
+      return line;
+    }
+    const source = sourceLines[index];
+    if (fence.test(source)) inFence = true;
+    const bullet = listLine(source) && !/^[ \t]*\*(?:[ \t]*\*){2,}[ \t]*$/u.test(source)
+      ? (hasOtherBlock ? /^([ \t]*)[-*+]( +\S.*)$/u : /^([ \t]*)-( +\S.*)$/u).exec(source)
+      : null;
+    if (!bullet) {
+      inBulletList = false;
+      if (line.trim()) indents.length = 1;
+      return line;
+    }
+    const [, indent, content] = bullet;
+    const task = /^ \[[ xX]\]/u.test(content);
+    // The renderer groups consecutive dash bullets into one list. A blank
+    // line lets a following checklist start its own block.
+    const separator = inBulletList && task ? "\n" : "";
+    inBulletList = !task;
+    if (!indent.includes(" ")) {
+      indents.length = 1;
+      return `${separator}${indent}-${content}`;
+    }
+    const width = indent.replaceAll("\t", "    ").length;
+    while (indents.length > 1 && indents[indents.length - 1] > width) indents.pop();
+    if (width > indents[indents.length - 1]) indents.push(width);
+    return `${separator}${"\t".repeat(indents.length - 1)}-${content}`;
+  }).join("\n");
 }
 
 /** Turns plain-text bullet characters (•, ‣, ◦, ●, ▪) pasted with no
@@ -299,7 +379,17 @@ function indentAttribute(tabs: string) {
 /** Length of a code block's opening "```lang\n" line. */
 function codeFenceLength(pre: HTMLElement) { return 3 + (pre.dataset.lang ?? "").length + 1; }
 
-const CODE_LANGUAGES = ["", "bash", "cpp", "css", "go", "html", "java", "javascript", "json", "mermaid", "php", "python", "rust", "sql", "typescript", "yaml"];
+const CODE_LANGUAGES = ["text", "bash", "cpp", "css", "go", "html", "java", "javascript", "json", "mermaid", "php", "python", "rust", "sql", "typescript", "yaml"];
+
+function detectBlockLanguage(pre: HTMLElement): boolean {
+  const language = pre.dataset.lang ?? "";
+  const detected = detectCodeLanguage(pre.querySelector("code")?.textContent ?? "", language);
+  if (detected === language) return false;
+  pre.dataset.lang = detected;
+  const label = pre.querySelector(".core-code-lang");
+  if (label) label.textContent = detected;
+  return true;
+}
 
 /** The code block's language label is a button: it opens the language menu,
  * so the language can be changed once the block exists (E9). The fence line
@@ -382,9 +472,9 @@ export function renderCoreMarkdown(value: string, options: { dashList?: boolean 
     // `\s*`, not `\s+`: an empty checkbox serializes as "- [ ]" because
     // nodeMarkdown trims, so requiring a space after the bracket turned every
     // freshly inserted task item back into a plain bullet reading "[ ]".
-    if (/^\t*- (?:\[ \]|\[[xX]\])\s*/u.test(line)) {
+    if (TASK_LINE.test(line)) {
       const items: string[] = [];
-      while (index < lines.length && /^\t*- (?:\[ \]|\[[xX]\])\s*/u.test(lines[index] ?? "")) {
+      while (index < lines.length && TASK_LINE.test(lines[index] ?? "")) {
         const item = /^(\t*)- \[([ xX])\][^\S\t]*(.*)$/u.exec(lines[index] ?? "");
         if (item) items.push(`<li data-task="true" data-checked="${item[2].toLowerCase() === "x"}"${indentAttribute(item[1])}><span class="core-md-task-box" contenteditable="false">${item[2].toLowerCase() === "x" ? "✓" : ""}</span>${inlineHtml(item[3]) || "&#8203;"}</li>`);
         index += 1;
@@ -397,7 +487,10 @@ export function renderCoreMarkdown(value: string, options: { dashList?: boolean 
     // paragraph keeping the literal dash, matching what typing already does.
     if (dashList && /^\t*-\s+/u.test(line)) {
       const items: string[] = [];
-      while (index < lines.length && /^\t*-\s+/u.test(lines[index] ?? "")) {
+      // CCS/1 RULE: A checklist line ends a bullet list (NO-127). Saving writes
+      // two adjacent lists as "- a\n- [ ] b" with no blank line, and taking
+      // the task line in here showed it as a bullet reading "[ ] b".
+      while (index < lines.length && /^\t*-\s+/u.test(lines[index] ?? "") && !TASK_LINE.test(lines[index] ?? "")) {
         const item = lines[index] ?? "";
         items.push(`<li${indentAttribute(/^\t*/u.exec(item)?.[0] ?? "")}>${caretHost(inlineHtmlWithImageLines(item.replace(/^\t*-[^\S\t]*/u, "")))}</li>`);
         index += 1;
@@ -439,12 +532,19 @@ function nodeText(node: Element) {
   return (node.textContent ?? "").replace(/\u200b/gu, "").trim();
 }
 
+const MARKDOWN_LEADING_WHITESPACE = /^[^\S\t]+/u;
+const QUOTE_PREFIX = "> ";
+
 /** Inline-mark-aware serialization of an element's content — the counterpart
  * to nodeText for anything that should round-trip bold/italic/underline/
  * strike/highlight, not just plain characters. */
 function nodeMarkdown(node: Element): string {
   // Leading tabs are content (the Tab key's indent); other edge whitespace is not.
-  return Array.from(node.childNodes).map(inlineMarkdownOf).join("").replace(ZERO_WIDTH_SPACE, "").replace(/^[^\S\t]+|\s+$/gu, "");
+  return untrimmedNodeMarkdown(node).replace(MARKDOWN_LEADING_WHITESPACE, "").trimEnd();
+}
+
+function untrimmedNodeMarkdown(node: Element): string {
+  return Array.from(node.childNodes).map(inlineMarkdownOf).join("").replace(ZERO_WIDTH_SPACE, "");
 }
 
 /** The literal Markdown prefix a list item's own bullet/checkbox/number
@@ -483,7 +583,7 @@ function linesForElement(element: HTMLElement): string[] {
   const tag = element.tagName.toLowerCase();
   if (tag === "h1" || tag === "h2" || tag === "h3") return [`${"#".repeat(Number(tag.slice(1)))} ${nodeMarkdown(element)}`];
   if (tag === "p") return [nodeMarkdown(element)];
-  if (tag === "blockquote") return nodeMarkdown(element).split(/\r?\n/u).map((line) => `> ${line}`);
+  if (tag === "blockquote") return nodeMarkdown(element).split(/\r?\n/u).map((line) => QUOTE_PREFIX + line);
   if (tag === "hr") return ["---"];
   if (tag === "img") return [`![${(element as HTMLImageElement).alt}](${collapseMediaReference(element.getAttribute("src") ?? "")})`];
   if (tag === "pre") { const lang = element.dataset.lang ?? ""; const code = (element.querySelector("code")?.textContent ?? "").replace(ZERO_WIDTH_SPACE, ""); return [`\`\`\`${lang}\n${code}\n\`\`\``]; }
@@ -567,9 +667,8 @@ function markdownOffsetWithin(container: Node, anchor: Node, anchorOffset: numbe
 /** Markdown-space offset of an arbitrary DOM (node, offset) position within
  * the editor root — the shared basis for both the live caret offset and the
  * selection-toolbar's start/end range lookup. */
-export function markdownOffsetAt(root: HTMLElement, anchor: Node, anchorOffset: number): number {
-  const fullMarkdown = markdownFromCoreHtml(root);
-  if (!root.contains(anchor)) return fullMarkdown.length;
+export function markdownOffsetAt(root: HTMLElement, anchor: Node, anchorOffset: number, typingMarkdown?: string): number {
+  if (!root.contains(anchor)) return (typingMarkdown ?? markdownFromCoreHtml(root)).length;
 
   const children = Array.from(root.children) as HTMLElement[];
   const topChild = children.find((child) => child === anchor || child.contains(anchor));
@@ -579,7 +678,7 @@ export function markdownOffsetAt(root: HTMLElement, anchor: Node, anchorOffset: 
     // its own trimmed line — instead of jumping to the end of the document.
     const nodes = Array.from(root.childNodes);
     const index = nodes.indexOf(anchor as ChildNode);
-    if (index < 0 || anchor.nodeType !== Node.TEXT_NODE) return fullMarkdown.length;
+    if (index < 0 || anchor.nodeType !== Node.TEXT_NODE) return (typingMarkdown ?? markdownFromCoreHtml(root)).length;
     const bare = (node: Node) => (node.textContent ?? "").replace(ZERO_WIDTH_SPACE, "").trim();
     const before = nodes.slice(0, index).flatMap((node) => node.nodeType === Node.TEXT_NODE ? (bare(node) ? [bare(node)] : []) : node instanceof HTMLElement ? linesForElement(node) : []);
     const raw = (anchor.textContent ?? "").replace(ZERO_WIDTH_SPACE, "");
@@ -592,9 +691,20 @@ export function markdownOffsetAt(root: HTMLElement, anchor: Node, anchorOffset: 
   // line too early, so "/" and "# " were never seen on line 2+ (E2/E3).
   const rootNodes = Array.from(root.childNodes);
   const linesBefore = rootNodes.slice(0, rootNodes.indexOf(topChild)).flatMap(linesOfRootChild);
-  let offset = linesBefore.length ? linesBefore.join("\n").length + 1 : 0;
+  const prefix = linesBefore.length ? linesBefore.join("\n") + "\n" : "";
+  let offset = prefix.length;
 
   const tag = topChild.tagName.toLowerCase();
+  if (tag === "p" && typingMarkdown !== undefined) {
+    // CCS/1 WHY: typing can leave indentation in the DOM that serialization
+    // trims, shifting the slash filter into the text after the caret.
+    const raw = untrimmedNodeMarkdown(topChild);
+    const leading = raw.match(MARKDOWN_LEADING_WHITESPACE)?.[0].length ?? 0;
+    const local = markdownOffsetWithin(topChild, anchor, anchorOffset);
+    const beforeCaret = raw.trimEnd().slice(leading, Math.max(leading, local));
+    // CCS/1 WHY: the saved Markdown also collapses consecutive blank lines.
+    return (prefix + beforeCaret).replace(/\n{3,}/gu, "\n\n").length;
+  }
   if (tag === "ul" || tag === "ol") {
     const items = Array.from(topChild.children) as HTMLElement[];
     const li = items.find((item) => item === anchor || item.contains(anchor));
@@ -615,8 +725,13 @@ export function markdownOffsetAt(root: HTMLElement, anchor: Node, anchorOffset: 
     return offset;
   }
   if (tag === "blockquote") {
-    offset += 2 + markdownOffsetWithin(topChild, anchor, anchorOffset);
-    return offset;
+    const raw = untrimmedNodeMarkdown(topChild);
+    const leading = raw.match(MARKDOWN_LEADING_WHITESPACE)?.[0].length ?? 0;
+    const local = markdownOffsetWithin(topChild, anchor, anchorOffset);
+    const beforeCaret = raw.trimEnd().slice(leading, Math.max(leading, local));
+    // CCS/1 WHY: each quote line contributes a prefix absent from the DOM.
+    const lines = beforeCaret.split(/\r?\n/u);
+    return offset + lines.join("\n").length + lines.length * QUOTE_PREFIX.length;
   }
   if (tag === "table") {
     const entry = tableCellOffsets(topChild).find(({ cell }) => cell === anchor || cell.contains(anchor));
@@ -635,11 +750,11 @@ export function markdownOffsetAt(root: HTMLElement, anchor: Node, anchorOffset: 
  * `markdownFromCoreHtml`, not the rendered DOM text — the two diverge by the
  * length of any `#`/`- `/`&gt; ` prefix, which corrupts slash-command
  * detection on any line after a heading, list item or quote. */
-export function editorCaretOffset(root: HTMLElement) {
+export function editorCaretOffset(root: HTMLElement, typingMarkdown?: string) {
   const selection = window.getSelection();
   const anchor = selection?.anchorNode;
-  if (!selection?.rangeCount || !anchor) return markdownFromCoreHtml(root).length;
-  return markdownOffsetAt(root, anchor, selection.anchorOffset);
+  if (!selection?.rangeCount || !anchor) return (typingMarkdown ?? markdownFromCoreHtml(root)).length;
+  return markdownOffsetAt(root, anchor, selection.anchorOffset, typingMarkdown);
 }
 
 function setCaretInElementText(element: HTMLElement, localTextOffset: number) {
@@ -875,7 +990,21 @@ export function placeCaretAtMarkdownOffset(root: HTMLElement | null, markdownOff
         placeCaretAtMarkdownOffsetWithinElement(code, Math.max(0, remaining - codeFenceLength(child)));
         return;
       }
-      const prefixLen = tag === "h1" || tag === "h2" || tag === "h3" ? Number(tag.slice(1)) + 1 : tag === "blockquote" ? 2 : 0;
+      if (tag === "blockquote") {
+        const raw = untrimmedNodeMarkdown(child);
+        let local = raw.match(MARKDOWN_LEADING_WHITESPACE)?.[0].length ?? 0;
+        for (const [lineIndex, line] of lines.entries()) {
+          if (remaining <= line.length || lineIndex === lines.length - 1) {
+            local += Math.min(line.length - QUOTE_PREFIX.length, Math.max(0, remaining - QUOTE_PREFIX.length));
+            break;
+          }
+          remaining -= line.length + 1;
+          local += line.length - QUOTE_PREFIX.length + 1;
+        }
+        placeCaretAtMarkdownOffsetWithinElement(child, local);
+        return;
+      }
+      const prefixLen = tag === "h1" || tag === "h2" || tag === "h3" ? Number(tag.slice(1)) + 1 : 0;
       placeCaretAtMarkdownOffsetWithinElement(child, remaining - prefixLen);
       return;
     }
@@ -1097,11 +1226,80 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
    * started, extend the "still typing" window on every one, and only land
    * it on the undo stack once typing pauses — a full history of every
    * character would make Ctrl+Z crawl backwards one letter at a time. */
-  function noteTypingEdit() {
+  function noteTypingEdit(isComposing = false) {
     if (undoBurstStart.current === null) undoBurstStart.current = lastValue.current;
     redoStack.current = [];
     clearTimeout(undoBurstTimer.current);
-    undoBurstTimer.current = setTimeout(flushUndoBurst, 700);
+    if (!isComposing) undoBurstTimer.current = setTimeout(flushUndoBurst, 700);
+  }
+
+  const pendingCodeBlocks = useRef(new Set<HTMLElement>());
+  const codeDetectionTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  function cancelCodeDetection() {
+    clearTimeout(codeDetectionTimer.current);
+    pendingCodeBlocks.current.clear();
+  }
+
+  function flushCodeDetection() {
+    const root = internalRef.current;
+    let changed = false;
+    if (root && !readOnly) {
+      for (const pre of pendingCodeBlocks.current) {
+        if (root.contains(pre) && detectBlockLanguage(pre)) changed = true;
+      }
+    }
+    cancelCodeDetection();
+    if (!root || !changed) return;
+    // CCS/1 RULE: Detection is part of typing's undo step and preserves the live caret.
+    const markdown = markdownFromCoreHtml(root);
+    lastValue.current = markdown;
+    onChangeRef.current(markdown, editorCaretOffset(root, markdown));
+  }
+
+  function scheduleCodeDetection(pre: HTMLElement | null | undefined) {
+    if (pre?.dataset.lang === "") pendingCodeBlocks.current.add(pre);
+    if (!pendingCodeBlocks.current.size) return;
+    clearTimeout(codeDetectionTimer.current);
+    codeDetectionTimer.current = setTimeout(flushCodeDetection, 700);
+  }
+
+  useEffect(() => cancelCodeDetection, [readOnly]);
+
+  function wrapBareTextAtCaret(root: HTMLDivElement) {
+    const selection = window.getSelection();
+    const anchor = selection?.anchorNode;
+    // CCS/1 WHY: WebView2 can type directly under an empty editor. A paragraph
+    // gives the first line the same spacing as rendered Markdown.
+    if (selection?.isCollapsed && anchor instanceof Text && anchor.parentNode === root) {
+      const offset = selection.anchorOffset;
+      const paragraph = document.createElement("p");
+      anchor.replaceWith(paragraph);
+      paragraph.append(anchor);
+      placeSelection(anchor, offset);
+    }
+  }
+
+  function reportTypingInput(root: HTMLDivElement, input: InputEvent) {
+    pasteUndo.current = null;
+    const previous = lastValue.current;
+    noteTypingEdit(input.isComposing);
+    syncFootnotes(root, previous);
+    if (!input.isComposing) wrapBareTextAtCaret(root);
+    if (input.inputType === "insertParagraph") addMissingTaskBoxes(root);
+    const next = markdownFromCoreHtml(root);
+    // Typing the ")" that completes `[text](url)`: leave lastValue stale so
+    // the value effect re-renders and the link shows at once (same trick
+    // as applyMark), instead of only after the note is reopened.
+    const caretNode = window.getSelection()?.anchorNode;
+    const caretElement = caretNode instanceof Element ? caretNode : caretNode?.parentElement;
+    if (!input.isComposing) scheduleCodeDetection(caretElement?.closest<HTMLElement>("pre.core-code-block"));
+    const closesLink = !input.isComposing && input.data === ")" && caretNode?.nodeType === Node.TEXT_NODE && !caretNode.parentElement?.closest(".core-md-link, pre")
+      && LINK_AT_END.test((caretNode.textContent ?? "").slice(0, window.getSelection()?.anchorOffset ?? 0));
+    if (!closesLink) lastValue.current = next;
+    onChange(next, editorCaretOffset(root, input.isComposing ? undefined : next));
   }
   /** A single non-typing edit (paste, mark toggle, table cell change): one
    * undo step, pushed right away. */
@@ -1207,6 +1405,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
       }
       if (next === text) return;
       noteTypingEdit();
+      scheduleCodeDetection(pre);
       code.textContent = next;
       const node = code.firstChild ?? code.appendChild(document.createTextNode(""));
       const placed = document.createRange();
@@ -1352,7 +1551,11 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
     const mediaArrived = mediaReady && !rebuiltForMedia.current;
     if (mediaArrived) rebuiltForMedia.current = true;
     const forced = forceRebuildNonce !== undefined && forceRebuildNonce !== lastForceRebuildNonce.current;
-    if (forced) lastForceRebuildNonce.current = forceRebuildNonce;
+    if (forced) {
+      // CCS/1 RULE: Source typing starts a new undo step after a slash command inserts a block.
+      flushUndoBurst();
+      lastForceRebuildNonce.current = forceRebuildNonce;
+    }
     // `dashList` flips from its default once a scene's prose profile resolves,
     // often a tick after mount with `value` unchanged — rebuild then too, or a
     // reopened scene keeps showing dialogue dashes as bullets.
@@ -1377,6 +1580,11 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
       // Synchronously, so an open block doesn't collapse for a frame on rebuild.
       syncEditingCodeBlock(internalRef.current);
     }
+  }, [value, decorate, mediaReady, forceRebuildNonce, dashList]);
+
+  useEffect(() => {
+    const root = internalRef.current;
+    if (root) return highlightEditorCode(root);
   }, [value, decorate, mediaReady, forceRebuildNonce, dashList]);
 
   useEffect(() => {
@@ -1833,18 +2041,26 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
         const target = link?.dataset.coreWikilink;
         if (target && (event.ctrlKey || event.metaKey)) onWikilinkClick?.(target);
       }}
-      onInput={(event) => { if (insidePluginRender(event.target)) return; /* E14B-ISOLATE */ pasteUndo.current = null; const previous = lastValue.current; noteTypingEdit(); syncFootnotes(event.currentTarget, previous);
-        if ((event.nativeEvent as InputEvent).inputType === "insertParagraph") addMissingTaskBoxes(event.currentTarget);
-        const next = markdownFromCoreHtml(event.currentTarget);
-        // Typing the ")" that completes `[text](url)`: leave lastValue stale so
-        // the value effect re-renders and the link shows at once (same trick
-        // as applyMark), instead of only after the note is reopened.
-        const typed = (event.nativeEvent as InputEvent).data;
-        const caretNode = window.getSelection()?.anchorNode;
-        const closesLink = typed === ")" && caretNode?.nodeType === Node.TEXT_NODE && !caretNode.parentElement?.closest(".core-md-link, pre")
-          && LINK_AT_END.test((caretNode.textContent ?? "").slice(0, window.getSelection()?.anchorOffset ?? 0));
-        if (!closesLink) lastValue.current = next;
-        onChange(next, editorCaretOffset(event.currentTarget)); }}
+      onInput={(event) => {
+        if (insidePluginRender(event.target)) return;
+        // CCS/1 WHY: Navigation snapshots the draft even before composition ends.
+        reportTypingInput(event.currentTarget, event.nativeEvent as InputEvent);
+      }}
+      onCompositionStart={(event) => {
+        if (!insidePluginRender(event.target)) {
+          flushUndoBurst();
+          clearTimeout(codeDetectionTimer.current);
+        }
+      }}
+      onCompositionEnd={(event) => {
+        if (insidePluginRender(event.target)) return;
+        wrapBareTextAtCaret(event.currentTarget);
+        const anchor = window.getSelection()?.anchorNode;
+        const element = anchor instanceof Element ? anchor : anchor?.parentElement;
+        scheduleCodeDetection(element?.closest<HTMLElement>("pre.core-code-block"));
+        if (undoBurstStart.current === lastValue.current) undoBurstStart.current = null;
+        flushUndoBurst();
+      }}
       onPaste={(event) => {
         if (insidePluginRender(event.target)) return; // E14B-ISOLATE
         // Pasting from a web page inserts the source's raw styled HTML
@@ -1957,7 +2173,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
         // all — text/html carries no <ul>, so that path never fires and the
         // bullet character pastes in literally. Normalize it here so it
         // round-trips as a real markdown list either way.
-        const text = normalizeBulletLines(event.clipboardData?.getData("text/plain") ?? "");
+        const plainText = (event.clipboardData?.getData("text/plain") ?? "").replace(/\r\n?/gu, "\n");
         // Caret already inside a code block: the paste is literal text and
         // must never be wrapped in its own ``` fence (looksLikeCode) or
         // reparsed as a table/multiline block — doing so splices ``` into
@@ -1976,15 +2192,18 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
           if (!wholeNote && pre && root.contains(pre) && pre.contains(range.endContainer)) {
             const code = pre.querySelector("code");
             if (code) {
+              commitDiscreteEdit();
+              pasteUndo.current = null;
               let node = start.nodeType === Node.TEXT_NODE ? (start as Text) : null;
               let at = range.startOffset;
               if (!node) { node = document.createTextNode(""); code.appendChild(node); at = 0; }
-              const pasted = text.replace(/\r\n/gu, "\n");
+              const pasted = plainText;
               const body = node.textContent ?? "";
               // Replace a selection inside this text node, like a normal paste.
               const to = range.endContainer === node ? Math.max(at, range.endOffset) : at;
               node.textContent = body.slice(0, at) + pasted + body.slice(to);
               placeSelection(node, at + pasted.length);
+              detectBlockLanguage(pre);
               const nextMarkdown = markdownFromCoreHtml(root);
               lastValue.current = nextMarkdown;
               onChange(nextMarkdown, editorCaretOffset(root));
@@ -1992,6 +2211,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
             }
           }
         }
+        const text = normalizeBulletLines(plainText);
         const pastedHtml = event.clipboardData?.getData("text/html") ?? "";
         // In a table cell everything goes in as text through the browser, the
         // one path that works there: the Markdown-splicing branches below
@@ -2023,7 +2243,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
           const offset = startOf(range);
           const end = selectionEnd(range, offset);
           const pageTitle = pastedHtml ? new DOMParser().parseFromString(pastedHtml, "text/html").querySelector("a")?.textContent ?? "" : "";
-          const body = lastValue.current;
+          const body = markdownFromCoreHtml(root);
           const link = `${spaceBefore(range, body.slice(0, offset))}[${linkLabel(range.collapsed ? pageTitle : range.toString(), pastedUrl)}](${pastedUrl})`;
           const next = body.slice(0, offset).replace(/ $/u, " ") + link + body.slice(end);
           const caret = offset + link.length;
@@ -2032,76 +2252,87 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
           return;
         }
         const htmlMarkdown = markdownFromPastedHtml(pastedHtml);
-        if (htmlMarkdown && root && selection && selection.rangeCount > 0) {
-          commitDiscreteEdit();
+        const table = htmlMarkdown === null && text.split("\n").some((line) => line.trimStart().includes("\t"))
+          ? tabularMarkdownFrom(text)
+          : null;
+        const codeLike = htmlMarkdown === null && table === null && looksLikeCode(plainText);
+        const markdownBlocks = htmlMarkdown === null && table === null ? markdownBlocksFromPaste(plainText, dashList, codeLike) : null;
+        const code = markdownBlocks === null && codeLike
+          ? `\`\`\`${detectCodeLanguage(plainText)}\n${plainText.replace(/\n+$/u, "")}\n\`\`\``
+          : null;
+        const fenced = markdownBlocks ?? htmlMarkdown ?? table ?? code ?? (text.includes("\n") ? text : null);
+        const pasted = fenced === null ? null : labelBareFences(fenced);
+        if (pasted !== null && root && selection && selection.rangeCount > 0) {
           const range = selection.getRangeAt(0);
+          if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return;
+          const children = Array.from(root.childNodes);
+          const lines = children.map(linesOfRootChild);
+          // CCS/1 WHY: Paste offsets describe the live DOM. The saved source
+          // may still have blank lines that the renderer omits.
+          const body = lines.flat().join("\n");
           const offset = startOf(range);
-          const end = selectionEnd(range, offset);
-          const body = lastValue.current;
-          // A trailing space the browser stored as a no-break space.
-          const before = body.slice(0, offset).replace(/ $/u, " ");
-          const after = body.slice(end);
-          // One line of inline text (a sentence with a link or bold) goes in
-          // where the caret is; anything with block structure gets its own lines.
-          const inline = !htmlMarkdown.includes("\n") && !/^(#{1,3} |[-*+] |\d+\. |> |\||```)/u.test(htmlMarkdown);
-          const leading = inline ? spaceBefore(range, before) : before.length > 0 && !before.endsWith("\n") ? "\n" : "";
-          const trailing = !inline && after.length > 0 && !after.startsWith("\n") ? "\n" : "";
-          const pasted = `${leading}${htmlMarkdown}${trailing}`;
-          const next = before + pasted + after;
-          const caret = offset + pasted.length;
-          onChange(next, caret);
-          requestAnimationFrame(() => placeCaretAtMarkdownOffset(root, caret));
-          return;
-        }
-        const table = tabularMarkdownFrom(text);
-        if (table && root && selection && selection.rangeCount > 0) {
-          commitDiscreteEdit();
-          const range = selection.getRangeAt(0);
-          const offset = startOf(range);
-          const end = selectionEnd(range, offset);
-          const body = lastValue.current;
-          const next = body.slice(0, offset) + table + body.slice(end);
-          const caret = offset + table.length;
-          // Same reasoning as applyMark: leave lastValue.current stale so the
-          // value effect actually re-renders the new block structure.
-          onChange(next, caret);
-          requestAnimationFrame(() => placeCaretAtMarkdownOffset(root, caret));
-          return;
-        }
-        if (looksLikeCode(text) && root && selection && selection.rangeCount > 0) {
-          commitDiscreteEdit();
-          const range = selection.getRangeAt(0);
-          const offset = startOf(range);
-          const end = selectionEnd(range, offset);
-          const body = lastValue.current;
-          const lang = detectCodeLanguage(text);
-          const before = body.slice(0, offset);
-          const after = body.slice(end);
-          const leading = before.length > 0 && !before.endsWith("\n") ? "\n" : "";
-          const trailing = after.length > 0 && !after.startsWith("\n") ? "\n" : "";
-          const fenced = `${leading}\`\`\`${lang}\n${text.replace(/\r\n/gu, "\n").replace(/\n+$/u, "")}\n\`\`\`${trailing}`;
-          const next = before + fenced + after;
-          const caret = offset + fenced.length;
-          onChange(next, caret);
-          requestAnimationFrame(() => placeCaretAtMarkdownOffset(root, caret));
-          return;
-        }
-        // Plain multi-line paste (e.g. a Markdown table + "---" divider
-        // copied from a chat client) must go through the same body/markdown
-        // path as the tabular/code branches above, or the browser's default
-        // text-node insertion collapses the newlines and the pipe-table /
-        // hr lines never get a chance to be reparsed into real blocks.
-        if (text.includes("\n") && root && selection && selection.rangeCount > 0) {
-          commitDiscreteEdit();
-          const range = selection.getRangeAt(0);
-          const offset = startOf(range);
-          const end = selectionEnd(range, offset);
-          const body = lastValue.current;
-          const pasted = text.replace(/\r\n/gu, "\n");
-          const next = body.slice(0, offset) + pasted + body.slice(end);
-          const caret = offset + pasted.length;
-          onChange(next, caret);
-          requestAnimationFrame(() => placeCaretAtMarkdownOffset(root, caret));
+          const end = range.collapsed ? offset : selectionEnd(range, offset);
+          const markSelector = Object.keys(MARK_DELIMITERS).join(",");
+          const topParagraph = (node: Node) => {
+            const paragraph = (node instanceof Element ? node : node.parentElement)?.closest("p");
+            return paragraph?.parentNode === root ? paragraph : null;
+          };
+          const side = (first: boolean) => {
+            if (wholeNote) return "";
+            const node = first ? range.startContainer : range.endContainer;
+            const at = first ? range.startOffset : range.endOffset;
+            if (node === root) {
+              const kept = (first ? lines.slice(0, at) : lines.slice(at)).flat();
+              if (!kept.length) return "";
+              return first ? `${kept.join("\n")}\n` : `\n${kept.join("\n")}`;
+            }
+            const paragraph = topParagraph(node);
+            if (!paragraph) return first ? body.slice(0, offset) : body.slice(end);
+            // Clone only the retained part of the paragraph so inline marks
+            // stay balanced, even if the caret was inside a marked run.
+            const part = document.createRange();
+            part.selectNodeContents(paragraph);
+            if (first) part.setEnd(node, at);
+            else part.setStart(node, at);
+            const fragment = part.cloneContents();
+            for (const mark of fragment.querySelectorAll(markSelector)) {
+              if (!mark.textContent?.replace(ZERO_WIDTH_SPACE, "") && !mark.querySelector("img")) mark.remove();
+            }
+            const retained = Array.from(fragment.childNodes).map(inlineMarkdownOf).join("").replace(/^\n+|\n+$/gu, "");
+            const index = children.indexOf(paragraph);
+            return (first ? [...lines.slice(0, index).flat(), retained] : [retained, ...lines.slice(index + 1).flat()]).join("\n");
+          };
+          const before = side(true).replace(/ $/u, " ");
+          const after = side(false);
+          const separate = markdownBlocks !== null || table !== null || code !== null ||
+            (htmlMarkdown !== null && (htmlMarkdown.includes("\n") || markdownBlocksFromPaste(htmlMarkdown, dashList, false) !== null ||
+              /^(?:\d+\.|-) +\S/u.test(htmlMarkdown)));
+          const leading = separate && before && !before.endsWith("\n") ? "\n" : "";
+          const trailing = separate && after && !after.startsWith("\n") && !pasted.endsWith("\n") ? "\n" : "";
+          const startElement = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+          const quote = startElement?.closest("blockquote");
+          const inlineQuotePaste = !wholeNote && !separate && quote?.contains(range.endContainer);
+          const insertion = inlineQuotePaste ? pasted.replaceAll("\n", "\n" + QUOTE_PREFIX) : pasted;
+          const prefix = before + leading + insertion;
+          const next = prefix + trailing + after;
+          const renderedPrefix = document.createElement("template");
+          renderedPrefix.innerHTML = renderCoreMarkdown(prefix, { dashList });
+          const caret = Array.from(renderedPrefix.content.children).flatMap((child) => linesForElement(child as HTMLElement)).join("\n").length;
+          const paragraph = !wholeNote && range.collapsed ? topParagraph(range.startContainer) : null;
+          if (paragraph && paragraph.querySelector(markSelector) && !nodeText(paragraph) && !paragraph.querySelector("img")) {
+            // CCS/1 WHY: Enter after a mark leaves a formatting-only paragraph.
+            // Keep its empty delimiters out of the paste's undo snapshot too.
+            lines[children.indexOf(paragraph)] = [""];
+            flushUndoBurst();
+            pushUndoValue(lines.flat().join("\n").replace(/\n{3,}/gu, "\n\n"));
+            redoStack.current = [];
+          } else {
+            commitDiscreteEdit();
+          }
+          onChange(next, prefix.length);
+          requestAnimationFrame(() => {
+            if (root.isConnected && lastValue.current === next) placeCaretAtMarkdownOffset(root, caret);
+          });
           return;
         }
         if (wholeNote) { replaceWholeNote(text.replace(/\r\n/gu, "\n")); return; }
@@ -2190,6 +2421,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
         // toggle/table edit in a session. This stack is the real one.
         if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
           event.preventDefault();
+          cancelCodeDetection();
           flushUndoBurst();
           const previous = undoStack.current.pop();
           if (previous !== undefined && previous !== lastValue.current) {
@@ -2260,6 +2492,22 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
               commit();
               return;
             }
+          }
+        }
+        if (event.key === "Enter" && event.shiftKey && !readOnly && !event.nativeEvent.isComposing) {
+          const root = event.currentTarget;
+          const selection = window.getSelection();
+          const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+          const paragraphAt = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest("p");
+          const start = range && paragraphAt(range.startContainer);
+          const end = range && paragraphAt(range.endContainer);
+          let paragraph: Element | null | undefined = start;
+          while (paragraph && paragraph !== end && paragraph.tagName === "P") paragraph = paragraph.nextElementSibling;
+          if (start?.parentElement === root && end?.parentElement === root && paragraph === end) {
+            // CCS/1 WHY: A top-level paragraph break matches the spacing of
+            // the newline when the saved Markdown is rendered again.
+            if (document.execCommand("insertParagraph")) event.preventDefault();
+            return;
           }
         }
         // Enter on an empty quote line or empty list item leaves the block
@@ -2345,6 +2593,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
               const code = pre.querySelector("code");
               if (code) {
                 noteTypingEdit();
+                scheduleCodeDetection(pre);
                 let node = start.nodeType === Node.TEXT_NODE ? start as Text : null;
                 let offset = range.startOffset;
                 if (!node) {
@@ -2530,7 +2779,10 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
         replaceWholeNote((event.nativeEvent as InputEvent).data ?? "");
       }}
       onMouseUp={(event) => { if (insidePluginRender(event.target)) return; const root = internalRef.current; if (root) fixCaretInBlockGap(root); }}
-      onBlur={onBlur}
+      onBlur={() => {
+        flushCodeDetection();
+        onBlur();
+      }}
       onScroll={onScroll}
     />
     {tableMenu && <div className="core-table-context-menu" role="menu" ref={tableMenuRef} style={{ position: "fixed", left: tableMenu.x, top: tableMenu.y }}>
@@ -2558,7 +2810,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
       </>}
     </div>}
     {langMenu && <div className="core-table-context-menu core-code-lang-menu" role="menu" ref={tableMenuRef} style={{ position: "fixed", left: langMenu.x, top: langMenu.y, bottom: langMenu.bottom, maxHeight: langMenu.maxHeight, overflowY: "auto" }}>
-      {CODE_LANGUAGES.map((lang) => <button key={lang || "text"} type="button" role="menuitemradio" aria-checked={(langMenu.pre.dataset.lang ?? "") === lang} onClick={() => setCodeLanguage(langMenu.pre, lang)}>{lang || "text"}</button>)}
+      {CODE_LANGUAGES.map((lang) => <button key={lang} type="button" role="menuitemradio" aria-checked={langMenu.pre.dataset.lang === lang} onClick={() => setCodeLanguage(langMenu.pre, lang)}>{lang}</button>)}
     </div>}
   </div>;
 });

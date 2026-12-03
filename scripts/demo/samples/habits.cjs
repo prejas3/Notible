@@ -7,7 +7,8 @@ module.exports = { name: "habits", async run(ctx) {
   ids.push((await create(ctx, { type: "habit", title: "Read three times weekly", props: { $: { graphExclude: true }, schedule: { kind: "weekly", target: 3 }, days: [day(-2), day(-1)] } })).id);
   await verify(ctx, ids);
   await ctx.page.locator(".core-nav button", { hasText: /Habits|Nawyki/ }).first().click();
-  await ctx.page.getByText("Write daily", { exact: true }).first().waitFor({ timeout: 8000 });
-  const screen = await ctx.page.locator("body").innerText();
+  const view = ctx.page.locator('[data-notible-region="main"]');
+  await view.getByRole("button", { name: /^Write daily\b/ }).waitFor({ timeout: 8000 });
+  const screen = await view.innerText();
   if (!/streak|seria/i.test(screen)) throw new Error("Habits plugin did not calculate/render streak information");
 } };

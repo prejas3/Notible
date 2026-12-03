@@ -1,0 +1,319 @@
+use crate::{db, AppState};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+#[cfg(windows)]
+use tauri::{Emitter, Manager};
+
+pub const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS markdown_open_imports (
+    path_key TEXT PRIMARY KEY NOT NULL,
+    note_id TEXT NOT NULL REFERENCES objects(id) ON DELETE CASCADE
+);";
+
+const MAX_BYTES: u64 = 5 * 1024 * 1024;
+#[cfg(windows)]
+const OPEN_EVENT: &str = "markdown-open-pending";
+
+#[derive(Default)]
+pub struct Pending(Mutex<Vec<PathBuf>>);
+
+fn is_markdown(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
+}
+
+#[cfg(any(windows, test))]
+fn markdown_arg(arg: &str, cwd: &Path) -> Option<PathBuf> {
+    let path = Path::new(arg);
+    if arg.starts_with('-') || !is_markdown(path) {
+        return None;
+    }
+    let resolved = cwd.join(path);
+    #[cfg(windows)]
+    if !is_filesystem_path(&resolved) {
+        return None;
+    }
+    resolved.is_absolute().then_some(resolved)
+}
+
+#[cfg(windows)]
+fn is_filesystem_path(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+
+    path.components().all(|component| match component {
+        Component::Prefix(prefix) => matches!(
+            prefix.kind(),
+            Prefix::Disk(_) | Prefix::VerbatimDisk(_) | Prefix::UNC(..) | Prefix::VerbatimUNC(..)
+        ),
+        Component::Normal(segment) => !segment.as_encoded_bytes().contains(&b':'),
+        _ => true,
+    })
+}
+
+#[cfg(windows)]
+impl Pending {
+    pub fn enqueue(&self, args: impl Iterator<Item = String>, cwd: &Path) {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .extend(args.filter_map(|arg| markdown_arg(&arg, cwd)));
+    }
+}
+
+#[cfg(windows)]
+pub fn forward(app: &tauri::AppHandle, args: Vec<String>, cwd: String) {
+    app.state::<Pending>()
+        .enqueue(args.into_iter().skip(1), Path::new(&cwd));
+    crate::show_main_window(app);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.emit(OPEN_EVENT, ());
+    }
+}
+
+#[derive(Debug)]
+pub enum ReadError {
+    TooLarge,
+    InvalidUtf8,
+    Other(String),
+}
+
+impl From<String> for ReadError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::TooLarge => "file too large (max 5 MB)",
+            Self::InvalidUtf8 => "stream did not contain valid UTF-8",
+            Self::Other(message) => message,
+        })
+    }
+}
+
+pub fn read_note(path: &Path) -> Result<(String, String), ReadError> {
+    let meta = path.metadata().map_err(crate::err_to_string)?;
+    if !meta.is_file() {
+        return Err(ReadError::Other("not a regular file".into()));
+    }
+    if meta.len() > MAX_BYTES {
+        return Err(ReadError::TooLarge);
+    }
+    let mut raw = Vec::new();
+    std::fs::File::open(path)
+        .map_err(crate::err_to_string)?
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut raw)
+        .map_err(crate::err_to_string)?;
+    if raw.len() as u64 > MAX_BYTES {
+        return Err(ReadError::TooLarge);
+    }
+    let raw = String::from_utf8(raw).map_err(|_| ReadError::InvalidUtf8)?;
+    let title = raw
+        .lines()
+        .find_map(|line| line.strip_prefix("# ").map(|title| title.trim().to_owned()))
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        });
+    Ok((title, db::markdown_to_tiptap(&raw).to_string()))
+}
+
+fn open_note(conn: &mut Connection, path: &Path) -> Result<db::Object, ReadError> {
+    let resolved = path.canonicalize().map_err(crate::err_to_string)?;
+    #[cfg(windows)]
+    if !is_filesystem_path(&resolved) {
+        return Err(ReadError::Other("not a filesystem path".into()));
+    }
+    if !is_markdown(path) || !is_markdown(&resolved) {
+        return Err(ReadError::Other("only Markdown files can be opened".into()));
+    }
+    let (title, content) = read_note(&resolved)?;
+    // CCS/1 RULE:canonical path -> one live note in this workspace | SEC:source path stays local
+    let path_key = format!(
+        "{:x}",
+        <sha2::Sha256 as sha2::Digest>::digest(resolved.as_os_str().as_encoded_bytes())
+    );
+    let tx = conn.transaction().map_err(crate::err_to_string)?;
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT note_id FROM markdown_open_imports WHERE path_key = ?1",
+            [&path_key],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(crate::err_to_string)?;
+    if let Some(id) = existing {
+        if let Some(note) = db::get_object(&tx, &id).map_err(crate::err_to_string)? {
+            if note.trashed_at.is_none() && note.archived_at.is_none() {
+                return Ok(note);
+            }
+        }
+    }
+    let note = db::create_object(&tx, "note", &title, Some(&content), None, None)
+        .map_err(crate::err_to_string)?;
+    tx.execute(
+        "INSERT OR REPLACE INTO markdown_open_imports (path_key, note_id) VALUES (?1, ?2)",
+        params![path_key, note.id],
+    )
+    .map_err(crate::err_to_string)?;
+    tx.commit().map_err(crate::err_to_string)?;
+    Ok(note)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureReason {
+    TooLarge,
+    InvalidUtf8,
+    Other,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum OpenResult {
+    Opened { note: db::Object },
+    Failed { name: String, reason: FailureReason },
+}
+
+// CCS/1 SEC:IPC drains OS launch arguments only | IO:no caller-supplied path
+#[tauri::command]
+pub fn drain_markdown_opens(
+    window: tauri::WebviewWindow,
+    pending: tauri::State<Pending>,
+    state: tauri::State<AppState>,
+) -> Vec<OpenResult> {
+    if window.label() != "main" {
+        return Vec::new();
+    }
+    let paths = std::mem::take(
+        &mut *pending
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    );
+    let mut conn = state
+        .conn
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    paths
+        .into_iter()
+        .map(|path| match open_note(&mut conn, &path) {
+            Ok(note) => OpenResult::Opened { note },
+            Err(error) => OpenResult::Failed {
+                name: path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                reason: match error {
+                    ReadError::TooLarge => FailureReason::TooLarge,
+                    ReadError::InvalidUtf8 => FailureReason::InvalidUtf8,
+                    ReadError::Other(_) => FailureReason::Other,
+                },
+            },
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_markdown_arguments_against_the_launch_directory() {
+        let cwd = std::env::temp_dir();
+        let absolute = cwd.join("Absolute.markdown");
+        assert_eq!(
+            markdown_arg("My notes.MD", &cwd),
+            Some(cwd.join("My notes.MD"))
+        );
+        assert_eq!(
+            markdown_arg(absolute.to_str().unwrap(), &cwd),
+            Some(absolute)
+        );
+        for arg in [
+            "--background.md",
+            "notes.txt",
+            "notes.md.exe",
+            "notes.md:stream",
+        ] {
+            assert_eq!(markdown_arg(arg, &cwd), None);
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn ignores_device_paths_and_alternate_data_streams() {
+        let cwd = std::env::temp_dir();
+        for arg in [
+            "notes.txt:stream.md",
+            r"\\.\device.md",
+            r"\\?\GLOBALROOT\device.md",
+        ] {
+            assert_eq!(markdown_arg(arg, &cwd), None);
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn accepts_unc_and_verbatim_markdown_paths() {
+        let cwd = std::env::temp_dir();
+        for arg in [
+            r"\\server\share\note.md",
+            r"\\?\UNC\server\share\note.markdown",
+            r"\\?\C:\notes\note.md",
+        ] {
+            assert_eq!(markdown_arg(arg, &cwd), Some(PathBuf::from(arg)));
+        }
+    }
+
+    #[test]
+    fn rejects_markdown_over_five_megabytes() {
+        let path = std::env::temp_dir().join(format!("{}.md", uuid::Uuid::new_v4()));
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(MAX_BYTES + 1)
+            .unwrap();
+        let result = open_note(&mut db::open_in_memory().unwrap(), &path);
+        std::fs::remove_file(path).unwrap();
+        assert!(matches!(result, Err(ReadError::TooLarge)));
+    }
+
+    #[test]
+    fn repeated_opens_reuse_the_import_and_report_missing_or_invalid_files() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("Notatka Ł.MARKDOWN");
+        std::fs::write(&file, "# Original\n\nBody").unwrap();
+        let mut conn = db::open_in_memory().unwrap();
+        let note = open_note(&mut conn, &file).unwrap();
+        assert_eq!(note.title, "Original");
+        assert!(note.content.contains("Body"));
+        let alias = dir.join(".").join(file.file_name().unwrap());
+        std::fs::write(&file, "# Changed").unwrap();
+        let reopened = open_note(&mut conn, &alias).unwrap();
+        assert_eq!(note.id, reopened.id);
+        assert_eq!(reopened.title, "Original");
+        let unsupported = dir.join("other.txt");
+        std::fs::write(&unsupported, "not Markdown").unwrap();
+        assert!(open_note(&mut conn, &unsupported).is_err());
+        std::fs::write(&file, [0xff]).unwrap();
+        assert!(matches!(
+            open_note(&mut conn, &file),
+            Err(ReadError::InvalidUtf8)
+        ));
+        std::fs::remove_file(&file).unwrap();
+        assert!(open_note(&mut conn, &file).is_err());
+        std::fs::remove_file(unsupported).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+}

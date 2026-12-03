@@ -1,7 +1,7 @@
-# Notible 0.97.0
+# Notible 0.98.0
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-111827.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.97.0-2563eb.svg)](package.json)
+[![Version](https://img.shields.io/badge/version-0.98.0-2563eb.svg)](package.json)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078d4.svg)](https://szymonjankiewicz.com/p/notible)
 
 Notible is a local-first workspace for notes, projects, tasks, and structured knowledge. Its compact Core owns your data, navigation, search, and editing; a public plugin system adds boards, planning, automation, whiteboards, finance, calendars, themes, and more.
@@ -20,13 +20,14 @@ Notible is a local-first workspace for notes, projects, tasks, and structured kn
 
 Download the current Windows release from the **[official Notible page](https://szymonjankiewicz.com/p/notible)**, or see [GitHub Releases](../../releases).
 
-Notible ships as Windows x64 NSIS (`.exe`) and MSI installers (about 44 MB). Installed builds include an automatic updater which verifies a signed update manifest.
+Notible ships as Windows x64 NSIS (`.exe`) and MSI installers (about 34 MB and 50 MB). Installed builds include an automatic updater which verifies a signed update manifest.
 
 ## Core features
 
 Notible is useful before any optional domain plugin is loaded. Core provides:
 
-- a Markdown editor with headings, lists, task checkboxes, quotes, tables, code blocks with formatting tools, images, a `/` insert menu, and print / save as PDF;
+- a Markdown editor with headings, lists, task checkboxes, quotes, tables, code blocks with formatting tools and automatic language detection, images, a `/` insert menu, paste that keeps Markdown and code structure, and print / save as PDF;
+- opening `.md` files straight from Windows Explorer (**Open with → Notible** imports the file as a note and leaves the file unchanged);
 - `[[wiki links]]` between notes, with backlinks and word count below each note;
 - a nested tree of workspaces, folders, projects, and notes with drag-to-reorder, recently opened notes, and back navigation (Alt+Left);
 - workspace search (Ctrl+K), quick create (Ctrl+N), interface zoom (Ctrl+= / Ctrl+-), and in-app help (F1);
@@ -77,7 +78,7 @@ flowchart LR
 
 Plugin manifests declare data, media, network, notification, editor, and workspace UI permissions. The host validates packages and mediates native access; untrusted code requires explicit approval.
 
-The bundled [`mcp-server/`](mcp-server/) lets compatible AI clients work with Notible through a constrained tool surface. Optional Cloudflare Workers in [`server/`](server/) and [`services/notible-teams/`](services/notible-teams/) provide sign-in, synchronization, and team services; they are not required for local use.
+The bundled [`mcp-server/`](mcp-server/) lets compatible AI clients work with Notible through a constrained tool surface. The server enforces what Settings → MCP server shows: items marked **Protect from AI** can be read but never changed, trashed and archived items are invisible to it, and finance data stays hidden unless you turn it on. Optional Cloudflare Workers in [`server/`](server/) and [`services/notible-teams/`](services/notible-teams/) provide sign-in, synchronization, and team services; they are not required for local use.
 
 On Windows, the local SQLite workspace and managed files live in the app data directory for `com.notible.app` (`%APPDATA%\com.notible.app`). Sync is optional, and the desktop app works without an account.
 
@@ -119,6 +120,10 @@ scripts/                  Checks, packaging, demo, and sandbox automation
 - Browse [`examples/`](examples/) for complete extension projects.
 - Create visual packages with [Theme packs](docs/THEME_PACKS.md).
 - Translate the application with [Language packs](docs/LANGUAGE_PACKS.md).
+
+## Bugs and feedback
+
+Report a bug or suggest an idea in [GitHub Issues](../../issues). In the app, **Report a bug** and **Send feedback** in Help and in Settings → About open a new issue in your browser; a bug report is filled in with your Notible version and operating system, and nothing is sent until you submit it.
 
 ## License
 

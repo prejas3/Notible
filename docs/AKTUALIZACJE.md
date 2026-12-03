@@ -1,5 +1,34 @@
 # System aktualizacji Notible
 
+## 0.98.0
+
+Core 0.98.0 · API pluginów 1.28 · serwer MCP 1.4.0 · oficjalne pluginy (tłumaczenia i Nib w stopce paska bocznego): Nib 0.2.4, ReportIt 0.1.18, Note schemas 0.2.1, Sync 0.4.10, Sync Simple 0.5.11, Teams 0.1.4.
+
+### Nowości
+
+- **Pliki Markdown z Eksploratora Windows:** prawy klik na pliku `.md` lub `.markdown` → **Otwórz za pomocą → Notible** importuje go jako notatkę i otwiera, w już otwartym oknie, jeśli Notible działa. Plik się nie zmienia; ponowne otwarcie wraca do tej samej notatki (o ile nie jest w Koszu ani w archiwum). Do 5 MB, UTF-8. Notible dodaje się tylko do **Otwórz za pomocą**, nigdy jako domyślna aplikacja.
+- **Bloki kodu rozpoznają język:** blok bez podanego języka jest podświetlany jak język, na który wygląda (SQL, JSON, HTML, PHP, Bash, Python, Go, Rust, C++, Java, TypeScript, JavaScript, CSS, YAML). Podany język zawsze wygrywa, także `text`. Działa też dla wklejonego bloku.
+- **Zgłoś błąd i Wyślij opinię:** w Pomocy i **Ustawienia → O programie**, plus link do repozytorium GitHub. Otwierają nowe publiczne zgłoszenie na GitHubie; zgłoszenie błędu ma wpisaną wersję Notible i system. Nic nie jest wysyłane bez zatwierdzenia na GitHubie.
+- **Terminy w przeglądzie przestrzeni:** liczniki zaległe / dziś / 7 dni / bez terminu, **Wymaga uwagi** w grupach Zaległe, Na dziś, Następne 7 dni, Później (do 14 dni); karta projektu pokazuje liczbę otwartych elementów z terminem i najbliższy termin.
+
+### Ulepszenia
+
+- **Wklejanie zachowuje strukturę:** nagłówki, zagnieżdżone listy (też z tabulatorami), checklisty, tabele, cytaty, linki i bloki kodu z Markdown; kod z edytora lub strony zostaje blokiem kodu z wcięciami.
+- **Nowa notatka w projekcie jednym kliknięciem:** przycisk **Nowa notatka** nad kartami projektu; tytuł jest zaznaczony, a pusta, nieruszona notatka trafia do Kosza. Przycisk dodawania w widokach nazywa się jak to, co widok pokazuje.
+- **Puste miejsca mówią, co zrobić:** pusta przestrzeń proponuje **Nowy projekt** i **Nowa notatka**, szybkie pole w przeglądzie to **Zapisz zadanie**.
+- **Pasek boczny:** widżety pluginów pod własnym nagłówkiem pod drzewem notatek, drzewo zachowuje miejsce w niskich oknach; Nib w stopce, **Importuj Markdown**, **Pomoc** i **Ustawienia** zawsze widoczne; otwarcie notatki przewija tylko drzewo.
+- **Przyciski nad notatką mają etykiety:** **Do rodzica**, **Właściwości**, **Przenieś do…**, **Pobierz**.
+- **Polski:** jedno słownictwo w Notible i oficjalnych pluginach, brakujące tłumaczenia uzupełnione, widoki Kanban, Lista i Tabela tłumaczą status i priorytet; status przeglądu to **Do sprawdzenia**.
+- **Drobne poprawki:** w niskim oknie wiersz otwartej notatki jest przewijany do widocznej części paska; widok pluginu prosi o zaznaczony tytuł także w projektach; filtry Status i Termin projektu w pełni przetłumaczone, z checkboxami w motywie.
+
+### Poprawki
+
+- **Serwer MCP robi to, co mówi Ustawienia → Serwer MCP:** element **Chroniony przed AI** można czytać, ale nigdy zmienić przez MCP (także przygotowaną wcześniej edycją lub cofnięciem). Elementy w Koszu i w archiwum są dla asystenta nieodróżnialne od nieistniejących. Nie można dodawać do chronionego ani zarchiwizowanego projektu. Przy wyłączonym **Uwzględniaj dane finansowe** ukryte są też ustawienia budżetu projektu; ustawień budżetu nigdy nie zmienia się przez MCP. Serwer MCP 1.4.0.
+- Równe odstępy między liniami notatki.
+- `/` po spacjach lub tabulatorze wstawia blok w miejscu pisania; kursor nie skacze w wieloliniowym cytacie.
+- Checklista zaraz po liście punktowanej zostaje checklistą po ponownym otwarciu (zapisane już notatki też wyświetlają się dobrze).
+- Menu **+** na górze paska bocznego nie jest ucinane i nie dodaje poziomego paska przewijania.
+
 ## 0.97.0
 
 Core 0.97.0 · API pluginów 1.28 · oficjalne pluginy: Graph 0.11.7, Habits 0.9.2, Notifications 0.1.8, ReportIt 0.1.17, Sync 0.4.9, Sync Simple 0.5.10, Tables 0.7.1, Teams 0.1.3, Nib 0.2.2, Library 0.3.0, Note schemas 0.2.0.

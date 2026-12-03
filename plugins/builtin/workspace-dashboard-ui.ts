@@ -33,7 +33,7 @@ export const isConflictCopy = (title: string | null | undefined) => /\(conflict 
  * for ever. Compared normalised, because a status is user-editable text.
  */
 const DONE_STATUSES = new Set([
-  "done", "completed", "complete", "closed", "resolved", "cancelled", "canceled", "archived",
+  "done", "completed", "complete", "closed", "resolved", "cancelled", "canceled", "archived", "released",
 ]);
 
 function normalizeStatus(value: string): string {
@@ -49,12 +49,19 @@ function propsOf(object: PluginObject): Record<string, unknown> {
   }
 }
 
-/** The one date that makes an item due: a task's due, a milestone's target. */
+/** CCS/1 RULE:Only explicit deadlines qualify. Calendar dates use local days. */
 function dueOf(object: PluginObject): number | null {
-  const raw = propsOf(object).due ?? propsOf(object).targetDate ?? propsOf(object).date;
-  if (typeof raw !== "string" || !raw) return null;
-  const time = new Date(raw).getTime();
-  return Number.isFinite(time) ? time : null;
+  const { due, targetDate } = propsOf(object);
+  for (const raw of [due, targetDate]) {
+    if (typeof raw !== "string") continue;
+    const date = raw.match(/^(\d{4}-\d{2}-\d{2})(?:T|$)/)?.[1];
+    if (!date) continue;
+    const calendarDay = new Date(date);
+    if (!Number.isFinite(calendarDay.getTime()) || calendarDay.toISOString().slice(0, 10) !== date) continue;
+    const time = new Date(raw === date ? date + "T00:00:00" : raw).getTime();
+    if (Number.isFinite(time)) return time;
+  }
+  return null;
 }
 
 function isDone(object: PluginObject): boolean {
@@ -119,19 +126,38 @@ function section(title: string, count?: number): HTMLElement {
 
 /** Types that are a unit of work, so "no due date" is worth surfacing for
  * them and not for every stray note. */
-const WORK_TYPES = new Set(["task", "issue", "milestone", "cycle", "release"]);
+const WORK_TYPES = new Map([
+  ["task", "Task"], ["issue", "Issue"], ["milestone", "Milestone"], ["cycle", "Cycle"], ["release", "Release"],
+]);
+
+const PRIORITY_RANK = new Map([["urgent", 4], ["high", 3], ["medium", 2], ["low", 1]]);
+
+function readableLabel(value: string): string {
+  const words = normalizeStatus(value).replaceAll("-", " ");
+  if (words === "todo") return "To do";
+  if (words === "review") return "In review";
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 
 function textProp(object: PluginObject, key: string): string {
   const value = propsOf(object)[key];
   return typeof value === "string" ? value : "";
 }
 
+function statusLabel(object: PluginObject, t: Translate): string {
+  const status = normalizeStatus(textProp(object, "status"));
+  if (!status) return t("No status");
+  if (status === "open") return t("Open (status)").replace(/ \(status\)$/, "");
+  if (status === "active" && object.type === "cycle") return t("Active (cycle status)").replace(/ \(cycle status\)$/, "");
+  return t(readableLabel(status));
+}
+
 /** The counts strip. The state of the workspace has to be legible before you
  * read a single row. */
-function metrics(entries: Array<[string, number, boolean]>): HTMLElement {
+function metrics(entries: Array<[string, number]>): HTMLElement {
   const row = el("div", undefined, "wd-metrics");
-  for (const [label, value, alert] of entries) {
-    const cell = el("div", undefined, alert && value > 0 ? "wd-metric is-alert" : "wd-metric");
+  for (const [label, value] of entries) {
+    const cell = el("div", undefined, "wd-metric");
     cell.append(el("strong", String(value), "wd-metric-value"));
     cell.append(el("span", label, "wd-metric-label"));
     row.append(cell);
@@ -160,7 +186,9 @@ function captureBar(t: Translate, onCapture: (title: string) => void): HTMLEleme
   const input = document.createElement("input");
   input.type = "text";
   input.className = "wd-capture-input";
-  input.placeholder = t("Capture a thought…");
+  const label = t("Capture a task");
+  input.placeholder = label;
+  input.setAttribute("aria-label", label);
   input.addEventListener("keydown", (event) => {
     if (event.key !== "Enter") return;
     const title = input.value.trim();
@@ -226,24 +254,30 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
     const leaves = everything.filter((object) => !CONTAINER_TYPES.has(object.type));
     const projects = everything.filter((object) => object.type === "project");
     const titleOf = new Map(everything.map((object) => [object.id, object.title || t("Untitled")]));
+    const parents = new Map(everything.map((object) => [object.id, object.parent_id]));
+    function compareWork(left: PluginObject, right: PluginObject): number {
+      const leftRank = PRIORITY_RANK.get(normalizeStatus(textProp(left, "priority"))) ?? 0;
+      const rightRank = PRIORITY_RANK.get(normalizeStatus(textProp(right, "priority"))) ?? 0;
+      return rightRank - leftRank || titleOf.get(left.id)!.localeCompare(titleOf.get(right.id)!);
+    }
 
     // What a row needs to be worth reading: which project it belongs to, how
     // urgent it is, and where it stands. The old view showed a bare title and
     // a date, which is why it read as a report rather than a place to start.
-    const open = leaves.filter((object) => !isDone(object));
+    const open = leaves.filter((object) => WORK_TYPES.has(object.type) && !isDone(object))
+      .map((object) => ({ object, due: dueOf(object) }));
     const dated = open
-      .map((object) => ({ object, due: dueOf(object) }))
       .filter((entry): entry is { object: PluginObject; due: number } => entry.due !== null)
       .map((entry) => ({ ...entry, days: dayDiff(entry.due, today) }))
-      .sort((left, right) => left.due - right.due);
+      .sort((left, right) => left.days - right.days || compareWork(left.object, right.object));
 
     const overdue = dated.filter((entry) => entry.days < 0);
     const dueToday = dated.filter((entry) => entry.days === 0);
-    const thisWeek = dated.filter((entry) => entry.days > 0 && entry.days <= 7);
+    const nextSevenDays = dated.filter((entry) => entry.days > 0 && entry.days <= 7);
     const later = dated.filter((entry) => entry.days > 7 && entry.days <= HORIZON_DAYS);
     const ignored = new Set(plugin.storage.get<string[]>(ignoreKey(containerId)) ?? []);
-    const dateless = open.filter((object) => dueOf(object) === null && WORK_TYPES.has(object.type));
-    const undated = dateless.filter((object) => !ignored.has(object.id));
+    const dateless = open.filter((entry) => entry.due === null).map((entry) => entry.object);
+    const undated = dateless.filter((object) => !ignored.has(object.id)).sort(compareWork);
 
     function setIgnored(next: Set<string>) {
       plugin.storage.set(ignoreKey(containerId!), [...next]);
@@ -253,15 +287,16 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
     disposeControls();
     body.replaceChildren();
     body.append(metrics([
-      [t("overdue"), overdue.length, true],
-      [t("today"), dueToday.length, false],
-      [t("this week"), thisWeek.length, false],
-      [t("no due date"), undated.length, false],
+      [t("overdue"), overdue.length],
+      [t("today"), dueToday.length],
+      [t("next 7 days"), nextSevenDays.length], // CCS/1 RULE:METRIC-LABELS-LOWERCASE The counts strip is lowercase throughout; group headings stay capitalised (NO-124).
+      [t("no due date"), undated.length],
     ]));
 
-    body.append(captureBar(t, (title) => {
+    const capture = captureBar(t, (title) => {
       void plugin.data.objects.create({ type: "task", title, parentId: containerId! }).then(() => void render());
-    }));
+    });
+    body.append(capture);
 
     const columns = el("div", undefined, "wd-columns");
     const main = el("div", undefined, "wd-column wd-column-main");
@@ -273,8 +308,9 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
     // project. Sorting one out (project + type) makes it disappear from here
     // — it stopped being unsorted.
     const triaged = everything.filter((object) => object.parent_id === containerId && TRIAGE_TYPES.has(object.type));
+    let triageSection: HTMLElement | undefined;
     if (triaged.length > 0) {
-      const triageSection = section(t("Triage"), triaged.length);
+      triageSection = section(t("Triage"), triaged.length);
       for (const object of triaged) {
         const row = el("div", undefined, "wd-triage-row");
         const openButton = document.createElement("button");
@@ -309,23 +345,24 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
 
         triageSection.append(row);
       }
-      main.append(triageSection);
     }
 
     function attentionRow(entry: { object: PluginObject; days: number }): HTMLElement {
       const parentTitle = entry.object.parent_id ? titleOf.get(entry.object.parent_id) : undefined;
-      const priority = textProp(entry.object, "priority");
-      const status = textProp(entry.object, "status");
+      const priority = normalizeStatus(textProp(entry.object, "priority"));
       const row = document.createElement("button");
       row.type = "button";
-      row.className = entry.days < 0 ? "wd-row is-overdue" : "wd-row";
-      row.append(el("span", entry.object.title || t("Untitled"), "wd-row-label"));
+      row.className = entry.days < 0 ? "wd-row wd-attention-row is-overdue" : "wd-row wd-attention-row";
+      const heading = el("span", undefined, "wd-attention-heading");
+      heading.append(el("span", entry.object.title || t("Untitled"), "wd-row-label"));
+      if (Number.isFinite(entry.days)) heading.append(el("span", whenLabel(entry.days, t), "wd-row-meta"));
+      row.append(heading);
       const tags = el("span", undefined, "wd-row-tags");
+      tags.append(el("span", t(WORK_TYPES.get(entry.object.type)!), "wd-chip"));
+      tags.append(el("span", statusLabel(entry.object, t), "wd-chip"));
       if (parentTitle) tags.append(el("span", parentTitle, "wd-chip"));
-      if (status) tags.append(el("span", status, "wd-chip"));
-      if (priority) tags.append(el("span", priority, "wd-chip wd-priority-" + priority.toLowerCase()));
+      if (priority && priority !== "none") tags.append(el("span", t(readableLabel(priority)), "wd-chip wd-priority-" + priority));
       row.append(tags);
-      row.append(el("span", whenLabel(entry.days, t), "wd-row-meta"));
       row.addEventListener("click", () => void openObject(entry.object.id));
       return row;
     }
@@ -333,7 +370,7 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
     const groups: Array<[string, Array<{ object: PluginObject; days: number }>]> = [
       [t("Overdue"), overdue],
       [t("Due today"), dueToday],
-      [t("This week"), thisWeek],
+      [t("Next 7 days"), nextSevenDays],
       [t("Later (up to 14 days)"), later],
     ];
     let anyAttention = false;
@@ -341,7 +378,7 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
       if (entries.length === 0) continue;
       anyAttention = true;
       const group = section(title, entries.length);
-      for (const entry of entries.slice(0, 12)) group.append(attentionRow(entry));
+      for (const entry of entries) group.append(attentionRow(entry));
       main.append(group);
     }
     if (!anyAttention) {
@@ -352,7 +389,7 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
 
     if (undated.length > 0 || ignored.size > 0) {
       const group = section(t("No due date"), undated.length);
-      for (const object of undated.slice(0, 10)) {
+      for (const object of undated) {
         const wrap = el("div", undefined, "wd-row-wrap");
         wrap.append(attentionRow({ object, days: Number.NaN }));
         const dismiss = el("button", t("Ignore"), "wd-ignore") as HTMLButtonElement;
@@ -371,30 +408,38 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
       }
       main.append(group);
     }
+    if (triageSection) main.append(triageSection);
 
-    // Projects: counts per state, deliberately with no percentage bar. Task
-    // sizes are not comparable, so a percentage reads as progress it cannot
-    // actually measure.
+    // CCS/1 RULE:Project summaries share the deadline list's open-work filter.
     if (projects.length > 0) {
       const projectSection = section(t("Projects"), projects.length);
-      const summaries = projects.map((project) => {
-        const inside = everything.filter((object) => object.parent_id === project.id && !CONTAINER_TYPES.has(object.type));
-        const dues = inside.filter((object) => !isDone(object)).map(dueOf).filter((value): value is number => value !== null);
-        return {
-          object: project,
-          open: inside.filter((object) => !isDone(object)).length,
-          done: inside.filter(isDone).length,
-          nextDue: dues.length > 0 ? Math.min(...dues) : null,
-        };
-      }).sort((left, right) => right.open - left.open);
+      const summaryById = new Map(projects.map((object) => [
+        object.id, { object, open: 0, earliest: undefined as number | undefined },
+      ]));
+      for (const { object, days } of dated) {
+        const seen = new Set([object.id]);
+        let parent = object.parent_id;
+        while (parent && !seen.has(parent)) {
+          seen.add(parent);
+          const summary = summaryById.get(parent);
+          if (summary) {
+            summary.open += 1;
+            summary.earliest ??= days;
+          }
+          parent = parents.get(parent);
+        }
+      }
+      const summaries = Array.from(summaryById.values()).sort((left, right) => right.open - left.open);
       for (const summary of summaries) {
         const card = document.createElement("button");
         card.type = "button";
         card.className = "wd-project";
         card.append(el("span", summary.object.title || t("Untitled"), "wd-row-label"));
-        const counts = t("{open} open · {done} closed", { open: summary.open, done: summary.done });
-        const due = summary.nextDue !== null ? " \u00b7 " + whenLabel(dayDiff(summary.nextDue, today), t) : "";
-        card.append(el("span", counts + due, "wd-row-meta"));
+        card.append(el("span", t("Open items with deadlines: {count}", { count: summary.open }), "wd-row-meta"));
+        if (summary.earliest !== undefined) {
+          card.append(el("span", t("Earliest deadline: {date}", { date: whenLabel(summary.earliest, t) }),
+            summary.earliest < 0 ? "wd-row-meta wd-overdue-date" : "wd-row-meta"));
+        }
         card.addEventListener("click", () => void openObject(summary.object.id));
         projectSection.append(card);
       }
@@ -437,23 +482,23 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
       // Buttons, not just a sentence (S5): an empty overview is where people
       // decide what to make first.
       const empty = el("div", undefined, "wd-empty-start");
-      empty.append(el("p", t("This workspace is empty. Add a project or a note to see something here."), "wd-empty"));
+      empty.append(el("p", t("This workspace is empty. Add a project, a note or a task to see something here."), "wd-empty"));
       const create = (type: "project" | "note", label: string) => {
         const button = document.createElement("button");
         button.type = "button";
-        button.className = type === "project" ? "btn-primary" : "";
+        button.className = type === "project" ? "ns-btn-primary" : "ns-btn";
         button.textContent = label;
         button.addEventListener("click", () => {
           const content = type === "note" ? JSON.stringify({ type: "doc", content: [{ type: "paragraph" }] }) : undefined;
-          void plugin.data.objects.create({ type, title: type === "project" ? t("New project") : t("New note"), parentId: containerId!, ...(content ? { content } : {}), ...(type === "project" ? { props: JSON.stringify({ status: "planned", priority: "none", ...NEW_PROJECT_PROPS }) } : {}) })
-            .then((object) => plugin.ui.openObject(object.id));
+          void plugin.data.objects.create({ type, title: "", parentId: containerId!, ...(content ? { content } : {}), ...(type === "project" ? { props: JSON.stringify({ status: "planned", priority: "none", ...NEW_PROJECT_PROPS }) } : {}) })
+            .then((object) => openObject(object.id, { focusTitle: true }));
         });
         return button;
       };
       const actions = el("div", undefined, "wd-empty-actions");
       actions.append(create("project", t("New project")), create("note", t("New note")));
       empty.append(actions);
-      body.replaceChildren(empty);
+      body.replaceChildren(empty, capture);
     }
   }
 

@@ -363,7 +363,6 @@ function PropertiesPanelInner({ context: rawContext, initialContainerId }: Props
             <button type="button" role="tab" aria-selected={activeTab === "activity"} className={activeTab === "activity" ? "is-active" : ""} onClick={() => setActiveTab("activity")}>{t("Activity")}</button>
           </div>
         : <h3>{t("Properties")}</h3>}
-      {hasFields && activeTab === "properties" && !customizing && <button type="button" className="pp-customize-btn" title={t("Customize properties")} aria-label={t("Customize properties")} onClick={() => setCustomizing(true)}><Settings size={15} /></button>}
       {busy && <span className="pp-busy">{t("Saving…")}</span>}
     </div>
     {!initialContainerId && !object && <p className="pp-muted">{t("Open a task, issue or other typed record to edit its properties here.")}</p>}
@@ -380,6 +379,7 @@ function PropertiesPanelInner({ context: rawContext, initialContainerId }: Props
     /></div>}
     {object && activeTab === "properties" && !customizing && <div className="pp-tab-content" key="properties">
       {!hasFields && <p className="pp-muted">{t("No properties yet.")}</p>}
+      {hasFields && <button type="button" className="pp-customize-btn" onClick={() => setCustomizing(true)}><Settings size={15} aria-hidden="true" />{t("Customize properties")}</button>}
       {hasFields && <PropertiesEditor type={typeDef} values={values} onChange={scheduleSave} context={context} objectId={object.id} />}
       <CustomFieldsSection values={values} onChange={scheduleSave} />
     </div>}

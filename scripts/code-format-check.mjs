@@ -7,6 +7,34 @@ const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const f = await import(pathToFileURL(resolve(root, "src/core/app/codeFormat.ts")).href);
 const run = (action, text) => f.formatCode(action, text);
 
+const { detectCodeLanguage } = await import("../src/core/app/codeLanguage.ts");
+const { codeTokens } = await import("../src/core/app/codeHighlight.ts");
+for (const [language, sample] of [
+  ["sql", "-- report\nWITH active AS (SELECT id FROM users) SELECT * FROM active;"],
+  ["sql", "/* migration */\nALTER TABLE users ADD COLUMN enabled BOOLEAN;"],
+  ["json", '{"enabled": true, "ids": [1, 2]}'],
+  ["yaml", "service:\n  name: notible\n  enabled: true"],
+  ["javascript", "const greet = (name) => console.log(name);"],
+  ["typescript", "const id: number = 42;"],
+  ["python", 'def greet(name):\n    print("Hello", name)'],
+  ["bash", '#!/usr/bin/env bash\necho "Hello"'],
+  ["css", ".card:hover { color: rebeccapurple; }"],
+  ["html", '<main class="card">Hello</main>'],
+]) {
+  assert.equal(detectCodeLanguage(`\u200b${sample}\n`), language, sample);
+  assert.ok(codeTokens(language, sample).length, `${language} should highlight tokens`);
+  assert.equal(detectCodeLanguage(sample, "text"), "text", "explicit text disables detection");
+  assert.equal(detectCodeLanguage(sample, "rust"), "rust", "manual language wins");
+}
+assert.equal(detectCodeLanguage("Update the notes before Friday."), "");
+assert.equal(detectCodeLanguage("Reminder: call back tomorrow."), "");
+assert.equal(detectCodeLanguage(""), "");
+assert.deepEqual(codeTokens("text", 'const x = "plain";'), []);
+assert.deepEqual(codeTokens("javascript", '// const\n"x"'), [
+  { start: 0, end: 8, kind: "comment" },
+  { start: 9, end: 12, kind: "literal" },
+]);
+
 // JSON pretty print + minify
 assert.deepEqual(run("json-pretty", '{"a":1,"b":[true,null]}'), { text: '{\n  "a": 1,\n  "b": [\n    true,\n    null\n  ]\n}' });
 assert.deepEqual(run("json-minify", '{\n  "a": 1.50,\n  "b": "x y"\n}'), { text: '{"a":1.5,"b":"x y"}' }, "1.50 is the same number as 1.5");

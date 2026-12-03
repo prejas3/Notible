@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <DirectoryRef Id="INSTALLDIR">
+      <!-- CCS/1 RULE:Open with registration only | SEC:leave extension defaults and UserChoice untouched -->
+      <Component Id="NotibleMarkdownOpen" Guid="502BD5C4-5AC6-4F91-933D-0D529B8A7AA6">
+        <RegistryValue Root="HKMU" Key="Software\Classes\.md\OpenWithProgids"
+                       Name="Notible.Markdown" Type="string" Value="" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\.markdown\OpenWithProgids"
+                       Name="Notible.Markdown" Type="string" Value="" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\Notible.Markdown"
+                       Type="string" Value="Notible Markdown" KeyPath="yes" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\Notible.Markdown\DefaultIcon"
+                       Type="string" Value="&quot;[!Path]&quot;,0" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\Notible.Markdown\shell\open\command"
+                       Type="string" Value="&quot;[!Path]&quot; &quot;%1&quot;" />
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>

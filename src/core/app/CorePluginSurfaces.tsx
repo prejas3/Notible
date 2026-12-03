@@ -7,7 +7,7 @@ import { coreHost } from "./CoreOnlyApp";
 import { tCore, useCoreI18n } from "./core-i18n.ts";
 import { mountSelect, mountDatePicker } from "../ui/mount.tsx";
 import { writeExport, saveExportBinary, saveExportBinaryAs } from "../../lib/api";
-import { createPortal } from "react-dom";
+import { ChevronRight } from "lucide-react";
 import { renderCoreMarkdown } from "./CoreMarkdownEditor.tsx";
 import { cornerCandidates, pickCornerOccupant } from "../extensions/corner.ts";
 import { keepMount, sourceWriteAllowed, type CodeBlockEditorBridge, type MountKey } from "./codeBlockMounts.ts";
@@ -31,7 +31,7 @@ export { cornerCandidates, pickCornerOccupant };
 
 interface HostBridge {
   themeMode: "paper" | "night";
-  openObject(id: string): Promise<void>;
+  openObject: ViewMountContext["openObject"];
   /**
    * API 1.8. `key` is the `${pluginId}:${viewId}` view key that
    * `corePluginViewItems` builds. Returns whether the shell actually
@@ -163,7 +163,7 @@ export function PluginDomMount({ mount, pluginId, objectId, containerId }: {
         objectId,
         containerId,
         theme: themeApi(),
-        openObject: (id) => bridge.openObject(id),
+        openObject: (id, options) => bridge.openObject(id, options),
         notifyChanged: () => bridge.notifyChanged(),
       });
     } catch (value) {
@@ -268,7 +268,39 @@ export function CorePluginViewPane({ item }: { item: CorePluginViewItem }) {
  * default stacks, which is what the sidebar and properties panel want. A slot
  * with no registrations renders nothing at all — no empty box, no gap.
  */
-export function PluginSlot({ name, objectId, containerId, inline }: { name: string; objectId?: string; containerId?: string; inline?: boolean }) {
+function SidebarWidgets({ children, hidden }: { children: ReactNode; hidden?: boolean }) {
+  const { t } = useCoreI18n();
+  const storageKey = "notible-core-sidebar-widgets-collapsed";
+  const [preference, setPreference] = useState(() => {
+    try {
+      const stored = localStorage.getItem(storageKey);
+      if (stored === "true" || stored === "false") return stored === "true";
+    } catch { /* not remembered */ }
+    return null;
+  });
+  const [shortWindow, setShortWindow] = useState(() => window.matchMedia("(max-height: 800px)").matches);
+  useEffect(() => {
+    const media = window.matchMedia("(max-height: 800px)");
+    const update = () => setShortWindow(media.matches);
+    media.addEventListener("change", update);
+    update();
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const collapsed = preference ?? shortWindow;
+  function toggle() {
+    setPreference(!collapsed);
+    try { localStorage.setItem(storageKey, String(!collapsed)); } catch { /* not remembered */ }
+  }
+  return <section className="core-sidebar-widgets" hidden={hidden}>
+    <button type="button" className="core-sidebar-widgets-toggle" aria-expanded={!collapsed} aria-controls="core-sidebar-widget-content" onClick={toggle}>
+      {t("Sidebar widgets")}
+      <ChevronRight size={14} aria-hidden="true" className={collapsed ? undefined : "is-expanded"} />
+    </button>
+    <div id="core-sidebar-widget-content" className="core-sidebar-widget-content" hidden={collapsed}>{children}</div>
+  </section>;
+}
+
+export function PluginSlot({ name, objectId, containerId, inline, hidden }: { name: string; objectId?: string; containerId?: string; inline?: boolean; hidden?: boolean }) {
   const snapshots = useSyncExternalStore(
     (listener) => { const subscription = coreHost.onChange(listener); return () => subscription.dispose(); },
     () => coreHost.getSnapshot(),
@@ -276,13 +308,14 @@ export function PluginSlot({ name, objectId, containerId, inline }: { name: stri
   const entries = snapshots.flatMap((snapshot) =>
     (snapshot.slots[name] ?? []).map((registration) => ({ pluginId: snapshot.pluginId, registration })));
   if (entries.length === 0) return null;
-  return (
+  const slot = (
     <div className={inline ? "core-plugin-slot is-inline" : "core-plugin-slot"} data-slot={name}>
       {entries.map(({ pluginId, registration }) => registration.mount
         ? <PluginDomMount key={`${pluginId}:${registration.id}`} mount={registration.mount} pluginId={pluginId} objectId={objectId} containerId={containerId} />
         : null)}
     </div>
   );
+  return name === "workspace.sidebar" ? <SidebarWidgets hidden={hidden}>{slot}</SidebarWidgets> : slot;
 }
 
 // ---------- editor contract: code-block renderers ----------
@@ -853,17 +886,6 @@ export function PluginCorner({ hidden, isTrusted }: { hidden: boolean; isTrusted
   );
   const [choice] = useCornerChoice();
   const occupant = pickCornerOccupant(cornerCandidates(snapshots), choice);
-  const [left, setLeft] = useState(16);
-  useEffect(() => {
-    const main = document.querySelector<HTMLElement>(".core-main");
-    if (!main) return;
-    const measure = () => setLeft(Math.round(main.getBoundingClientRect().left) + 16);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(main);
-    window.addEventListener("resize", measure);
-    return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
-  }, []);
   if (!occupant) return null;
   const name = coreHost.getPluginContext(occupant.pluginId)?.manifest.name ?? occupant.pluginId;
   // Notible's own helpers stand alone, just the character (Szymon, 02.10).
@@ -871,14 +893,13 @@ export function PluginCorner({ hidden, isTrusted }: { hidden: boolean; isTrusted
   // for part of Notible.
   const trusted = isTrusted(occupant.pluginId);
   const label = RESERVED_NAME.test(name) ? t("Community plugin") : t("{name}, unverified", { name });
-  return createPortal(
-    <aside className={`core-corner${hidden ? " is-hidden" : ""}`} style={{ left }} aria-label={t("Helper")} data-plugin-id={occupant.pluginId}>
+  return (
+    <aside className={`core-corner${hidden ? " is-hidden" : ""}`} aria-label={t("Helper")} data-plugin-id={occupant.pluginId}>
       <div className="core-corner-box">
         <PluginDomMount key={occupant.pluginId} mount={occupant.mount} pluginId={occupant.pluginId} />
       </div>
       {!trusted && <p className="core-corner-caption">{t("Helper · {name} ({id})", { name: label, id: occupant.pluginId })}</p>}
-    </aside>,
-    document.body,
+    </aside>
   );
 }
 

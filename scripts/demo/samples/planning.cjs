@@ -28,9 +28,8 @@ module.exports = { name: "calendar-gantt-whiteboard-and-views", async run(ctx) {
   if (!Array.isArray(saved) || saved.length !== 3 || saved[1].layout !== "calendar") throw new Error("Views plugin definitions were not persisted");
   await openObject(ctx, "Launch calendar and Gantt");
   await ctx.page.locator(".core-object-tabs button", { hasText: /Timeline/ }).click();
-  await ctx.page.locator(".pd-dashboard").waitFor({ timeout: 10000 });
-  const timeline = await ctx.page.locator(".pd-dashboard").innerText();
-  if (!timeline.includes("Gantt dependency sample") || !timeline.includes("Public beta")) throw new Error("Planning timeline did not render the dated task and milestone");
+  const dashboard = ctx.page.locator(".pd-dashboard");
+  await dashboard.filter({ hasText: "Gantt dependency sample" }).filter({ hasText: "Public beta" }).waitFor({ timeout: 10000 });
   await ctx.page.locator(".core-object-tabs button", { hasText: /Planning/ }).click();
-  if (!(await ctx.page.locator(".pd-dashboard").innerText()).includes("Public beta")) throw new Error("Planning pane did not render its milestone");
+  await dashboard.getByText("Public beta", { exact: true }).waitFor({ timeout: 10000 });
 } };

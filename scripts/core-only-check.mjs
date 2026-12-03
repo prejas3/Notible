@@ -15,6 +15,13 @@ const appSource = await (await import("node:fs/promises")).readFile(resolve(root
 const markdownEditorSource = await (await import("node:fs/promises")).readFile(resolve(root, "src/core/app/CoreMarkdownEditor.tsx"), "utf8");
 const markdownMarksSource = await (await import("node:fs/promises")).readFile(resolve(root, "src/core/app/coreMarkdownMarks.ts"), "utf8");
 
+// CCS/1 RULE:startup waits for the Markdown drain and a successful open consumes the favourite.
+const markdownLaunch = appSource.slice(appSource.indexOf("const acceptMarkdownOpen"), appSource.indexOf("if (!searchOpen) return;"));
+assert(/if \(result\.status === "failed"\)[\s\S]*?continue;\s*}\s*const { note } = result;\s*triedFavouriteRef\.current = true;/.test(markdownLaunch), "Only a successful Markdown open should consume the startup favourite");
+assert(/\.then\(drain\)\s*\.catch\(report\)\s*\.finally\(\(\) => {\s*if \(!disposed\) setLaunchOpensSettled\(true\);/.test(markdownLaunch), "Startup should settle only after the Markdown drain completes");
+assert(markdownLaunch.includes("if (!launchOpensSettled || triedFavouriteRef.current || allObjects.length === 0) return;"), "The startup favourite must wait for the drain and yield to an opened Markdown note");
+assert(markdownLaunch.includes("[allObjects, favouriteId, launchOpensSettled]"), "The favourite effect should run again when the Markdown drain settles");
+
 // 16 since 0.95.0: code comparison joined beside Columns.
 assert(commands.CORE_COMMANDS.length === 16, "Core slash registry should expose the 16 baseline commands");
 assert(["table", "link", "image"].every((id) => commands.CORE_COMMANDS.some((command) => command.id === id)), "Table, Link and Image are in the / menu (E14)");

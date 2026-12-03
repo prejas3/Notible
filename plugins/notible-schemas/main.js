@@ -889,7 +889,7 @@ const plugin = {
   manifest: {
     id: "notible.schemas",
     name: "Schemas",
-    version: "0.2.0",
+    version: "0.2.1",
     apiVersion: "1.25",
     permissions: ["data.read", "data.write", "workspace.ui"],
   },

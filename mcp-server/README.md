@@ -24,7 +24,7 @@ The optional `NOTIBLE_DB_PATH` environment variable points to a different databa
 Notible shows a ready-made configuration for Claude Code, Codex and other
 clients in Settings → MCP server → Connection.
 
-## Settings (version 1.3.0)
+## Settings (version 1.4.0)
 
 What an AI may do beyond reading is set in Notible, Settings → MCP server,
 and stored in the app's `mcp_settings` table on this device only (not synced).
@@ -42,6 +42,29 @@ cannot reach.
 Environment variables can only narrow these: `NOTIBLE_MCP_APPROVAL_MODE=propose-only`
 turns edits off (the in-app AI always sets it) and `NOTIBLE_INCLUDE_FINANCE=0`
 hides finance. `NOTIBLE_INCLUDE_FINANCE=1` no longer turns finance on; use the switch.
+
+## What the server hides and refuses (1.4.0)
+
+One readability rule backs `get_note`, `list_changes`, the cleanup preview,
+paths, edits and parents:
+
+- **Trashed and archived items** are not returned by id, not listed in
+  another item's relations or in `list_changes`, and answer "Object not found."
+  to edits, applies and undos, exactly like a missing id. `preview_trash_notes`
+  treats them as missing, and a cleanup path shows a hidden ancestor as "…".
+- **Finance, while Include finance data is off:** finance objects behave like
+  missing ids everywhere, including the cleanup preview, and a project's
+  budget settings (`baseCurrency`, `plannedBudget`, `approvedBudget`,
+  `openingCash`, `budgetAlertThreshold`, `financeVisibility`) are left out of
+  `get_note`, `list_changes` and proposals. Those keys are never written over
+  MCP, whatever the switch says.
+- **Protect from AI** (`_protected`): a protected item is readable but not
+  editable. `propose_object_update`, `apply_object_update` (also with a proposal
+  made earlier or by hand) and `undo_mcp_update` refuse it, and an item whose
+  properties cannot be read is treated as protected. Archived items are not
+  editable either.
+- `create_object` refuses a protected, archived or trashed parent project with
+  the same message as a missing one.
 
 In Hive the server is defined in `../.hive/mcp/notible.json` (using the bundled
 `runtime/node.exe`), and the agent instructions live in the skill

@@ -9,6 +9,14 @@ the real install or its data.
 Everything goes through one script: `scripts/cdp/sandbox.cjs`
 (`npm run sandbox -- <command>` is the same thing).
 
+Since 0.98 Notible is single-instance on Windows (a second launch hands its
+arguments, such as a `.md` file from Explorer, to the window already open).
+So a plain `npm run tauri:dev` forwards its launch to a running installed
+Notible instance and exits: it never gets a window of its own, and it would
+use the real `%APPDATA%` data anyway. A sandbox, or a dev build started with
+`NOTIBLE_TEST_APP_DATA_DIR`, gets its own single-instance key from its data
+folder, so it starts next to the real app and next to other sandboxes.
+
 ## 1. One-time setup (the human, or the first agent)
 
 ```sh

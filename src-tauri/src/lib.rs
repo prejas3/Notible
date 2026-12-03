@@ -12,6 +12,7 @@ mod cloud_oauth;
 mod sandbox;
 mod mcp_cleanup;
 mod media_import;
+mod markdown_open;
 mod sync_conflicts;
 
 use db::{
@@ -1262,9 +1263,21 @@ fn clear_history(state: tauri::State<AppState>, object_id: String) -> Result<usi
 }
 
 #[tauri::command]
-fn trash_object(state: tauri::State<AppState>, id: String) -> Result<Option<Object>, String> {
+fn trash_object(
+    state: tauri::State<AppState>,
+    id: String,
+    expected_updated_at: Option<i64>,
+) -> Result<Option<Object>, String> {
     let conn = state.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    db::trash_object(&conn, &id).map_err(err_to_string)
+    // CCS/1 RULE: `expected_updated_at` is not a general revision check. With
+    // it, only an untouched empty note at that revision is trashed (the draft
+    // cleanup guard in db::trash_untouched_note); anything else is a no-op that
+    // returns None. Without it, any object goes to the Trash.
+    if let Some(revision) = expected_updated_at {
+        db::trash_untouched_note(&conn, &id, revision).map_err(err_to_string)
+    } else {
+        db::trash_object(&conn, &id).map_err(err_to_string)
+    }
 }
 
 #[tauri::command]
@@ -2287,21 +2300,7 @@ fn import_markdown(
     if !matches!(ext.as_deref(), Some("md") | Some("markdown") | Some("txt")) {
         return Err("only .md, .markdown and .txt files can be imported".into());
     }
-    let meta = std::fs::metadata(p).map_err(err_to_string)?;
-    if meta.len() > 5 * 1024 * 1024 {
-        return Err("file too large (max 5 MB)".into());
-    }
-    let raw = std::fs::read_to_string(p).map_err(err_to_string)?;
-    // title: first heading, else the file stem
-    let title = raw
-        .lines()
-        .find_map(|l| l.strip_prefix("# ").map(|t| t.trim().to_string()))
-        .unwrap_or_else(|| {
-            p.file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Imported note".into())
-        });
-    let content = db::markdown_to_tiptap(&raw).to_string();
+    let (title, content) = markdown_open::read_note(p).map_err(err_to_string)?;
     let conn = state.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(pid) = &parent_id {
         require_object_exists(&conn, pid)?;
@@ -3329,7 +3328,30 @@ pub fn run() {
     }
     #[cfg(windows)]
     apply_ui_language_to_webview();
-    tauri::Builder::default()
+    let context = tauri::generate_context!();
+    #[cfg(not(windows))]
+    let builder = tauri::Builder::default().manage(markdown_open::Pending::default());
+    #[cfg(windows)]
+    let (builder, context) = {
+        use sha2::Digest;
+        let mut context = context;
+        // CCS/1 SEC:each disposable workspace has its own single-instance endpoint
+        if let Some(dir) = sandbox::test_data_dir() {
+            let hash = sha2::Sha256::digest(dir.as_os_str().as_encoded_bytes());
+            context.config_mut().identifier.push_str(&format!(".sandbox-{:x}", hash));
+        }
+        let pending = markdown_open::Pending::default();
+        if let Ok(cwd) = std::env::current_dir() {
+            pending.enqueue(std::env::args_os().skip(1).filter_map(|arg| arg.into_string().ok()), &cwd);
+        }
+        (
+            tauri::Builder::default()
+                .plugin(tauri_plugin_single_instance::init(markdown_open::forward))
+                .manage(pending),
+            context,
+        )
+    };
+    builder
         // Plugin entry modules are served from their own scheme rather than a
         // `data:` URL, which `script-src 'self'` rejects in any packaged
         // build. A dedicated scheme is narrower than widening `script-src` to
@@ -3583,6 +3605,7 @@ pub fn run() {
             save_export_binary_as,
             write_xlsx,
             import_markdown,
+            markdown_open::drain_markdown_opens,
             import_delimited,
             preview_tabular,
             import_mapped_tabular,
@@ -3675,7 +3698,7 @@ pub fn run() {
             sync_mark_outbox_attempts,
             sync_apply
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }
 

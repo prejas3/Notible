@@ -631,10 +631,15 @@ interface ViewMountContext {
   objectId?: string;           // when the surface is about an object
   containerId?: string;        // when it is inside a container
   theme: { mode: "paper" | "night"; token(name: string): string };
-  openObject(id: string): Promise<void>;
+  openObject(id: string, options?: { focusTitle?: boolean }): Promise<void>;
   notifyChanged(): void;       // tell the host data changed
 }
 ```
+
+`openObject(id, { focusTitle: true })` (new in 0.98) opens the item and puts
+the caret in its title with the text selected, as Core does for a note it has
+just created. Pass the option to the mounted view's `openObject` right after
+you create an item the user should name.
 
 The host creates the element, calls `mount`, and invokes the returned
 `Disposable` when the surface goes away. **Do not assume `mount` runs once** —
@@ -657,7 +662,7 @@ context.ui.registerSlot(name, { id, mount });
 | `editor.footer` | next to the word and character counters |
 | `object.properties` | below the Properties panel |
 | `settings.section` | a separate "Plugin panels" entry in Settings |
-| `workspace.corner` | one floating box, bottom-left of the note area (new in 1.22, see [the corner helper](#help-knowledge-and-the-corner-helper-new-in-122)) |
+| `workspace.corner` | one helper box docked in the sidebar footer, above Import Markdown, Help and Settings (new in 1.22; docked since 0.98, see [the corner helper](#help-knowledge-and-the-corner-helper-new-in-122)) |
 
 A name outside this list is **reported and skipped**, but does not disable the
 plugin — the rest of the registrations work normally.
@@ -921,16 +926,25 @@ context.ui.registerSlot("workspace.corner", { id: "helper", mount: ({ container 
 - **One occupant.** The user picks it in **Settings → Plugins → Corner helper**
   (or "None"). With no choice, the first plugin by id gets it. Others are not
   mounted.
-- **Size:** at most `min(380px, 40vw)` × `min(560px, 70vh)`, clipped. Collapsed
-  vs open is your state — start small.
-- **Placement:** bottom-left of the note area, clear of Notible's own update
-  card and notices. Core draws a caption "Helper · name (id)" under your box;
-  it is outside your container and you cannot remove it. A plugin that is not
-  built in or signed is captioned "name, unverified"; a name containing
-  "Notible" shows as "Community plugin" unless the plugin is Notible's own.
-- **Hidden, not unmounted,** while Settings, Help or a modal is open and in
-  focus mode — your state survives. Check `yourElement.getClientRects().length === 0` on an element you put in the container (the container itself is `display: contents`, and `offsetParent` is always null inside the fixed corner)
-  if you need to know.
+- **Size:** at most the sidebar's width (and never wider than 380px) ×
+  `min(560px, 60dvh)`; anything larger scrolls inside the box. Collapsed vs
+  open is your state — start small, because the box takes room from the notes
+  tree above it.
+- **Placement (since 0.98):** docked in the sidebar footer, below the notes
+  tree and the `workspace.sidebar` widgets, and above Import Markdown, Help
+  and Settings, which it can never cover. It is part of the sidebar, not a
+  floating box over the note area. A plugin that is not built in, signed or
+  Notible's own gets a caption "Helper · name, unverified (id)" under its box;
+  a name containing "Notible" shows as "Community plugin" instead. The caption
+  is outside your container and you cannot remove it. Notible's own helpers
+  have no caption.
+- **Hidden, not unmounted,** while Settings, Help or a modal is open, in
+  focus mode, and while the sidebar is a closed drawer on a narrow window —
+  your state survives. To know, check an element you put in the container
+  (the container itself is `display: contents`):
+  `getClientRects().length === 0` covers Settings, Help, modals and focus mode;
+  the closed drawer is `visibility: hidden` instead, so also check
+  `getComputedStyle(yourElement).visibility === "hidden"`.
 - Requires `workspace.ui`, like every slot.
 
 ---

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import {
   ArrowLeft,
   Bookmark,
@@ -135,6 +137,7 @@ import { CoreUpdateSection } from "./CoreUpdateSection.tsx";
 // doesn't exist yet.
 import RELEASE_NOTES_MD from "../../../docs/RELEASE_NOTES.md?raw";
 import { HelpScreen } from "../../help/HelpScreen.tsx";
+import { buildBugReportUrl, buildFeedbackUrl, GITHUB_REPOSITORY_URL } from "./github-links.ts";
 import { searchHelp } from "../../help/parse.ts";
 import { HELP_SECTIONS } from "../../help/pages.ts";
 import { CoreUpdateToast } from "./CoreUpdateToast.tsx";
@@ -152,6 +155,9 @@ import "./midnight-theme.css";
  * special cases. The suffix is the `${pluginId}:${viewId}` key.
  */
 type CorePluginViewSection = `plugin-view:${string}`;
+type MarkdownOpenResult =
+  | { status: "opened"; note: PluginObject }
+  | { status: "failed"; name: string; reason: "too_large" | "invalid_utf8" | "other" };
 type CoreSection = "notes" | "settings" | "help" | "sync-conflicts" | CorePluginViewSection;
 
 const PLUGIN_VIEW_SECTION_PREFIX = "plugin-view:";
@@ -284,7 +290,7 @@ export interface CoreOnlyAppProps {
    * navigation callback; Core falls back to the plain text editor when this
    * is unset or the backing plugin isn't active, so Core-only never depends
    * on it. */
-  containerSlot?: (containerId: string, objectType: string, onOpenObject: (id: string) => Promise<void>) => ReactNode;
+  containerSlot?: (containerId: string, objectType: string, onOpenObject: (id: string, options?: { focusTitle?: boolean }) => Promise<void>) => ReactNode;
   /** Renders a right-side properties panel (status/priority/assignee/dates,
    * from the object's real type schema) for the currently open record, e.g.
    * notible.properties. Core falls back to no panel at all when unset or
@@ -403,6 +409,7 @@ function typeLabel(type: string) {
   if (type === "space") return tCore("Workspace");
   if (type === "folder") return tCore("Folder");
   if (type === "project") return tCore("Project");
+  if (type === "issue") return tCore("Issue");
   // Namespaced plugin types (`notible.typewriter.chapter`) read as just their
   // last segment — the full dotted id is noise in a dropdown or kind banner.
   const bare = (type.includes(".") ? type.slice(type.lastIndexOf(".") + 1) : type).replaceAll("_", " ");
@@ -626,6 +633,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   // one at a time: picking a new favourite replaces the old one.
   const [favouriteId, setFavouriteId] = useState<string | null>(() => localStorage.getItem("notible-core-favourite") || null);
   const triedFavouriteRef = useRef(false);
+  const [launchOpensSettled, setLaunchOpensSettled] = useState(!isTauri());
   const [themeChoice, setThemeChoice] = useState<CoreThemeChoice>(() => (localStorage.getItem("notible-core-theme") as CoreThemeChoice | null) ?? "paper");
   const systemDark = useSystemDark();
   const theme: CoreTheme = themeChoice === "system" ? (systemDark ? "night" : "paper") : themeChoice;
@@ -655,6 +663,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   /** Prose treatment rides on Core's focus mode when the note's profile asks. */
   const focusModeOn = focusModeAvailable && focusMode;
   const draftVersion = useRef(0);
+  const newBlankNote = useRef<{ id: string; version: number; updatedAt: number } | null>(null);
   // What this editor last loaded or saved — a conflict whose fresh row differs
   // from it was written by someone else (sync, a plugin).
   const lastPersistedRef = useRef<{ title: string; content: string }>({ title: "", content: "" });
@@ -671,6 +680,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   const pendingSaveRef = useRef(false);
   const lastSaveFailedRef = useRef(false);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const [createMenuBox, setCreateMenuBox] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   const [rowCreateMenuFor, setRowCreateMenuFor] = useState<{ id: string; x: number; y: number } | null>(null);
   const [modulePicker, setModulePicker] = useState<{
     kind: "project" | "folder" | "space";
@@ -755,6 +765,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   const movePickerRef = useRef<HTMLDivElement | null>(null);
   const rowMenuRef = useRef<HTMLDivElement | null>(null);
   const sidebarSearchRef = useRef<HTMLInputElement | null>(null);
+  const sidebarContentRef = useRef<HTMLDivElement | null>(null);
+  const sidebarTreeRef = useRef<HTMLDivElement | null>(null);
+  const revealedTreeSelection = useRef<string | null>(null);
   // B6: slash-command trigger inside the note body textarea (see the slash
   // menu detection/selection helpers and render block near the editor).
   const [useLegacyContainer, setUseLegacyContainer] = useState(false);
@@ -1215,19 +1228,20 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   // note search list is built from `sortedObjects` (unfiltered `objects`), so
   // hidden types stay linkable / searchable / backlink-resolvable — the filter
   // is applied here at render, never in reload().
-  const treeOrderObjects = useMemo(() => [...objects]
+  const treeOrderObjects = useMemo(() => [...allObjects]
     .filter((object) => !treeHiddenTypes.has(object.type) && !orphanTypes.has(object.type))
     .sort((left, right) => {
       const rankDiff = categoryRank(left.type) - categoryRank(right.type);
       if (rankDiff !== 0) return rankDiff;
       return objectOrder(left) - objectOrder(right);
-    }), [objects, treeHiddenTypes, orphanTypes]);
-  const visibleObjects = useMemo(() => {
+    }), [allObjects, treeHiddenTypes, orphanTypes]);
+  const searching = Boolean(query.trim());
+  const searchObjects = useMemo(() => {
     // yyyy-mm-dd → ms at local midnight; NaN if empty/unparseable (no bound).
     const dayStartMs = (value: string) => value ? new Date(`${value}T00:00:00`).getTime() : NaN;
     // Search list: hide objects of a stranded plugin type (a tree-hidden type
     // like a habit stays searchable as before — only orphans drop out).
-    if (query.trim() || filtersActive) {
+    if (searching || filtersActive) {
       // `filters.container` narrows to a subtree: collect that container's
       // descendant ids from the unfiltered parent map (independent of what
       // the text query left in `objects`).
@@ -1266,6 +1280,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         })
         .map((object) => ({ object, depth: 0 }));
     }
+    return [];
+  }, [searching, filters, filtersActive, allObjects, sortedObjects, orphanTypes]);
+  const treeObjects = useMemo(() => {
     const byParent = new Map<string | null, PluginObject[]>();
     for (const object of treeOrderObjects) {
       const parent = objectParentId(object);
@@ -1296,7 +1313,35 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       result.push({ object, depth: 0 });
     }
     return result;
-  }, [expandedIds, query, filters, filtersActive, allObjects, sortedObjects, treeOrderObjects, containerTypes, orphanTypes]);
+  }, [expandedIds, treeOrderObjects, containerTypes]);
+  const treeRows = filtersActive && !searching ? searchObjects : treeObjects;
+  const visibleObjects = searching ? searchObjects : treeRows;
+  // CCS/1 RULE:TREE-REVEAL-AFTER-EXPAND The ancestor reveal (useEffect above) runs after this layout effect and inserts rows above the selection; the reveal counts as done only once that path is expanded (NO-124).
+  const selectedPathExpanded = sidebarTreeMode === "manual" || selectedPath.every((ancestor) => expandedIds.has(ancestor.id));
+  useLayoutEffect(() => {
+    if (!selectedId) revealedTreeSelection.current = null;
+    if (searching || revealedTreeSelection.current === selectedId) return;
+    const scroller = sidebarTreeRef.current;
+    const content = sidebarContentRef.current;
+    if (!scroller || !content) return;
+    const row = scroller.querySelector(".core-object-row.is-selected");
+    if (!row?.getClientRects().length || getComputedStyle(row).visibility === "hidden") return;
+    // CCS/1 RULE:TREE-REVEAL-SCROLLS-TREE-ONLY Move only the tree's own scroller.
+    // scrollIntoView also scrolled every scrolling ancestor, so opening a note
+    // pushed the brand, ribbon and + button out of the sidebar (NO-127).
+    const treeBox = scroller.getBoundingClientRect();
+    const contentBox = content.getBoundingClientRect();
+    const top = Math.max(treeBox.top, contentBox.top);
+    const bottom = Math.min(treeBox.bottom, contentBox.bottom);
+    if (bottom <= top) return;
+    const rowBox = row.getBoundingClientRect();
+    if (rowBox.top < top) scroller.scrollTop -= top - rowBox.top;
+    else if (rowBox.bottom > bottom) scroller.scrollTop += Math.min(rowBox.bottom - bottom, rowBox.top - top);
+    const visibleRow = row.getBoundingClientRect();
+    if (selectedPathExpanded && visibleRow.top >= top - 0.5 && visibleRow.bottom <= bottom + 0.5) {
+      revealedTreeSelection.current = selectedId;
+    }
+  }, [searching, selectedId, treeRows, sidebarOpen, focusModeOn, selectedPathExpanded]);
   /** Option lists for the search filter row, from the whole workspace. */
   const filterOptions = useMemo(() => {
     const kinds = new Set<string>();
@@ -1430,6 +1475,30 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     };
   }, [createMenuOpen]);
 
+  // CCS/1 RULE:CREATE-MENU-FIXED The + menu is fixed to the viewport, placed
+  // under its button: inside the scrolling .core-sidebar-content (NO-124) an
+  // absolute menu was clipped at the Nib dock and widened the sidebar (NO-127).
+  useLayoutEffect(() => {
+    if (!createMenuOpen) { setCreateMenuBox(null); return; }
+    const place = () => {
+      const button = createMenuRef.current?.querySelector(".core-new-button");
+      if (!button) return;
+      const rect = button.getBoundingClientRect();
+      const width = Math.min(240, window.innerWidth - 24);
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 12));
+      const top = Math.round(rect.bottom + 6);
+      setCreateMenuBox({ left: Math.round(left), top, maxHeight: Math.max(120, window.innerHeight - top - 8) });
+    };
+    place();
+    window.addEventListener("resize", place);
+    // The sidebar can scroll under the open menu; capture catches any scroller.
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [createMenuOpen]);
+
   useEffect(() => {
     if (!rowCreateMenuFor) return;
     const closeWhenOutside = (event: PointerEvent) => {
@@ -1503,6 +1572,17 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     return () => window.removeEventListener("notible:object-menu", openMenu);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the export helpers are function declarations, new on every render
   }, [objects, t]);
+
+  useEffect(() => {
+    const dismissActionLabels = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      for (const action of document.querySelectorAll(".core-editor-actions button:is(:hover, :focus-visible)")) {
+        action.setAttribute("data-tooltip-dismissed", "");
+      }
+    };
+    document.addEventListener("keydown", dismissActionLabels);
+    return () => document.removeEventListener("keydown", dismissActionLabels);
+  }, []);
 
   useEffect(() => {
     if (!movePickerOpen) return;
@@ -1658,7 +1738,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   useEffect(() => {
     setCorePluginBridge({
       themeMode: theme,
-      openObject: (id) => openObject(id),
+      openObject: (id, options) => openObjectRef.current(id, options),
       // API 1.8 — `ui.openView`. A registered view IS a section here, so
       // navigating to it is the same `pluginViewSection()` the nav card uses;
       // rebuilding the string by hand is how the two would drift apart.
@@ -1781,6 +1861,19 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     if (section === "settings" && settingsSection === "recovery") { void refreshTrash().catch(showError); void refreshBackups(); }
   }, [section, settingsSection]);
 
+  function reportBug() {
+    void openUrl(buildBugReportUrl(packageJson.version, navigator.platform)).catch(showError);
+  }
+
+  function sendFeedback() {
+    void openUrl(buildFeedbackUrl()).catch(showError);
+  }
+
+  function openRepository(event: React.MouseEvent<HTMLAnchorElement>) {
+    event.preventDefault();
+    void openUrl(GITHUB_REPOSITORY_URL).catch(showError);
+  }
+
   function showError(value: unknown) {
     setError(messageOf(value));
     setNotice(null);
@@ -1865,6 +1958,25 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     }
   }
 
+  function untouchedBlankNote() {
+    const note = newBlankNote.current;
+    return note && note.id === selectedIdRef.current && note.version === draftVersion.current
+      && !dirtyRef.current && !titleRef.current && !bodyRef.current ? note : null;
+  }
+
+  function leaveBlankNote() {
+    const note = untouchedBlankNote();
+    newBlankNote.current = null;
+    if (note) void trashObject(note.id, note.updatedAt).then(() => refreshTrash()).catch(showError);
+  }
+
+  useEffect(() => {
+    if (section !== "notes" && untouchedBlankNote()) {
+      leaveBlankNote();
+      clearEditor();
+    }
+  }, [section]);
+
   function loadEditor(object: PluginObject) {
     // E14B-LEAVE-BLUR: a keyboard switch (Alt+Left, Ctrl+N) never blurs a
     // block's input; blur it now so its change lands in this note's body
@@ -1883,9 +1995,12 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       void saveLeftNote({ id: selectedIdRef.current, title: titleRef.current.trim(), content: documentFromText(bodyRef.current), updatedAt: selectedUpdatedAtRef.current });
     }
     if (selectedIdRef.current && selectedIdRef.current !== object.id) {
-      previousSelectedIdRef.current = selectedIdRef.current;
-      // Alt+Left goes back through the notes opened before this one (E21).
-      if (!goingBackRef.current) backStackRef.current = [...backStackRef.current.slice(-49), selectedIdRef.current];
+      if (!untouchedBlankNote()) {
+        previousSelectedIdRef.current = selectedIdRef.current;
+        // Alt+Left goes back through the notes opened before this one (E21).
+        if (!goingBackRef.current) backStackRef.current = [...backStackRef.current.slice(-49), selectedIdRef.current];
+      }
+      leaveBlankNote();
     }
     goingBackRef.current = false;
     closeSlashMenu();
@@ -1934,6 +2049,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   // Not a busy operation: it runs after every save anywhere, and disabling
   // unrelated buttons for it read as random flicker.
   async function reload(nextQuery = query, options?: { keepEmpty?: boolean }) {
+    const selectedIdAtStart = selectedIdRef.current;
     try {
       // Plugins can own object types that are never notes — a habit tracked
       // by notible.habits has no document body and lives entirely in its own
@@ -1983,7 +2099,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         // filters the list. Closing the open note because it didn't match the
         // query also skipped its pending autosave (saveNote needs the id).
         const current = allSource.find((object) => object.id === currentSelectedId);
-        if (!current) {
+        if (!current && !needle && currentSelectedId === selectedIdAtStart) {
           setSelected(null);
           setSelectedId(null);
           selectedIdRef.current = null;
@@ -2009,19 +2125,74 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     }
   }
 
-  useEffect(() => { void reload(""); }, []);
+  const acceptMarkdownOpen = useRef<(results: MarkdownOpenResult[]) => void>(() => {});
+  acceptMarkdownOpen.current = (results) => {
+    for (const result of results) {
+      if (result.status === "failed") {
+        const values = { name: result.name };
+        if (result.reason === "too_large") {
+          showError(tCore('Markdown file "{name}" exceeds the 5 MB limit.', values));
+        } else if (result.reason === "invalid_utf8") {
+          showError(tCore('Markdown file "{name}" must be encoded as UTF-8.', values));
+        } else {
+          showError(tCore('Could not open Markdown file "{name}".', values));
+        }
+        continue;
+      }
+      const { note } = result;
+      triedFavouriteRef.current = true;
+      if (selectedIdRef.current !== note.id) {
+        setObjects((current) => [note, ...current.filter((item) => item.id !== note.id)]);
+        setAllObjects((current) => [note, ...current.filter((item) => item.id !== note.id)]);
+        loadEditor(note);
+      }
+      setSection("notes");
+    }
+  };
 
-  // Open the favourite once, the first time the workspace has loaded — not on
-  // every reload, or it would drag the user back to it every background sync
-  // (the same trap `reload()`'s own comment above warns about for `selectedId`).
   useEffect(() => {
-    if (triedFavouriteRef.current || allObjects.length === 0) return;
+    const ready = reload("");
+    if (!isTauri()) return;
+
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    const drain = async () => {
+      await ready;
+      if (disposed) return;
+      const results = await invoke<MarkdownOpenResult[]>("drain_markdown_opens");
+      if (!disposed) acceptMarkdownOpen.current(results);
+    };
+    const report = () => {
+      if (!disposed) showError(tCore("Could not open Markdown files."));
+    };
+    const launchDrain = listen("markdown-open-pending", () => {
+      void launchDrain.then(drain).catch(report);
+    })
+      .then((cleanup) => {
+        if (disposed) cleanup();
+        else unlisten = cleanup;
+      })
+      .catch(report)
+      .then(drain)
+      .catch(report)
+      .finally(() => {
+        if (!disposed) setLaunchOpensSettled(true);
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  // CCS/1 RULE:launch Markdown open takes priority over the one-time favourite.
+  useEffect(() => {
+    if (!launchOpensSettled || triedFavouriteRef.current || allObjects.length === 0) return;
     triedFavouriteRef.current = true;
     if (!favouriteId) return;
     if (allObjects.some((object) => object.id === favouriteId)) void openObject(favouriteId);
     else setFavouriteId(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- openObject is a function declaration, new every render; guarded by the ref above
-  }, [allObjects, favouriteId]);
+  }, [allObjects, favouriteId, launchOpensSettled]);
 
   useEffect(() => {
     if (!searchOpen) return;
@@ -2043,7 +2214,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   useEffect(() => watchExternalChanges(), []);
 
   useEffect(() => {
-    const onWorkspaceChanged = () => { if (!dirty) void reload(); };
+    const onWorkspaceChanged = () => { if (!dirty) void reload(query, { keepEmpty: true }); };
     window.addEventListener("notible:workspace-changed", onWorkspaceChanged);
     return () => window.removeEventListener("notible:workspace-changed", onWorkspaceChanged);
   }, [dirty, query]);
@@ -2170,7 +2341,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     return () => { cancelled = true; };
   }, [themePacks.activeId, activePackKey]);
 
-  async function openObject(id: string) {
+  async function openObject(id: string, options?: { focusTitle?: boolean }) {
     setBusy(true);
     try {
       const object = await getObject(id);
@@ -2182,6 +2353,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         // can be stale — and a plugin view calling openObject would then stay
         // on its own pane instead of showing the note it just asked for.
         setSection((current) => current === "notes" ? current : "notes");
+        if (options?.focusTitle) focusTitleFor.current = object.id;
         loadEditor(object);
         const { containerTypes: ct, objectTabTypes: tt } = containerSetsRef.current;
         announceObjectOpened(object, hasContainerSurface(object.type, ct, tt) ? "tab" : "editor");
@@ -2193,22 +2365,20 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     }
   }
 
-  // The top "+" always creates a new top-level item — it must never guess
-  // a parent from whatever happens to be selected. Nesting under a
-  // specific space/folder/project is only ever explicit, via that
-  // container's own "+" in the sidebar (rowCreateMenuFor) passing its id.
   async function addNote(parentId?: string) {
     setBusy(true);
     try {
       const object = await createNote("", "", parentId);
+      if (searchOpen) closeSearch();
       setObjects((current) => [object, ...current.filter((item) => item.id !== object.id)]);
+      setAllObjects((current) => [object, ...current.filter((item) => item.id !== object.id)]);
       if (parentId) revealInSidebar([parentId]);
       focusTitleFor.current = object.id;
       loadEditor(object);
+      newBlankNote.current = { id: object.id, version: draftVersion.current, updatedAt: object.updated_at };
       setSection("notes");
       setCreateMenuOpen(false);
       setRowCreateMenuFor(null);
-      showNotice("New note created.");
     } catch (value) {
       showError(value);
     } finally {
@@ -2227,9 +2397,10 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       const object = await createNote(title, "");
       const updated = await coreDataApi.objects.update(object.id, { content: documentFromText(body) }, object.updated_at);
       setObjects((current) => [updated, ...current.filter((item) => item.id !== updated.id)]);
+      setAllObjects((current) => [updated, ...current.filter((item) => item.id !== updated.id)]);
       loadEditor(updated);
       setSection("notes");
-      showNotice(`Imported "${title}".`);
+      showNotice(t("Imported “{title}”.", { title }));
     } catch (value) {
       showError(value);
     } finally {
@@ -2246,7 +2417,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     link.download = `${(object.title || "untitled").replace(/[\\/:*?"<>|]/gu, "_")}.md`;
     link.click();
     URL.revokeObjectURL(url);
-    showNotice(`Downloaded "${link.download}".`);
+    showNotice(t("Downloaded “{file}”.", { file: link.download }));
   }
 
   /** "Print / Save as PDF": the note goes through the editor's own renderer,
@@ -2256,7 +2427,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     const title = object.title || "Untitled";
     const html = printableDocument(title, renderCoreMarkdown(textFromDocument(object.content)), printOptions);
     void printDocumentHtml(html, document, title || "Untitled");
-    showNotice(`Opening the print dialog for "${title}" — choose "Save as PDF".`);
+    showNotice(t("Opening the print dialog for “{title}” — choose “Save as PDF”.", { title }));
   }
 
   /** The whole subtree as JSON. Markdown export above is one note as prose;
@@ -2272,7 +2443,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     link.download = `${(object.title || "untitled").replace(/[\/:*?"<>|]/gu, "_")}.notible.json`;
     link.click();
     URL.revokeObjectURL(url);
-    showNotice(`Exported ${count} object${count === 1 ? "" : "s"} to "${link.download}".`);
+    showNotice(t("Exported {count} objects to “{file}”.", { count, file: link.download }));
   }
 
   async function importObjectTreeFile(file: File) {
@@ -2282,7 +2453,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         create: (input) => coreDataApi.objects.create(input),
       });
       await reload();
-      showNotice(`Imported ${count} object${count === 1 ? "" : "s"}.`);
+      showNotice(t("Imported {count} objects.", { count }));
     } catch (value) {
       showError(value);
     } finally {
@@ -2316,6 +2487,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       const title = name ?? (kind === "space" ? t("New workspace") : t("New folder"));
       const object = await coreDataApi.objects.create({ type: kind, title, content: documentFromText(""), props, parentId });
       setObjects((current) => [object, ...current.filter((item) => item.id !== object.id)]);
+      setAllObjects((current) => [object, ...current.filter((item) => item.id !== object.id)]);
       if (parentId) revealInSidebar([parentId]);
       // No name typed yet: the title is selected, so typing names it (S3).
       if (!name) focusTitleFor.current = object.id;
@@ -2368,6 +2540,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         throw new Error(`${command.name} did not return a created object`);
       }
       setObjects((current) => [object, ...current.filter((item) => item.id !== object.id)]);
+      setAllObjects((current) => [object, ...current.filter((item) => item.id !== object.id)]);
       if (parentId) revealInSidebar([parentId]);
       if (!name) focusTitleFor.current = object.id;
       loadEditor(object);
@@ -2704,10 +2877,17 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
 
   /** "All notes" in the breadcrumb: the top of the tree, nothing open. */
   async function goToTopLevel() {
-    await flushPendingSave();
+    if (untouchedBlankNote()) leaveBlankNote();
+    else await flushPendingSave();
+    clearEditor();
+  }
+
+  function clearEditor() {
     setSelected(null);
     setSelectedId(null);
     selectedIdRef.current = null;
+    titleRef.current = "";
+    bodyRef.current = "";
     setTitle("");
     setBody("");
   }
@@ -2719,6 +2899,12 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     // otherwise a single-result search stays "armed" and silently reopens
     // that note the next time the user clicks a view switch.
     if (searchOpen) closeSearch();
+  }
+
+  async function discardBlankNote() {
+    const id = selected?.id;
+    if (selected && objectParentId(selected)) await goToParent();
+    if (selectedIdRef.current === id && untouchedBlankNote()) await goToTopLevel();
   }
 
   async function refreshBackups() {
@@ -2754,7 +2940,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     try {
       const result = await sweepOrphanMedia(remove);
       setMediaSweep({ files: result.files, bytes: result.bytes });
-      if (remove) showNotice(result.files === 0 ? "No unused images to remove." : `Removed ${result.files} unused image${result.files === 1 ? "" : "s"}.`);
+      if (remove) showNotice(result.files === 0 ? t("No unused images to remove.") : t("Removed {count} unused images.", { count: result.files }));
     } catch (value) {
       showError(value);
     } finally {
@@ -2766,7 +2952,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     setBusy(true);
     try {
       const path = await backupDatabase();
-      showNotice(`Backup created: ${path}`);
+      showNotice(t("Backup created: {path}", { path }));
       await refreshBackups();
     } catch (value) {
       showError(value);
@@ -2811,7 +2997,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       const parent = await pickPluginFolder();
       if (!parent) return;
       const created = await scaffoldPlugin(parent, `local.plugin-${Date.now().toString(36)}`);
-      showNotice(`Starter plugin written to ${created}. Add it with "Add plugin folder".`);
+      showNotice(t("Starter plugin written to {path}. Add it with “Add plugin folder”.", { path: created }));
     } catch (value) {
       showError(value);
     } finally {
@@ -2826,7 +3012,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       const parent = await pickPluginFolder();
       if (!parent) return;
       const created = await exportPluginDevkit(parent);
-      showNotice(`Developer pack written to ${created}. Start with START.md.`);
+      showNotice(t("Developer pack written to {path}. Start with START.md.", { path: created }));
     } catch (value) {
       showError(value);
     } finally {
@@ -2907,7 +3093,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       await corePluginManager.install({ ...artifact, source: entry.source, verified: trusted });
       await setPluginRegistryState(artifact.manifest.id, artifact.manifest.version, "active");
       await refreshPlugins();
-      showNotice(`${artifact.manifest.name} reloaded.`);
+      showNotice(t("{name} reloaded.", { name: artifact.manifest.name }));
     } catch (value) {
       showError(value);
     } finally {
@@ -3025,7 +3211,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         }
       } catch { /* see above */ }
       await refreshPlugins();
-      showNotice(`${artifact.manifest.name} installed and activated.`);
+      showNotice(t("{name} installed and activated.", { name: artifact.manifest.name }));
     }
   }
 
@@ -3054,7 +3240,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       await corePluginManager.uninstall(entry.plugin_id, entry.version);
       await removePluginRegistry(entry.plugin_id, entry.version);
       await refreshPlugins();
-      showNotice(`${entry.plugin_id} removed from Core registry.`);
+      showNotice(t("{id} removed from Core registry.", { id: entry.plugin_id }));
     } catch (value) {
       showError(value);
     } finally {
@@ -3085,12 +3271,14 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       .map((candidate, index) => ({ candidate, order: (index + 1) * 10 }))
       .filter(({ candidate, order }) => objectOrder(candidate) !== order);
     if (updates.length === 0) return;
-    setObjects((current) => current.map((item) => {
+    const applyOrder = (current: PluginObject[]) => current.map((item) => {
       const update = updates.find(({ candidate }) => candidate.id === item.id);
       if (!update) return item;
       const props = (() => { try { return JSON.parse(item.props || "{}") as Record<string, unknown>; } catch { return {}; } })();
       return { ...item, props: JSON.stringify({ ...props, _order: update.order }) };
-    }));
+    });
+    setObjects(applyOrder);
+    setAllObjects(applyOrder);
     try {
       for (const { candidate, order } of updates) {
         const props = (() => { try { return JSON.parse(candidate.props || "{}") as Record<string, unknown>; } catch { return {}; } })();
@@ -3122,8 +3310,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     return Named ? <Named size={14} /> : <Puzzle size={14} />;
   };
   const navIconFor = (navIcon: string | undefined) => navIcon === "network" ? <Network size={15} /> : navIcon === "check-square" ? <CheckSquare size={15} /> : navIcon === "file-text" ? <FileText size={15} /> : <Puzzle size={15} />;
-  // S4: + creates inside what you are looking at — the open container, or the
-  // container the open item sits in. "Top level instead" stays one click away.
+  // The sidebar + never guesses a parent silently: the create menu shows the destination.
   const createTarget = selected && section === "notes"
     ? (containerTypes.has(selected.type) ? selected : objects.find((object) => object.id === objectParentId(selected)) ?? null)
     : null;
@@ -3136,9 +3323,8 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   const settingsMatches = matchSettings(query);
   // Plain call, not a hook: tens of sections, and it sits below early returns.
   const helpMatches = searchOpen ? searchHelp(HELP_SECTIONS, query) : [];
-  const searching = Boolean(query.trim());
-  const noteTree = <div className="core-object-list">{visibleObjects.length === 0 && (query.trim() || filtersActive) ? <div className="core-empty">{t("Nothing matches this search.")}</div> : visibleObjects.length === 0 ? <div className="core-empty">{t("No notes yet.")}<br /><button type="button" className="core-inline-action" onClick={() => void addNote()}><Plus size={14} /> {t("Create the first note")}</button></div> : visibleObjects.map(({ object, depth }) => {
-    const hasChildren = objects.some((candidate) => objectParentId(candidate) === object.id);
+  const noteTree = <div className="core-object-list">{treeRows.length === 0 && filtersActive ? <div className="core-empty">{t("Nothing matches this search.")}</div> : treeRows.length === 0 ? <div className="core-empty">{t("No notes yet.")}<br /><button type="button" className="core-inline-action" onClick={() => void addNote()}><Plus size={14} /> {t("Create the first note")}</button></div> : treeRows.map(({ object, depth }) => {
+    const hasChildren = allObjects.some((candidate) => objectParentId(candidate) === object.id);
     const container = containerTypes.has(object.type);
     return <div
       className={`core-object-tree-row${dragOverRowId === object.id ? (dragMode === "inside" ? " is-drag-into" : " is-drag-over") : ""}`}
@@ -3167,7 +3353,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       <button type="button" className={`core-tree-toggle ${container || hasChildren ? "is-visible" : ""}`} aria-label={container ? `${expandedIds.has(object.id) ? "Collapse" : "Expand"} ${object.title}` : ""} onClick={() => { if (hasChildren) setExpandedIds((current) => { const next = new Set(current); if (next.has(object.id)) next.delete(object.id); else next.add(object.id); return next; }); }} disabled={!hasChildren}>{hasChildren ? <ChevronRight size={14} className={expandedIds.has(object.id) ? "is-expanded" : ""} /> : null}</button>
       {renamingId === object.id
         ? <input className="core-object-row-rename" autoFocus defaultValue={object.title} aria-label={t("Rename")} onFocus={(event) => event.currentTarget.select()} onBlur={(event) => void renameObject(object.id, event.currentTarget.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } else if (event.key === "Escape") { event.preventDefault(); setRenamingId(null); } }} />
-        : <button type="button" className={`core-object-row ${selectedId === object.id ? "is-selected" : ""}`} onClick={() => void openObject(object.id)} onDoubleClick={() => setRenamingId(object.id)} onKeyDown={(event) => { if (event.key === "F2") { event.preventDefault(); setRenamingId(object.id); } }}><span className="core-object-row-icon">{iconForObjectType(object.type)}</span><strong title={object.title || undefined}>{object.title || t("Untitled note")}</strong>{favouriteId === object.id && <Star size={12} className="core-object-row-favourite" aria-label={t("Opens on start")} />}</button>}
+        : <button type="button" className={`core-object-row ${selectedId === object.id ? "is-selected" : selectedPath.some((ancestor) => ancestor.id === object.id) ? "is-ancestor" : ""}`} aria-current={selectedId === object.id ? "true" : undefined} onClick={() => void openObject(object.id)} onDoubleClick={() => setRenamingId(object.id)} onKeyDown={(event) => { if (event.key === "F2") { event.preventDefault(); setRenamingId(object.id); } }}><span className="core-object-row-icon">{iconForObjectType(object.type)}</span><strong title={object.title || undefined}>{object.title || t("Untitled note")}</strong>{favouriteId === object.id && <Star size={12} className="core-object-row-favourite" aria-label={t("Opens on start")} />}</button>}
       {rowCreateMenuFor?.id === object.id && <div className="core-create-menu core-row-context-menu" role="menu" ref={rowCreateMenuRef} style={{ position: "fixed", left: rowCreateMenuFor.x, top: rowCreateMenuFor.y }}>
         {!deleteConfirm && <>
           {objectMenuCommands.filter((entry) => objectMenuMatches(entry, object.type)).map(({ pluginId, command, label }) => <button type="button" key={`row-action:${object.id}:${pluginId}:${command.id}`} onClick={() => { void runObjectMenuCommand(command, object); setRowCreateMenuFor(null); }}><Puzzle size={15} /> {label}</button>)}
@@ -3179,7 +3365,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
           {container && rowNewOpen && <div className="core-menu-group">
             <button type="button" onClick={() => { void addNote(object.id); setRowCreateMenuFor(null); }}><FileText size={15} /> {t("New note")}</button>
             <button type="button" onClick={() => { void addFolder(object.id); setRowCreateMenuFor(null); }}><Folder size={15} /> {t("Folder")}</button>
-            {creatableCommands.map(({ pluginId, command }) => <button type="button" key={`row-create:${object.id}:${pluginId}:${command.id}`} onClick={() => { void addPluginObject(pluginId, command, object.id); setRowCreateMenuFor(null); }}>{iconForObjectType(command.creates.objectType)} {command.creates.label}</button>)}
+            {creatableCommands.map(({ pluginId, command }) => <button type="button" key={`row-create:${object.id}:${pluginId}:${command.id}`} onClick={() => { void addPluginObject(pluginId, command, object.id); setRowCreateMenuFor(null); }}>{iconForObjectType(command.creates.objectType)} {shownTitle(pluginId, command.creates.label)}</button>)}
           </div>}
           {!container && <button type="button" onClick={() => { setRowCreateMenuFor(null); void duplicateObject(object); }}><Copy size={15} /> {t("Duplicate")}</button>}
           {/* Rare actions under one entry (N6): the menu was a wall of exports. */}
@@ -3219,115 +3405,128 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     <main className={`core-shell core-${density}${focusModeOn ? " core-focus-mode" : ""}${sidebarOpen ? " is-sidebar-open" : ""}`} data-core-only="true" data-notible-density={density}>
       {sidebarOpen && <div className="core-sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
       <aside className="core-sidebar" data-notible-region="sidebar" id="core-sidebar">
-        <div className="core-brand"><img className="core-brand-mark" src="/brand/notible-icon.svg" alt="" aria-hidden="true" /><strong className="core-brand-text">Notible</strong></div>
-        <PluginSlot name="workspace.ribbon" inline />
-        <div className="core-sidebar-actions">
-          <div className="core-create-wrap" ref={createMenuRef}>
-            <button type="button" className="core-new-button" onClick={() => { if (searchOpen) closeSearch(); setCreateMenuOpen((current) => !current); }} disabled={busyVisible} aria-expanded={createMenuOpen} aria-label={t("Create a note, folder or project")} title={t("Create a note, folder or project")}><Plus size={17} /></button>
-            {/* One line per item: first-time users could not tell Workspace from
-                Folder from Project without leaving for Help. */}
-            {createMenuOpen && <div className="core-create-menu core-create-menu-described" role="menu">
-              {createTarget && <p className="core-create-target"><span>{createAtTop ? t("At the top level") : t("Inside {name}", { name: createTarget.title || t("Untitled note") })}</span><button type="button" onClick={() => setCreateAtTop((current) => !current)}>{createAtTop ? t("Inside instead") : t("Top level instead")}</button></p>}
-              <button type="button" onClick={() => void addNote(createParentId)}><FileText size={15} /><span><strong>{t("New note")}</strong><small>{t("A page to write in.")}</small></span></button>
-              <button type="button" onClick={() => void addWorkspace(createParentId)}><FolderPlus size={15} /><span><strong>{t("Workspace")}</strong><small>{t("Overview of several projects.")}</small></span></button>
-              <button type="button" onClick={() => void addFolder(createParentId)}><Folder size={15} /><span><strong>{t("Folder")}</strong><small>{t("Groups related things.")}</small></span></button>
-              {creatableCommands.map(({ pluginId, command }) => <button type="button" key={`create:${pluginId}:${command.id}`} onClick={() => void addPluginObject(pluginId, command, createParentId)}>{iconForObjectType(command.creates.objectType)}<span><strong>{command.creates.label}</strong>{command.description && <small title={t(command.description)}>{t(command.description)}</small>}</span></button>)}
-              {/* M6: the way to more kinds of things, from where you create them. */}
-              <button type="button" className="core-create-more" onClick={() => { setCreateMenuOpen(false); navigateToSettingsSection("plugins"); }}><Puzzle size={15} /><span><strong>{t("More with plugins…")}</strong><small>{t("Timelines, finance, automations, tables and more.")}</small></span></button>
-            </div>}
+        <div className="core-sidebar-content" ref={sidebarContentRef}>
+          <div className="core-brand"><img className="core-brand-mark" src="/brand/notible-icon.svg" alt="" aria-hidden="true" /><strong className="core-brand-text">Notible</strong></div>
+          <PluginSlot name="workspace.ribbon" inline />
+          <div className="core-sidebar-actions">
+            <div className="core-create-wrap" ref={createMenuRef}>
+              <button type="button" className="core-new-button" onClick={() => { if (searchOpen) closeSearch(); setCreateMenuOpen((current) => !current); }} disabled={busyVisible} aria-expanded={createMenuOpen} aria-label={t("Create a note, folder or project")} title={t("Create a note, folder or project")}><Plus size={17} /></button>
+              {/* One line per item: first-time users could not tell Workspace from
+                  Folder from Project without leaving for Help. */}
+              {createMenuOpen && <div className="core-create-menu core-create-menu-described" role="menu" style={createMenuBox ? { position: "fixed", zIndex: 60, left: createMenuBox.left, top: createMenuBox.top, maxHeight: createMenuBox.maxHeight, overflowY: "auto" } : { visibility: "hidden" }}>
+                {createTarget && <p className="core-create-target"><span>{createAtTop ? t("At the top level") : t("Inside {name}", { name: createTarget.title || t("Untitled note") })}</span><button type="button" onClick={() => setCreateAtTop((current) => !current)}>{createAtTop ? t("Inside instead") : t("Top level instead")}</button></p>}
+                <button type="button" onClick={() => void addNote(createParentId)}><FileText size={15} /><span><strong>{t("New note")}</strong><small>{t("A page to write in.")}</small></span></button>
+                <button type="button" onClick={() => void addWorkspace(createParentId)}><FolderPlus size={15} /><span><strong>{t("Workspace")}</strong><small>{t("Overview of several projects.")}</small></span></button>
+                <button type="button" onClick={() => void addFolder(createParentId)}><Folder size={15} /><span><strong>{t("Folder")}</strong><small>{t("Groups related things.")}</small></span></button>
+                {creatableCommands.map(({ pluginId, command }) => <button type="button" key={`create:${pluginId}:${command.id}`} onClick={() => void addPluginObject(pluginId, command, createParentId)}>{iconForObjectType(command.creates.objectType)}<span><strong>{shownTitle(pluginId, command.creates.label)}</strong>{command.description && <small title={t(command.description)}>{t(command.description)}</small>}</span></button>)}
+                {/* M6: the way to more kinds of things, from where you create them. */}
+                <button type="button" className="core-create-more" onClick={() => { setCreateMenuOpen(false); navigateToSettingsSection("plugins"); }}><Puzzle size={15} /><span><strong>{t("More with plugins…")}</strong><small>{t("Timelines, finance, automations, tables and more.")}</small></span></button>
+              </div>}
+            </div>
+            <button type="button" className={`core-search-action${searchOpen ? " is-active" : ""}`} onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)} aria-expanded={searchOpen} aria-label={t("Search notes and settings")} title={t("Search notes and settings")}><Search size={17} /></button>
           </div>
-          <button type="button" className={`core-search-action${searchOpen ? " is-active" : ""}`} onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)} aria-expanded={searchOpen} aria-label={t("Search notes and settings")} title={t("Search notes and settings")}><Search size={17} /></button>
+          <nav className="core-nav" aria-label={t("Core navigation")}>
+            <button type="button" className={section === "notes" ? "is-active" : ""} onClick={() => { if (searchOpen) closeSearch(); navigateToSection("notes"); }}><FileText size={15} /><span>{t("Notes")}</span></button>
+            {navPluginViews.map((item) => <button
+              type="button"
+              key={item.key}
+              className={`is-plugin-view${section === pluginViewSection(item.key) ? " is-active" : ""}`}
+              title={item.pluginId}
+              onClick={() => navigateToSection(pluginViewSection(item.key))}
+            >{navIconFor(item.registration.navIcon)}<span>{shownTitle(item.pluginId, item.registration.title)}</span>{ambiguousPluginViewTitles.has(item.registration.title) && <small>{item.pluginId}</small>}</button>)}
+          </nav>
+          {/* Search is not part of the notes screen any more. Someone looking
+              for "backups" does not first check which screen they are on, and
+              the old placement meant the box vanished exactly where the answer
+              lived. Results are grouped by what they are, and picking a
+              settings row goes there. */}
+          {/* Always there (N5): leaving for Settings or Help used to empty the
+              sidebar, so the way back to a note was gone. */}
+          <section className="core-sidebar-notes" aria-label={t("Workspace notes")}>
+            {searchOpen && <div className="core-search"><Search size={15} /><input ref={sidebarSearchRef} spellCheck={false} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }} placeholder={t("Search notes and settings…")} aria-label={t("Search notes and settings")} /><button type="button" className={`core-search-filters-toggle${filtersShown || filtersActive ? " is-active" : ""}`} aria-expanded={filtersShown || filtersActive} aria-label={t("Filters")} title={t("Filters")} onClick={() => setFiltersShown((shown) => !shown)}><SlidersHorizontal size={14} aria-hidden="true" /></button></div>}
+            {searchOpen && (filtersShown || filtersActive) && <div className="core-search-filters">
+              <Select value={filters.kind} className={`core-search-chip${filters.kind ? " is-active" : ""}`} onChange={(value) => setFilters((current) => ({ ...current, kind: value }))} ariaLabel={t("Filter by kind")} placeholder={t("Any kind")}
+                options={[{ value: "", label: t("Any kind") }, ...filterOptions.kinds.map((kind) => ({ value: kind, label: typeLabel(kind) }))]} />
+              <Select value={filters.container} className={`core-search-chip${filters.container ? " is-active" : ""}`} onChange={(value) => setFilters((current) => ({ ...current, container: value }))} ariaLabel={t("Filter by project or folder")} placeholder={t("Anywhere")}
+                options={[{ value: "", label: t("Anywhere") }, ...filterOptions.containers.map((entry) => ({ value: entry.id, label: entry.title }))]} />
+              <Select value={filters.tag} className={`core-search-chip${filters.tag ? " is-active" : ""}`} onChange={(value) => setFilters((current) => ({ ...current, tag: value }))} ariaLabel={t("Filter by tag")} placeholder={t("Any tag")} disabled={filterOptions.tags.length === 0}
+                options={[{ value: "", label: t("Any tag") }, ...filterOptions.tags.map((tag) => ({ value: tag, label: tag }))]} />
+              <span className={`core-search-chip-dates${filters.from || filters.to ? " is-active" : ""}`}>
+                <CalendarDays size={12} aria-hidden />
+                <DatePicker value={filters.from} max={filters.to || undefined} ariaLabel={t("From")} placeholder={t("From")} onChange={(value) => setFilters((current) => ({ ...current, from: value }))} />
+                <span className="core-search-chip-dash" aria-hidden>–</span>
+                <DatePicker value={filters.to} min={filters.from || undefined} ariaLabel={t("To")} placeholder={t("To")} onChange={(value) => setFilters((current) => ({ ...current, to: value }))} />
+              </span>
+              {filtersActive && <button type="button" className="core-inline-action core-search-chip-clear" onClick={() => setFilters({ kind: "", container: "", tag: "", from: "", to: "" })}>{t("Clear filters")}</button>}
+            </div>}
+            {searching && <div className="core-sidebar-note-scroll">
+              {visibleObjects.length > 0 && <>
+                <div className="core-list-heading"><span>{visibleObjects.some(({ object }) => object.type !== "note") ? t("Results") : t("Notes")}</span><small>{visibleObjects.length}</small></div>
+                <div className="core-object-list core-search-hits">
+                  {visibleObjects.map(({ object }) => {
+                    const parent = allObjects.find((candidate) => candidate.id === objectParentId(object));
+                    const snippet = snippetFor(textFromDocument(object.content), query);
+                    return <button type="button" key={object.id} className={`core-object-row core-search-setting core-search-hit${selectedId === object.id ? " is-selected" : ""}`} aria-current={selectedId === object.id ? "true" : undefined} onClick={() => void openObject(object.id)}>
+                      <span className="core-object-row-icon">{iconForObjectType(object.type)}</span>
+                      <strong title={object.title || undefined}>{object.title || t("Untitled note")}</strong>
+                      {(parent || snippet) && <small>{parent && <span className="core-search-hit-where">{parent.title || t("Untitled note")}</span>}{snippet && <span className="core-search-hit-snippet">{snippet}</span>}</small>}
+                    </button>;
+                  })}
+                </div>
+              </>}
+              {visibleObjects.length === 0 && settingsMatches.length === 0 && helpMatches.length === 0 && <div className="core-empty">{t("Nothing matches this search.")}</div>}
+              {searchOpen && settingsMatches.length > 0 && <>
+                <div className="core-list-heading"><span>{t("Settings")}</span><small>{settingsMatches.length}</small></div>
+                <div className="core-object-list">
+                  {settingsMatches.map((entry) => <button
+                    type="button"
+                    key={`${entry.section}:${entry.tab ?? ""}:${entry.label}`}
+                    className="core-object-row core-search-setting"
+                    onClick={() => { navigateToSettingsSection(entry.section, entry.tab); closeSearch(); }}
+                  >
+                    <span className="core-object-row-icon"><Settings2 size={14} /></span>
+                    <strong>{t(entry.label)}</strong>
+                    <small>{t(entry.hint)}</small>
+                  </button>)}
+                </div>
+              </>}
+              {searchOpen && helpMatches.length > 0 && <>
+                <div className="core-list-heading"><span>{t("Help")}</span><small>{helpMatches.length}</small></div>
+                <div className="core-object-list">
+                  {helpMatches.map((hit) => <button
+                    type="button"
+                    key={`${hit.pageId}#${hit.slug}`}
+                    className="core-object-row core-search-setting"
+                    onClick={() => { openHelp(hit.pageId, hit.slug || undefined); closeSearch(); }}
+                  >
+                    <span className="core-object-row-icon"><CircleHelp size={14} /></span>
+                    <strong>{hit.heading}</strong>
+                    <small>{hit.slug ? hit.pageTitle : t("Help")}</small>
+                  </button>)}
+                </div>
+              </>}
+            </div>}
+            <div className="core-sidebar-note-scroll core-sidebar-tree-scroll" ref={sidebarTreeRef} hidden={searching}>
+              <div className="core-list-heading"><span>{filtersActive ? t("Notes") : t("All notes")}</span><small>{treeRows.length}</small></div>
+              {noteTree}
+            </div>
+          </section>
+          <PluginSlot name="workspace.sidebar" hidden={searchOpen} />
+          <input ref={importFileRef} type="file" accept=".md,.markdown,text/markdown" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importMarkdownFile(file); }} />
+          <input ref={importJsonRef} type="file" accept=".json,application/json" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importObjectTreeFile(file); }} />
         </div>
-        <nav className="core-nav" aria-label={t("Core navigation")}>
-          <button type="button" className={section === "notes" ? "is-active" : ""} onClick={() => { if (searchOpen) closeSearch(); navigateToSection("notes"); }}><FileText size={15} /><span>{t("Notes")}</span></button>
-          {navPluginViews.map((item) => <button
-            type="button"
-            key={item.key}
-            className={`is-plugin-view${section === pluginViewSection(item.key) ? " is-active" : ""}`}
-            title={item.pluginId}
-            onClick={() => navigateToSection(pluginViewSection(item.key))}
-          >{navIconFor(item.registration.navIcon)}<span>{shownTitle(item.pluginId, item.registration.title)}</span>{ambiguousPluginViewTitles.has(item.registration.title) && <small>{item.pluginId}</small>}</button>)}
-        </nav>
-        {/* Search is not part of the notes screen any more. Someone looking
-            for "backups" does not first check which screen they are on, and
-            the old placement meant the box vanished exactly where the answer
-            lived. Results are grouped by what they are, and picking a
-            settings row goes there. */}
-        {/* Always there (N5): leaving for Settings or Help used to empty the
-            sidebar, so the way back to a note was gone. */}
-        <section className="core-sidebar-notes" aria-label={t("Workspace notes")}>
-          {searchOpen && <div className="core-search"><Search size={15} /><input ref={sidebarSearchRef} spellCheck={false} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }} placeholder={t("Search notes and settings…")} aria-label={t("Search notes and settings")} /><button type="button" className={`core-search-filters-toggle${filtersShown || filtersActive ? " is-active" : ""}`} aria-expanded={filtersShown || filtersActive} aria-label={t("Filters")} title={t("Filters")} onClick={() => setFiltersShown((shown) => !shown)}><SlidersHorizontal size={14} aria-hidden="true" /></button></div>}
-          {searchOpen && (filtersShown || filtersActive) && <div className="core-search-filters">
-            <Select value={filters.kind} className={`core-search-chip${filters.kind ? " is-active" : ""}`} onChange={(value) => setFilters((current) => ({ ...current, kind: value }))} ariaLabel={t("Filter by kind")} placeholder={t("Any kind")}
-              options={[{ value: "", label: t("Any kind") }, ...filterOptions.kinds.map((kind) => ({ value: kind, label: typeLabel(kind) }))]} />
-            <Select value={filters.container} className={`core-search-chip${filters.container ? " is-active" : ""}`} onChange={(value) => setFilters((current) => ({ ...current, container: value }))} ariaLabel={t("Filter by project or folder")} placeholder={t("Anywhere")}
-              options={[{ value: "", label: t("Anywhere") }, ...filterOptions.containers.map((entry) => ({ value: entry.id, label: entry.title }))]} />
-            <Select value={filters.tag} className={`core-search-chip${filters.tag ? " is-active" : ""}`} onChange={(value) => setFilters((current) => ({ ...current, tag: value }))} ariaLabel={t("Filter by tag")} placeholder={t("Any tag")} disabled={filterOptions.tags.length === 0}
-              options={[{ value: "", label: t("Any tag") }, ...filterOptions.tags.map((tag) => ({ value: tag, label: tag }))]} />
-            <span className={`core-search-chip-dates${filters.from || filters.to ? " is-active" : ""}`}>
-              <CalendarDays size={12} aria-hidden />
-              <DatePicker value={filters.from} max={filters.to || undefined} ariaLabel={t("From")} placeholder={t("From")} onChange={(value) => setFilters((current) => ({ ...current, from: value }))} />
-              <span className="core-search-chip-dash" aria-hidden>–</span>
-              <DatePicker value={filters.to} min={filters.from || undefined} ariaLabel={t("To")} placeholder={t("To")} onChange={(value) => setFilters((current) => ({ ...current, to: value }))} />
-            </span>
-            {filtersActive && <button type="button" className="core-inline-action core-search-chip-clear" onClick={() => setFilters({ kind: "", container: "", tag: "", from: "", to: "" })}>{t("Clear filters")}</button>}
-          </div>}
-          {searching && visibleObjects.length > 0 && <>
-            <div className="core-list-heading"><span>{visibleObjects.some(({ object }) => object.type !== "note") ? t("Results") : t("Notes")}</span><small>{visibleObjects.length}</small></div>
-            <div className="core-object-list core-search-hits">
-              {visibleObjects.map(({ object }) => {
-                const parent = allObjects.find((candidate) => candidate.id === objectParentId(object));
-                const snippet = snippetFor(textFromDocument(object.content), query);
-                return <button type="button" key={object.id} className={`core-object-row core-search-setting core-search-hit${selectedId === object.id ? " is-selected" : ""}`} aria-current={selectedId === object.id ? "true" : undefined} onClick={() => void openObject(object.id)}>
-                  <span className="core-object-row-icon">{iconForObjectType(object.type)}</span>
-                  <strong title={object.title || undefined}>{object.title || t("Untitled note")}</strong>
-                  {(parent || snippet) && <small>{parent && <span className="core-search-hit-where">{parent.title || t("Untitled note")}</span>}{snippet && <span className="core-search-hit-snippet">{snippet}</span>}</small>}
-                </button>;
-              })}
-            </div>
-          </>}
-          {searching && visibleObjects.length === 0 && settingsMatches.length === 0 && helpMatches.length === 0 && <div className="core-empty">{t("Nothing matches this search.")}</div>}
-          {searchOpen && settingsMatches.length > 0 && <>
-            <div className="core-list-heading"><span>{t("Settings")}</span><small>{settingsMatches.length}</small></div>
-            <div className="core-object-list">
-              {settingsMatches.map((entry) => <button
-                type="button"
-                key={`${entry.section}:${entry.tab ?? ""}:${entry.label}`}
-                className="core-object-row core-search-setting"
-                onClick={() => { navigateToSettingsSection(entry.section, entry.tab); closeSearch(); }}
-              >
-                <span className="core-object-row-icon"><Settings2 size={14} /></span>
-                <strong>{t(entry.label)}</strong>
-                <small>{t(entry.hint)}</small>
-              </button>)}
-            </div>
-          </>}
-          {searchOpen && helpMatches.length > 0 && <>
-            <div className="core-list-heading"><span>{t("Help")}</span><small>{helpMatches.length}</small></div>
-            <div className="core-object-list">
-              {helpMatches.map((hit) => <button
-                type="button"
-                key={`${hit.pageId}#${hit.slug}`}
-                className="core-object-row core-search-setting"
-                onClick={() => { openHelp(hit.pageId, hit.slug || undefined); closeSearch(); }}
-              >
-                <span className="core-object-row-icon"><CircleHelp size={14} /></span>
-                <strong>{hit.heading}</strong>
-                <small>{hit.slug ? hit.pageTitle : t("Help")}</small>
-              </button>)}
-            </div>
-          </>}
-          {!searching && <>
-            <div className="core-list-heading"><span>{filtersActive ? t("Notes") : t("All notes")}</span><small>{visibleObjects.length}</small></div>
-            {noteTree}
-          </>}
-        </section>
-        <PluginSlot name="workspace.sidebar" />
-        <input ref={importFileRef} type="file" accept=".md,.markdown,text/markdown" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importMarkdownFile(file); }} />
-        <input ref={importJsonRef} type="file" accept=".json,application/json" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importObjectTreeFile(file); }} />
-        <button type="button" className="core-settings-launcher" onClick={() => importFileRef.current?.click()} disabled={busyVisible}><Upload size={15} /><span>{t("Import Markdown")}</span></button>
-        <button type="button" className={`core-settings-launcher ${section === "help" ? "is-active" : ""}`} onClick={() => openHelp()}><CircleHelp size={15} /><span>{t("Help")}</span></button>
-        <button type="button" className={`core-settings-launcher ${section === "settings" ? "is-active" : ""}`} onClick={() => navigateToSection("settings")}><Settings2 size={15} /><span>{t("Settings")}</span></button>
+        <PluginCorner
+          hidden={section === "settings" || section === "help" || focusModeOn}
+          // Built in, signed, or a market package with a `notible.` id — which
+          // only an official release can install (see installFromRoot).
+          isTrusted={(pluginId) => Boolean(builtinCatalog?.some((manifest) => manifest.id === pluginId)) || pluginEntries.some((entry) => entry.plugin_id === pluginId && (entry.verified || (entry.source === "package" && isReservedPluginId(entry.plugin_id))))}
+        />
+        {/* CCS/1 RULE:SIDEBAR-FOOTER-FIXED Footer links sit outside the scroll area, below the helper dock, so a docked plugin can never cover them (NO-124). */}
+        <div className="core-sidebar-utilities">
+          <button type="button" className="core-settings-launcher" onClick={() => importFileRef.current?.click()} disabled={busyVisible}><Upload size={15} /><span>{t("Import Markdown")}</span></button>
+          <button type="button" className={`core-settings-launcher ${section === "help" ? "is-active" : ""}`} onClick={() => openHelp()}><CircleHelp size={15} /><span>{t("Help")}</span></button>
+          <button type="button" className={`core-settings-launcher ${section === "settings" ? "is-active" : ""}`} onClick={() => navigateToSection("settings")}><Settings2 size={15} /><span>{t("Settings")}</span></button>
+        </div>
       </aside>
 
       <section className="core-main" data-notible-region="main">
@@ -3336,7 +3535,8 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
             <button type="button" onClick={() => { void goToTopLevel(); }}>{t("All notes")}</button>
             {selectedPath.map((ancestor) => <span key={ancestor.id}><span aria-hidden="true">›</span><button type="button" onClick={() => void openObject(ancestor.id)}>{ancestor.title || t("Untitled note")}</button></span>)}
           </nav>
-          : <p className="core-eyebrow">{activePluginView ? shownTitle(activePluginView.pluginId, coreHost.getPluginContext(activePluginView.pluginId)?.manifest.name ?? "") : "Notible"}</p>}<h1>{activePluginView ? shownTitle(activePluginView.pluginId, activePluginView.registration.title) :section === "notes" ? t("Notes") : section === "help" ? t("Help") : t("Settings")}</h1></div><div className="core-top-actions">{section !== "notes" && <button type="button" className="core-back-button" onClick={goBack}><ArrowLeft size={15} /> {t("Back")}</button>}</div></header>
+          : <p className="core-eyebrow">{activePluginView ? shownTitle(activePluginView.pluginId, coreHost.getPluginContext(activePluginView.pluginId)?.manifest.name ?? "") : "Notible"}</p>}<h1>{activePluginView ? shownTitle(activePluginView.pluginId, activePluginView.registration.title) :section === "notes" ? t("Notes") : section === "help" ? t("Help") : t("Settings")}</h1></div><div className="core-top-actions">
+          {section !== "notes" && <button type="button" className="core-back-button" onClick={goBack}><ArrowLeft size={15} /> {t("Back")}</button>}</div></header>
         {error && <div className="core-alert" role="alert"><span>{error}</span><button type="button" className="core-notice-action" onClick={() => setError("")} aria-label={t("Close")}>×</button></div>}
         {notice && <div className="core-notice" role="status">{notice.text}{notice.action && <button type="button" className="core-notice-action" onClick={() => { const action = notice.action; setNotice(null); action?.run(); }}>{notice.action.label}</button>}</div>}
 
@@ -3347,13 +3547,28 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
           <section className={`core-editor-panel${selected && !hasContainerSurface(selected.type, containerTypes, objectTabTypes) ? " is-note" : ""}`}>
             {!selected ? <div className="core-editor-empty"><div className="core-empty-icon"><FileText size={21} /></div><h2>{allObjects.length ? t("Pick something on the left") : t("Start with a note")}</h2><p>{t("Use + to create a note, project or whiteboard. Inside a note, type / for headings, lists, checklists and more.")}</p></div> : <>
               {syncConflicts.some(d=>d.copyId===selected.id || d.originalId===selected.id) && <div className="core-conflict-banner"><span>{t("A saved version needs review.")}</span><button type="button" className="core-button" onClick={()=>void openSyncConflictsRef.current(conflictCopyFor(selected.id)).catch(showError)}>{t("Resolve conflict")}</button></div>}
-              <div className="core-editor-toolbar"><div className="core-editor-status-group"><span className={`core-dirty${dirty || saving || justSaved ? " is-visible" : ""}${justSaved && !dirty && !saving ? " is-saved" : ""}`} role="status">{saving ? t("Saving…") : dirty ? t("Saving shortly…") : t("Saved")}</span>{proseProfile && !focusModeAvailable && <span className="core-editor-rules core-focus-keep">{t("editing rules")} · {proseProfile.pluginName}</span>}</div><div>{/* Not on projects and workspaces: their tabs are the point, and "plain note editor" read as "lose my dashboard". */}{containerSlot && hasContainerSurface(selected.type, containerTypes, objectTabTypes) && selected.type !== "project" && selected.type !== "space" && <button type="button" className="core-icon-action" onClick={() => setUseLegacyContainer((current) => !current)} title={useLegacyContainer ? t("Use table/board view") : t("Use plain note editor")} aria-label={useLegacyContainer ? t("Use table/board view") : t("Use plain note editor")}>{useLegacyContainer ? <Table2 size={15} /> : <FileText size={15} />}</button>}{selected && objectParentId(selected) && <button type="button" className="core-icon-action" onClick={() => void goToParent()} disabled={busyVisible} title={t("Back to parent")} aria-label={t("Back to parent")}><ArrowLeft size={15} /></button>}{propertiesSlot && !hasContainerSurface(selected.type, containerTypes, objectTabTypes) && <button type="button" className={`core-icon-action core-properties-toggle${propertiesOpen ? " is-active" : ""}`} onClick={() => setPropertiesOpen((current) => !current)} aria-pressed={propertiesOpen} title={t("Properties")} aria-label={t("Properties")}><PanelRight size={15} /></button>}<div className="core-move-wrap" ref={movePickerOpen ? movePickerRef : undefined}><button type="button" className="core-icon-action" onClick={() => setMovePickerOpen((current) => !current)} title={t("Move to…")} aria-label={t("Move to…")}><FolderPlus size={15} /></button>{movePickerOpen && selected && <div className="core-create-menu core-move-menu" role="menu">
+              <div className="core-editor-toolbar"><div className="core-editor-status-group"><span className={`core-dirty${dirty || saving || justSaved ? " is-visible" : ""}${justSaved && !dirty && !saving ? " is-saved" : ""}`} role="status">{saving ? t("Saving…") : dirty ? t("Saving shortly…") : t("Saved")}</span>{proseProfile && !focusModeAvailable && <span className="core-editor-rules core-focus-keep">{t("editing rules")} · {proseProfile.pluginName}</span>}</div><div
+                className="core-editor-actions"
+                onPointerOver={(event) => {
+                  const action = (event.target as Element).closest("button");
+                  if (action && !action.contains(event.relatedTarget as Node | null)) action.removeAttribute("data-tooltip-dismissed");
+                }}
+                onFocus={(event) => event.target.removeAttribute("data-tooltip-dismissed")}
+              >
+                {selected.type === "project" && <button type="button" className="core-button core-button-secondary core-project-new-note" disabled={busyVisible} onClick={() => void addNote(selected.id)}><Plus size={14} aria-hidden="true" />{t("New note")}</button>}
+                {/* Not on projects and workspaces: their tabs are the point, and "plain note editor" read as "lose my dashboard". */}{containerSlot && hasContainerSurface(selected.type, containerTypes, objectTabTypes) && selected.type !== "project" && selected.type !== "space" && <button type="button" className="core-icon-action core-action-tooltip" onClick={() => setUseLegacyContainer((current) => !current)} aria-label={useLegacyContainer ? t("Use table/board view") : t("Use plain note editor")}>{useLegacyContainer ? <Table2 size={15} /> : <FileText size={15} />}</button>}
+                {selected && objectParentId(selected) && <button type="button" className={selected.type === "project" ? "core-icon-action core-action-tooltip" : "core-button core-button-secondary core-note-action"} onClick={() => void goToParent()} disabled={busyVisible} aria-label={t("Back to parent")}><ArrowLeft size={15} aria-hidden="true" />{selected.type !== "project" && <span>{t("Back to parent")}</span>}</button>}
+                {propertiesSlot && !hasContainerSurface(selected.type, containerTypes, objectTabTypes) && <button type="button" className={`core-button core-button-secondary core-note-action core-properties-toggle${propertiesOpen ? " is-active" : ""}`} onClick={() => setPropertiesOpen((current) => !current)} aria-expanded={propertiesOpen} aria-controls="core-note-properties" aria-label={t("Properties")}><PanelRight size={15} aria-hidden="true" /><span>{t("Properties")}</span></button>}
+                <div className="core-move-wrap" ref={movePickerOpen ? movePickerRef : undefined}><button type="button" className="core-button core-button-secondary core-note-action" onClick={() => setMovePickerOpen((current) => !current)} aria-expanded={movePickerOpen} aria-label={t("Move to…")}><FolderPlus size={15} aria-hidden="true" /><span>{t("Move to…")}</span></button>{movePickerOpen && selected && <div className="core-create-menu core-move-menu" role="menu">
                 {moveTargets.length === 0 && !objectParentId(selected) && <p className="core-menu-empty">{t("Nothing to move it into yet. Create a folder first.")}</p>}
                 {objectParentId(selected) && <button type="button" onClick={() => void moveObjectTo(selected.id, null)}><ArrowLeft size={15} /> {t("Top level")}</button>}
                 {moveTargets.map((candidate) => <button type="button" key={candidate.id} disabled={objectParentId(selected) === candidate.id} onClick={() => void moveObjectTo(selected.id, candidate.id)}>{iconForObjectType(candidate.type)} {candidate.title || t("Untitled note")}</button>)}
-              </div>}</div><button type="button" className="core-icon-action" onClick={() => exportSelectedAsMarkdown()} title={t("Download as Markdown (.md)")} aria-label={t("Download as Markdown (.md)")}><Download size={15} /></button><button type="button" className="core-icon-action" onClick={() => void removeNote()} title={t("Move to trash")} aria-label={t("Move to trash")}><Trash2 size={15} /></button><PluginSlot name="editor.toolbar" objectId={selected?.id} inline />{focusModeAvailable && <button type="button" className="core-icon-action core-focus-keep" onClick={toggleFocusMode} title={t(focusMode ? "Exit focus mode" : "Focus mode")} aria-label={t(focusMode ? "Exit focus mode" : "Focus mode")}>{focusMode ? <Maximize2 size={15} /> : <Minimize2 size={15} />}</button>}</div></div>
+              </div>}</div>
+                {/* CCS/1 RULE:PROJECT-ACTIONS-LABELLED Projects label Move to… and Download like every other row; the 520px container query folds the labels (NO-124). */}<button type="button" className="core-button core-button-secondary core-note-action" onClick={() => exportSelectedAsMarkdown()} aria-label={t("Download as Markdown (.md)")}><Download size={15} aria-hidden="true" /><span>{t("Download")}</span></button>
+                <button type="button" className="core-icon-action core-action-tooltip" onClick={() => void removeNote()} aria-label={t("Move to trash")}><Trash2 size={15} /></button>
+                <PluginSlot name="editor.toolbar" objectId={selected?.id} inline />{focusModeAvailable && <button type="button" className="core-icon-action core-action-tooltip core-focus-keep" onClick={toggleFocusMode} aria-label={t(focusMode ? "Exit focus mode" : "Focus mode")}>{focusMode ? <Maximize2 size={15} /> : <Minimize2 size={15} />}</button>}</div></div>
               <div className="core-object-kind-banner"><strong>{objectTypeLabel(selected)}</strong></div>
-              <textarea className="core-title-input" rows={1} spellCheck={false} value={title} placeholder={t("Untitled note")} onKeyDown={(event) => { if (event.key !== "Enter") return; event.preventDefault(); if (!event.nativeEvent.isComposing) enterBodyFromTitle(event.currentTarget); }} onChange={(event) => applyTitle(event.target.value)} aria-label={t("Note title")} />
+              <textarea className="core-title-input" rows={1} spellCheck={false} value={title} placeholder={t("Untitled note")} onKeyDown={(event) => { if (event.nativeEvent.isComposing) return; if (event.key === "Escape" && untouchedBlankNote()) { event.preventDefault(); discardBlankNote(); } else if (event.key === "Enter") { event.preventDefault(); enterBodyFromTitle(event.currentTarget); } }} onChange={(event) => applyTitle(event.target.value)} aria-label={t("Note title")} />
               {/* Static breadcrumb text, not part of the note body. Clicking in the
                   gap right below the title (between it and the first block, e.g.
                   an image) used to land the browser's plain-text selection here
@@ -3426,10 +3641,10 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                   onWikilinkClick={(target) => {
                     const object = resolveWikilinkTarget(target, allObjects);
                     if (object) void openObject(object.id);
-                    else showNotice(`No note found for [[${target}]].`);
+                    else showNotice(t("No note found for [[{target}]].", { target }));
                   }}
                   ref={bodyEditorRef}
-                  placeholder={selected.type === "project" ? "Describe the project…" : selected.type === "folder" ? "Describe this folder…" : t("Start writing…")}
+                  placeholder={selected.type === "project" ? t("Describe the project…") : selected.type === "folder" ? t("Describe this folder…") : t("Start writing…")}
                   ariaLabel={t("Note content")}
                 />
                 {slashMenuOpen && menuMode === "wikilink" && wikilinkMatches.length > 0 && (
@@ -3488,7 +3703,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
               </>}
             </>}
           </section>
-          {propertiesSlot && selected && !hasContainerSurface(selected.type, containerTypes, objectTabTypes) && <aside className={`core-properties-aside${propertiesOpen ? " is-open" : ""}`}>{propertiesSlot(selected.id, selected.type)}<PluginSlot name="object.properties" objectId={selected.id} /></aside>}
+          {propertiesSlot && selected && !hasContainerSurface(selected.type, containerTypes, objectTabTypes) && <aside id="core-note-properties" className={`core-properties-aside${propertiesOpen ? " is-open" : ""}`}>{propertiesSlot(selected.id, selected.type)}<PluginSlot name="object.properties" objectId={selected.id} /></aside>}
         </section>}
 
 
@@ -3503,6 +3718,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
           target={helpTarget}
           onNavigate={(id, slug) => setHelpTarget({ id, slug })}
           onOpenSettingsPlugins={() => navigateToSettingsSection("plugins", "all")}
+          onReportBug={reportBug}
+          onSendFeedback={sendFeedback}
+          onOpenRepository={openRepository}
         />}
 
         {section === "settings" && <section className={`core-settings-shell core-view-in${settingsSection === "plugins" ? " has-plugins-detail" : ""}`}>
@@ -3646,6 +3864,17 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
               <div className="core-setting-row"><div><label>{t("Version")}</label></div><span className="core-setting-value">{packageJson.version}</span></div>
               <div className="core-setting-row"><div><label>{t("Your notes are stored")}</label></div><span className="core-setting-value">{t("On this computer")}</span></div>
               <div className="core-settings-action"><div><strong>{t("Release notes")}</strong><p>{t("What changed in this version.")}</p></div><button type="button" className="core-button core-button-primary" onClick={() => setShowReleaseNotes(true)}>{t("Release notes")}</button></div>
+              <div className="core-setting-row">
+                <div><small>{t("Open a public GitHub issue with your app version and operating system.")}</small></div>
+                <button type="button" className="core-button" onClick={reportBug}>{t("Report a bug")}</button>
+              </div>
+              <div className="core-setting-row">
+                <div><small>{t("Share an idea or suggestion in a public GitHub issue.")}</small></div>
+                <button type="button" className="core-button" onClick={sendFeedback}>{t("Send feedback")}</button>
+              </div>
+              <div className="core-setting-row">
+                <div><a className="core-help-link" href={GITHUB_REPOSITORY_URL} onClick={openRepository}>{t("GitHub repository")}</a></div>
+              </div>
               {/* Developer facts, collapsed: they were the loudest thing on the
                   page for people who only take notes. */}
               <details className="core-collection-disclosure core-about-technical">
@@ -3687,12 +3916,6 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         {rowMenu.items.map((item) => <button type="button" key={item.label} className={item.danger ? "core-menu-item-danger" : undefined} disabled={busy} onClick={() => { item.run(); setRowMenu(null); }}>{item.label}</button>)}
       </div>}
       <CoreUpdateToast />
-      <PluginCorner
-        hidden={section === "settings" || section === "help" || focusModeOn}
-        // Built in, signed, or a market package with a `notible.` id — which
-        // only an official release can install (see installFromRoot).
-        isTrusted={(pluginId) => Boolean(builtinCatalog?.some((manifest) => manifest.id === pluginId)) || pluginEntries.some((entry) => entry.plugin_id === pluginId && (entry.verified || (entry.source === "package" && isReservedPluginId(entry.plugin_id))))}
-      />
       <CoreOverlayHost />
       {modulePicker && (
         <ContainerModulePicker

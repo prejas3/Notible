@@ -85,7 +85,7 @@ export function CorePluginContainerPanel({
 }: {
   objectType: string;
   containerId: string;
-  onOpenObject: (id: string) => Promise<void>;
+  onOpenObject: PluginViewHostBridge["openObject"];
 }) {
   const { t } = useCoreI18n();
   const [enabledModules, setEnabledModules] = useState<string[] | undefined>(undefined);
@@ -149,7 +149,7 @@ export function CorePluginContainerPanel({
         aria-selected={tab.id === active?.tab.id}
         className={tab.id === active?.tab.id ? "is-active" : ""}
         onClick={() => selectTab(tab.id)}
-      >{tab.label}</button>)}
+      >{t(tab.label)}</button>)}
     </div>
       {showModulesButton && <>
         <button
@@ -201,7 +201,7 @@ export function CorePluginContainerPanel({
   }
 
   const host: PluginViewHostBridge = {
-    openObject: async (id) => { await onOpenObject(id); },
+    openObject: onOpenObject,
     notifyChanged: () => window.dispatchEvent(new Event("notible:workspace-changed")),
   };
 

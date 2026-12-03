@@ -25,6 +25,8 @@ Type `/` in a note to insert a block:
 
 A code block's top bar has a **Format** button: it sorts lines, removes duplicate lines, trims spaces, changes the case, and in a `json` block pretty prints or minifies. Right-clicking the block offers the same tools.
 
+A code block with no language named is coloured as the language it looks like, such as SQL, JSON, Python, JavaScript, TypeScript, HTML, CSS, YAML or Bash. To choose yourself, type the language's name right after the three backticks that open the block; a name you give always wins, and `text` turns the colours off.
+
 ## Typing a block
 
 You can also start a block by typing its mark at the start of any line, followed by a space: `#`, `##` or `###` for a heading, `>` for a quote, `-` for a bullet, `1.` for a numbered list, and `- [ ]` for a checklist item. The line changes as soon as you press the space.
@@ -67,6 +69,10 @@ Press `Ctrl+Alt+F` to add a numbered footnote at the cursor. Its text goes at th
 ## Images
 
 Paste a screenshot or an image straight into a note. It is stored with your workspace.
+
+## Pasting text
+
+Pasted Markdown keeps its structure: headings, nested and tab-indented lists, checklists, tables, quotes, links and code blocks. Code copied from an editor or a web page stays a code block, with its indentation.
 
 ## Undo
 

@@ -1,5 +1,40 @@
 # Notible release notes
 
+## 0.98.0
+
+Core 0.98.0 · plugin API 1.28 · MCP server 1.4.0.
+
+### New
+
+- **Open Markdown files from Windows Explorer:** right-click a `.md` or `.markdown` file and choose **Open with → Notible**. Notible imports it as a note and opens it, in the window that is already open if Notible is running. The file itself is not changed. Opening the same file again goes back to the same note, as long as that note is not in the Trash or archived. Files up to 5 MB, saved as UTF-8. Notible adds itself to **Open with** only; it never makes itself the default app for Markdown.
+- **Code blocks recognise their language:** a code block with no language named is highlighted as the language it looks like: SQL, JSON, HTML, PHP, Bash, Python, Go, Rust, C++, Java, TypeScript, JavaScript, CSS or YAML. A language you name yourself always wins, including `text`. This also works for a pasted block.
+- **Report a bug and send feedback:** Help and **Settings → About** have **Report a bug** and **Send feedback** buttons and a link to the GitHub repository. Each opens a new public issue on GitHub in your browser; a bug report is filled in with your Notible version and operating system. Nothing is sent until you submit the issue on GitHub.
+- **Deadlines on the Workspace overview:** the counts across the top read overdue, today, next 7 days and no due date, and **Needs attention** groups items as Overdue, Due today, Next 7 days and Later (up to 14 days). Each project card shows how many open items have a deadline and the earliest one.
+
+### Improved
+
+- **Pasting keeps its structure:** Markdown text you paste keeps its headings, nested and tab-indented lists, checklists, tables, quotes, links and code blocks, and code copied from an editor or a web page stays a code block with its indentation.
+- **New notes in a project in one click:** an open project has a **New note** button above its tabs. The note is made inside the project and opens with its title selected, so you can type its name straight away. A note made this way and left without typing anything goes to the Trash instead of staying behind as an empty "Untitled". The add button in a project's views is named after what the view shows (**New task**, **New issue**, **New note** and so on).
+- **Empty places say what to do:** an empty workspace offers **New project** and **New note**, and the quick field on the Workspace overview reads **Capture a task**.
+- **Sidebar:** plugin widgets sit under their own **Sidebar widgets** heading below the notes tree, and the tree keeps its room on short windows. The Nib helper sits in the sidebar footer, with **Import Markdown**, **Help** and **Settings** always visible below it, never covered. Opening a note scrolls only the tree to show it, not the whole sidebar.
+- **Buttons above a note say what they do:** **Back to parent**, **Properties**, **Move to…** and **Download** are labelled, not icons alone.
+- **Polish:** one consistent set of words across Notible and the official plugins, the remaining untranslated texts are translated, and Kanban, List and Table views translate status and priority values. The review status reads **In review** / **Do sprawdzenia**.
+- **Smaller fixes:** on a short window, opening a note scrolls its row into the part of the sidebar you can see; a plugin view that asks to open a new item with its title selected now gets that inside projects too; and the project Status and Due filters are fully translated, with themed checkboxes.
+
+### Fixed
+
+- **The MCP server does what Settings → MCP server says:** an item you **Protect from AI** can still be read by a connected AI assistant but is never changed through MCP, not even by an edit prepared earlier or an undo of the assistant's own edit. Trashed and archived items are not returned when an assistant asks for one by id, nor shown in another item's links, a cleanup preview or the list of recent changes, and the assistant cannot tell them from items that do not exist. An assistant cannot add new items to a protected or archived project. With **Include finance data** off, a project's budget settings (currency, planned and approved budget, opening cash, alert threshold) are hidden too, and a cleanup preview says nothing about a finance item. Budget settings are never changed through MCP. MCP server 1.4.0.
+- Lines in a note no longer have uneven spacing between them.
+- Typing `/` after spaces or a tab inserts the chosen block where you typed it, and the cursor no longer jumps inside a quote that spans several lines.
+- A checklist written straight after a bullet list stays a checklist when the note is opened again, instead of turning into a bullet that reads "[ ]". Notes already saved that way show correctly.
+- The **+** menu at the top of the sidebar is no longer cut off by the sidebar and no longer adds a sideways scrollbar.
+- The placeholder text in an empty project or folder description is translated.
+
+### For plugin authors
+
+- `openObject(id, { focusTitle: true })` in a view's mount context opens an item with its title selected, as Core does for a new note.
+- The `workspace.corner` helper now sits in the sidebar footer. See the plugin API reference for its new size and when it is hidden.
+
 ## 0.97.0
 
 Core 0.97.0 · plugin API 1.28 · official plugins: Graph 0.11.7, Habits 0.9.2, Notifications 0.1.8, ReportIt 0.1.17, Sync 0.4.9, Sync Simple 0.5.10, Tables 0.7.1, Teams 0.1.3, Nib 0.2.2, Library 0.3.0, Note schemas 0.2.0.

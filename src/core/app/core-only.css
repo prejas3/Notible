@@ -394,6 +394,9 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .core-editor-content pre.core-code-block code { display: block; padding: 12px; }
 /* CODE-LOOK (Hive #32): Settings → Appearance → Code blocks sets these per device (codeLook.ts); unset = today's look. */
 .core-editor-content pre.core-code-block > code { overflow-x: auto; font-size: var(--core-code-size, 13px); line-height: var(--core-code-line-height, 1.55); white-space: var(--core-code-wrap, pre-wrap); tab-size: var(--core-code-tab-size, 8); }
+.core-editor-content code::highlight(core-code-keyword) { color: var(--core-accent); }
+.core-editor-content code::highlight(core-code-literal) { color: var(--core-success); }
+.core-editor-content code::highlight(core-code-comment) { color: var(--core-muted); }
 /* A rendered query hides its own source until you click back into it — the
    block reads as the table it produces, not as code. `.is-editing` (caret inside, set by CoreMarkdownEditor) brings
    the source back (the toolbar click handler drops the caret in there).
@@ -459,7 +462,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .core-settings-field { width: min(100%, 220px); padding: 8px 10px; }
 .core-setting-row label, .core-setting-row small { display: block; }
 .core-setting-row label { color: var(--core-ink); font-weight: 650; }
-.core-setting-row small { margin-top: 5px; color: var(--core-faint); font-size: 11px; line-height: 1.45; }
+.core-setting-row small { margin-top: 5px; color: var(--core-muted); font-size: 13px; line-height: 1.5; }
 /* ponytail: native orphan/widow control across every Settings blurb, so no
    single "a" or "to" ever gets stranded on its own line — beats auditing rows. */
 .core-settings-section p, .core-settings-section small, .core-settings-section label,
@@ -585,7 +588,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .core-settings-nav button > span:first-child { color: var(--core-accent); font-size: 15px; text-align: center; }
 .core-settings-nav strong, .core-settings-nav small { display: block; }
 .core-settings-nav strong { font-size: 13px; }
-.core-settings-nav small { margin-top: 3px; color: var(--core-faint); font-size: 11px; }
+.core-settings-nav small { margin-top: 3px; color: var(--core-muted); font-size: 12px; }
 .core-settings-detail { min-width: 0; }
 .core-settings-section { min-height: 100%; border: 1px solid var(--core-line); border-radius: 12px; padding: clamp(24px, 4vw, 54px); background: var(--core-surface); box-shadow: 0 10px 30px rgba(55, 48, 39, 0.05); }
 .core-settings-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; max-inline-size: min(100%, var(--core-measure)); padding-bottom: 24px; border-bottom: 1px solid var(--core-line-subtle); }
@@ -859,7 +862,6 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .core-sidebar-notes .core-search input { width: 100%; min-width: 0; box-sizing: border-box; }
 .core-sidebar-notes .core-search button { min-width: 0; padding: 7px; }
 .core-sidebar-notes .core-list-heading { flex: 0 0 auto; padding: 0 4px; }
-.core-sidebar-notes .core-object-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 2px; }
 .core-sidebar-notes .core-object-row { padding: 10px 10px; }
 /* `flex: 1` + `min-height: 0` let this row shrink to the leftover space in
    .core-main while the editor panel inside it overflowed far past that —
@@ -895,8 +897,6 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .core-night .core-back-button:hover, .core-night .core-settings-launcher:hover, .core-night .core-secondary-action:hover, .core-night .core-settings-nav button:hover, .core-night .core-settings-nav button.is-active, .core-night .core-plugin-settings-nav button:hover, .core-night .core-plugin-settings-nav button.is-active { border-color: var(--core-accent); background: var(--core-active); color: var(--core-ink); }
 .core-night .core-command-input, .core-night .core-search input, .core-night .core-search button, .core-night .core-setting-row select { border-color: var(--core-line); background: var(--core-hover); color: var(--core-ink); }
 @media (max-width: 680px) {
-  .core-sidebar-notes { max-height: 42dvh; }
-  .core-sidebar-notes .core-object-list { max-height: none; }
   .core-editor-only .core-editor-panel { min-height: 620px; }
   .core-card-heading { flex-wrap: wrap; }
   .core-card-heading > .core-command-input { flex-basis: 100%; }
@@ -910,13 +910,14 @@ body { min-width: 0; }
   color: var(--core-ink);
 }
 .core-sidebar {
-  gap: 14px;
+  gap: 8px;
   padding: 22px 12px 14px;
   border-right: 1px solid var(--core-line-subtle);
   background: var(--notible-sidebar-background, var(--core-bg));
   -webkit-backdrop-filter: var(--notible-sidebar-filter, none);
   backdrop-filter: var(--notible-sidebar-filter, none);
 }
+.core-sidebar-content { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; gap: inherit; overflow-y: auto; }
 .core-brand { padding: 0 10px; }
 .core-brand-text { font-size: 23px; }
 .core-sidebar-actions { flex-wrap: nowrap; gap: 6px; padding: 0 4px; }
@@ -992,6 +993,10 @@ body { min-width: 0; }
 .core-create-menu-described button > span { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .core-create-menu-described button strong { flex: none; font-weight: 500; color: var(--core-ink); }
 .core-create-menu-described button small { min-width: 0; overflow: hidden; color: var(--core-faint); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+/* Polish labels leave less room for the hints in a single row. */
+.core-create-menu-described:lang(pl) { max-height: calc(100dvh - 112px); overflow-y: auto; }
+.core-create-menu-described:lang(pl) button > span { display: grid; gap: 2px; }
+.core-create-menu-described:lang(pl) button small { white-space: normal; }
 .core-table-context-menu { z-index: 40; display: grid; min-width: 180px; padding: 5px; border: 1px solid var(--core-line); border-radius: 9px; background: var(--core-surface); box-shadow: 0 14px 34px rgb(55 48 39 / 16%); }
 .core-table-context-menu button { display: block; width: 100%; border: 0; border-radius: 6px; padding: 8px 9px; background: transparent; color: var(--core-muted); text-align: left; cursor: pointer; font: inherit; }
 .core-table-context-menu button:hover, .core-table-context-menu button:focus-visible { background: var(--core-hover); color: var(--core-ink); }
@@ -1018,7 +1023,7 @@ body { min-width: 0; }
 .core-search-action.is-active:focus-visible { box-shadow: none; }
 .core-editor-only .core-editor-panel, .core-editor-content { max-width: none; }
 .core-title-input { width: 100%; max-width: none; }
-.core-nav { gap: 2px; }
+.core-nav { gap: 2px; flex: none; }
 .core-nav button { grid-template-columns: 20px minmax(0, 1fr) auto; padding: 8px 10px; }
 .core-nav button svg, .core-settings-launcher svg { color: var(--core-muted); }
 .core-sidebar-notes { gap: 8px; margin-top: 0; padding-top: 10px; }
@@ -1039,7 +1044,56 @@ body { min-width: 0; }
   background: transparent;
 }
 .core-sidebar-notes .core-list-heading { padding: 9px 8px 4px; }
-.core-sidebar-notes .core-object-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 2px; }
+/* CCS/1 RULE:reserve a scrollport for navigation even with all plugin slots filled. */
+.core-sidebar-notes .core-search,
+.core-sidebar-notes .core-search-filters { flex: none; }
+.core-sidebar-note-scroll { flex: 1; min-block-size: 128px; overflow-y: auto; contain: size; padding: 0 2px; }
+.core-sidebar-tree-scroll { min-block-size: clamp(160px, 30dvh, 260px); }
+.core-sidebar-notes { min-block-size: min-content; }
+.core-sidebar-note-scroll .core-object-row:focus-visible strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.core-sidebar-note-scroll .core-object-row.is-ancestor {
+  background: var(--core-selected-soft);
+}
+.core-sidebar-note-scroll .core-object-row:focus-visible {
+  outline: 2px solid var(--core-accent);
+  outline-offset: -2px;
+}
+.core-sidebar-widgets {
+  flex: none;
+  border-top: 1px solid var(--core-border-subtle);
+}
+.core-sidebar-widgets-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-block-size: 34px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--core-text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.core-sidebar-widgets-toggle:hover { background: var(--core-hover); }
+.core-sidebar-widgets-toggle:focus-visible { outline: 2px solid var(--core-accent); outline-offset: -2px; }
+.core-sidebar-widgets-toggle .is-expanded { transform: rotate(90deg); }
+.core-sidebar-widget-content { max-block-size: 16dvh; overflow-y: auto; contain: paint; }
+.core-sidebar-widget-content .core-plugin-mount { flex: none; }
+.core-sidebar-utilities { flex: none; display: grid; gap: 2px; }
+@media (max-height: 800px) {
+  .core-sidebar { gap: 6px; padding-block: 14px 8px; }
+  .core-nav button { padding-block: 6px; }
+  .core-sidebar-notes .core-object-row { padding-block: 8px; }
+  .core-sidebar-utilities .core-settings-launcher { padding-block: 6px; }
+}
 .core-object-tree-row { min-height: 34px; }
 .core-tree-toggle { width: 22px; flex-basis: 22px; color: var(--core-faint); }
 .core-tree-toggle svg { transition: transform 140ms ease; }
@@ -1073,6 +1127,31 @@ body { min-width: 0; }
 }
 .core-editor-toolbar { margin-bottom: 26px; }
 .core-editor-toolbar > div { display: flex; gap: 6px; }
+.core-editor-toolbar .core-project-new-note,
+.core-editor-toolbar .core-note-action { padding: 4px 9px; font-size: 13px; }
+.core-editor-toolbar { container-type: inline-size; }
+.core-editor-toolbar > .core-editor-actions { align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.core-action-tooltip, .core-note-action { position: relative; }
+.core-action-tooltip { --action-tooltip: attr(aria-label); }
+.core-editor-actions :is(.core-action-tooltip, .core-note-action):is(:hover, :focus-visible):not([aria-expanded="true"], [data-tooltip-dismissed])::after {
+  content: var(--action-tooltip, none);
+  position: absolute;
+  inset-block-start: calc(100% + 5px);
+  inset-inline-end: 0;
+  z-index: 20;
+  padding: 4px 7px;
+  border: 1px solid var(--core-line);
+  border-radius: 6px;
+  background: var(--core-surface);
+  color: var(--core-ink);
+  font: 500 12px/1.4 var(--notible-font-sans, sans-serif);
+  white-space: nowrap;
+  pointer-events: none;
+}
+@container (max-width: 520px) {
+  .core-note-action > span { display: none; }
+  .core-note-action { --action-tooltip: attr(aria-label); }
+}
 .core-title-input { width: 100%; padding: 4px 0; border-radius: 0; font-size: clamp(28px, 3vw, 40px); }
 .core-editor-meta { margin: 4px 0 18px; }
 .core-object-kind-banner { margin: 10px 0 10px; }
@@ -1189,7 +1268,7 @@ body { min-width: 0; }
 kbd { border: 1px solid var(--core-line); border-bottom-width: 2px; border-radius: 5px; padding: 3px 7px; background: var(--core-surface); color: var(--core-ink); font-size: 11px; }
 .core-plugin-preference > div { display: grid; gap: 4px; }
 .core-plugin-preference strong { font-size: 13px; }
-.core-plugin-preference small { color: var(--core-faint); font-size: 11px; line-height: 1.45; }
+.core-plugin-preference small { color: var(--core-muted); font-size: 13px; line-height: 1.5; }
 .core-switch { position: relative; display: inline-flex; flex: 0 0 auto; width: 40px; height: 24px; }
 .core-switch input { position: absolute; inset: 0; width: 100%; height: 100%; min-block-size: 0; margin: 0; border: 0; background: transparent; opacity: 0; cursor: pointer; }
 .core-switch span { display: block; width: 40px; height: 24px; border: 1px solid var(--core-border); border-radius: 999px; background: var(--core-hover); transition: background 160ms ease, border-color 160ms ease; }
@@ -1844,15 +1923,12 @@ p:has(+ .core-row-delete-actions),
 .core-shell.core-compact .core-settings-section-heading { margin-bottom: 12px; }
 .core-shell.core-compact .core-plugin-index-row { min-block-size: 0; padding-block: 2px; }
 
-/* API 1.22 corner helper. Bottom-left of the note area (left is measured in
-   JS), clear of the update card and notices on the right. Below every Core
-   overlay. The caption is Core's, outside the plugin's box. */
-.core-corner { position: fixed; bottom: 16px; z-index: 50; display: grid; justify-items: start; gap: 4px; pointer-events: none; }
+/* CCS/1 RULE:sidebar scrolls independently of the helper dock; Core owns the caption. */
+.core-sidebar > .core-corner { flex: none; display: grid; justify-items: start; gap: 4px; min-width: 0; }
+.core-sidebar > .core-corner[data-plugin-id="notible.nib"] > .core-corner-box { width: 100%; max-height: none; overflow: visible; contain: none; }
 .core-corner.is-hidden, body:has(.core-modal-backdrop, .core-overlay-backdrop) .core-corner { display: none; }
-.core-corner-box { max-width: min(380px, 40vw); max-height: min(560px, 70vh); overflow: hidden; contain: layout paint; pointer-events: auto; }
-.core-corner-caption { margin: 0; padding: 1px 6px; border-radius: 999px; background: var(--core-surface); color: var(--core-faint); font-size: 10px; line-height: 1.4; pointer-events: auto; }
-/* With a helper in the corner, the end of a note (Backlinks) can scroll out from under it. */
-body:has(.core-corner:not(.is-hidden) .core-corner-box > *) .core-backlinks { margin-bottom: 96px; }
+.core-corner-box { max-width: min(380px, 100%); max-height: min(560px, 60dvh); overflow: auto; contain: layout paint; }
+.core-corner-caption { margin: 0; padding: 1px 6px; border-radius: 999px; background: var(--core-surface); color: var(--core-muted); font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
 
 /* R3: notice action, trash actions, tree rename, drag into a row, menu groups. */
 .core-main > .core-notice { display: flex; align-items: center; gap: 12px; }
@@ -1945,7 +2021,6 @@ body:has(.core-corner:not(.is-hidden) .core-corner-box > *) .core-backlinks { ma
   .core-sidebar { position: fixed; inset: 0 auto 0 0; z-index: 70; width: min(300px, 86vw); min-height: 0; padding: 16px 12px 14px; transform: translateX(-100%); visibility: hidden; transition: transform 180ms ease, visibility 0s linear 180ms; box-shadow: 0 0 40px rgb(0 0 0 / 22%); }
   .core-shell.is-sidebar-open .core-sidebar { transform: none; visibility: visible; transition: transform 180ms ease; }
   .core-sidebar-footer { display: flex; }
-  .core-sidebar-notes { max-height: none; }
   .core-sidebar-backdrop { display: block; position: fixed; inset: 0; z-index: 69; background: rgb(0 0 0 / 32%); }
   .core-menu-toggle { display: inline-grid; place-items: center; flex: none; inline-size: 36px; block-size: 36px; margin: 0 4px 8px 0; border: 1px solid var(--core-line); border-radius: 9px; background: transparent; color: var(--core-ink); cursor: pointer; }
   .core-menu-toggle:hover { background: var(--core-hover); }

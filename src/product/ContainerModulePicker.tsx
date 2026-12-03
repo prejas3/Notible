@@ -85,8 +85,8 @@ export function ContainerModulePicker({ objectKind, initialSelection, onConfirm,
               <label className="cmp-row">
                 <input type="checkbox" checked={selected.has(row.id)} onChange={() => toggle(row.id)} />
                 <span className="cmp-row-text">
-                  <strong>{row.label}</strong>
-                  {row.description && <small>{row.description}</small>}
+                  <strong>{t(row.label)}</strong>
+                  {row.description && <small>{t(row.description)}</small>}
                 </span>
               </label>
             </li>

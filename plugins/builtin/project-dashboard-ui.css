@@ -20,6 +20,22 @@
 .pd-multiselect-toggle { min-width: 120px; padding: 5px 8px; text-align: left; }
 .pd-multiselect-panel { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; display: grid; gap: 4px; min-width: 160px; max-height: 220px; overflow: auto; padding: 8px; border: 1px solid var(--notible-border); border-radius: 8px; background: var(--notible-surface); box-shadow: 0 10px 24px rgba(0,0,0,0.12); }
 .pd-multiselect-panel label { display: flex; align-items: center; gap: 6px; font-weight: 400; font-size: 12px; color: var(--notible-text); white-space: nowrap; }
+.pd-status-checkbox { display: inline-grid; flex: none; place-items: center; }
+.pd-status-checkbox > * { grid-area: 1 / 1; }
+.pd-status-checkbox input {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1px solid var(--notible-border);
+  border-radius: 4px;
+  background: var(--notible-surface);
+  cursor: pointer;
+}
+.pd-status-checkbox input:checked { border-color: var(--notible-accent); }
+.pd-status-checkbox input:focus-visible { outline: 2px solid var(--notible-accent); outline-offset: 2px; }
+.pd-status-checkbox svg { visibility: hidden; color: var(--notible-accent); pointer-events: none; }
+.pd-status-checkbox input:checked + svg { visibility: visible; }
 .pd-card { display: grid; gap: 10px; }
 .pd-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .pd-metrics div { border: 1px solid var(--notible-border); border-radius: 8px; padding: 14px; }

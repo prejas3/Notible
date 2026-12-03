@@ -114,6 +114,20 @@ Release przez `src-tauri/tauri.conf.json` (config domyślny).
 5. Wgraj zawartość `release/<wersja>/updater/` pod
    `https://updates.szymonjankiewicz.com/` (poza zakresem tego repo — ręcznie
    albo Twoim istniejącym procesem wgrywania).
+6. Po wgraniu na R2: wypchnij commit wersji do publicznego repo (`origin`) i
+   utwórz GitHub Release z tego samego katalogu — tylko exe, msi i
+   `SHA256SUMS` (bez `.sig` i `latest.json`):
+   `gh release create vX.Y.Z --repo prejas3/Notible --target main --title "Notible X.Y.Z" --latest --notes-file <notes.md> Notible_X.Y.Z_x64-setup.exe Notible_X.Y.Z_x64_en-US.msi SHA256SUMS`.
+   Szczegóły: `docs/RELEASE_OPERATIONS.md`, krok 11.
+
+Since 0.98 both installers register Notible under **Open with** for `.md` and
+`.markdown` (never as the default app): the NSIS hook
+`src-tauri/nsis/markdown-open.nsh` and the WiX fragment
+`src-tauri/wix/markdown-open.wxs`, wired in `src-tauri/tauri.conf.json`
+(`bundle.windows.nsis.installerHooks`, `bundle.windows.wix.fragmentPaths`).
+Change the two together. After installing a release build, check once that
+Explorer's **Open with → Notible** on a `.md` file opens it as a note in the
+running window, and that uninstalling removes the entry.
 
 `scripts/release-build.ps1` zastępuje poprzednie, ręcznie kopiowane skrypty
 `release-0.24.0.ps1` … `release-0.26.2.ps1` (usunięte — były jednorazowe,

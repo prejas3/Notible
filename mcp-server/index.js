@@ -26,7 +26,7 @@ try {
   process.exit(1);
 }
 
-const server = new McpServer({ name: 'notible', version: '1.3.0' });
+const server = new McpServer({ name: 'notible', version: '1.4.0' });
 const proposals = new Map();
 // MCP-SETTINGS (Hive #29): the write tools are listed only when edits are on
 // at start; lib.js checks again on every call, so turning edits off in the
@@ -85,7 +85,7 @@ server.registerTool(
   'get_note',
   {
     description:
-      'Get a single Notible object by id: full content converted to readable text, props, and relations.',
+      'Get a single Notible object by id: full content converted to readable text, props, and relations. Trashed and archived items are not returned.',
     inputSchema: { id: z.string().describe('Object id (uuid)') },
   },
   async ({ id }) => {
@@ -117,7 +117,7 @@ server.registerTool(
 server.registerTool(
   'list_changes',
   {
-    description: 'Read the durable Notible integration event stream after a numeric cursor.',
+    description: 'Read the durable Notible integration event stream after a numeric cursor. Events of items that are now trashed or archived are left out.',
     inputSchema: {
       after: z.number().int().min(0).optional().default(0),
       limit: z.number().int().min(1).max(1000).optional().default(100),
@@ -135,7 +135,7 @@ server.registerTool(
 server.registerTool(
   'propose_object_update',
   {
-    description: 'Prepare a side-effect-free update to a task, issue or note. Review the returned before/after values, then call apply_object_update with its proposalId.',
+    description: 'Prepare a side-effect-free update to a task, issue or note. Items the user protected from AI cannot be changed. Review the returned before/after values, then call apply_object_update with its proposalId.',
     inputSchema: {
       id: z.string(),
       title: z.string().optional(),

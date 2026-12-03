@@ -1292,6 +1292,8 @@ const MIGRATIONS: &[Migration] = &[
     Migration::Sql(crate::sync_conflicts::SCHEMA),
     // 033 - Hive #7 review: report a purged copy without cascading its Undo receipt.
     Migration::Sql(crate::sync_conflicts::KEEP_PURGED_COPY_RECEIPTS),
+    // 034 - local source-path keys keep shell imports idempotent across launches.
+    Migration::Sql(crate::markdown_open::SCHEMA),
 ];
 
 /// Migration 029, idempotent (see its entry in MIGRATIONS).
@@ -2818,6 +2820,21 @@ pub fn trash_object(conn: &Connection, id: &str) -> Result<Option<Object>> {
         "UPDATE objects SET trashed_at = ?2 WHERE id = ?1",
         params![id, ts],
     )?;
+    mark_local_change(conn, id)?;
+    get_object(conn, id)
+}
+
+pub fn trash_untouched_note(conn: &Connection, id: &str, updated_at: i64) -> Result<Option<Object>> {
+    let changed = conn.execute(
+        "UPDATE objects SET trashed_at = ?2
+         WHERE id = ?1 AND updated_at = ?3 AND type = 'note' AND title = ''
+           AND content = ?4 AND props = '{}' AND trashed_at IS NULL AND archived_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM relations WHERE to_id = ?1 AND kind = 'in')",
+        params![id, now(), updated_at, r#"{"type":"doc","content":[{"type":"paragraph"}]}"#],
+    )?;
+    if changed == 0 {
+        return Ok(None);
+    }
     mark_local_change(conn, id)?;
     get_object(conn, id)
 }
@@ -4606,6 +4623,60 @@ pub fn remove_plugin_registry(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn untouched_note(conn: &Connection) -> Object {
+        create_object(
+            conn,
+            "note",
+            "",
+            Some(r#"{"type":"doc","content":[{"type":"paragraph"}]}"#),
+            None,
+            None,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn trash_untouched_note_preserves_drafts_that_fail_a_guard() {
+        for (guard, change) in [
+            ("revision", "UPDATE objects SET updated_at = updated_at + 1 WHERE id = ?1"),
+            ("title", "UPDATE objects SET title = 'Draft' WHERE id = ?1"),
+            ("content", "UPDATE objects SET content = 'Draft body' WHERE id = ?1"),
+            ("properties", "UPDATE objects SET props = '{\"priority\":1}' WHERE id = ?1"),
+            ("archived", "UPDATE objects SET archived_at = 1 WHERE id = ?1"),
+            ("trashed", "UPDATE objects SET trashed_at = 1 WHERE id = ?1"),
+        ] {
+            let conn = open_in_memory().unwrap();
+            let note = untouched_note(&conn);
+            conn.execute(change, [&note.id]).unwrap();
+            let before = get_object(&conn, &note.id).unwrap().unwrap();
+            assert!(
+                trash_untouched_note(&conn, &note.id, note.updated_at).unwrap().is_none(),
+                "{guard}"
+            );
+            let after = get_object(&conn, &note.id).unwrap().unwrap();
+            assert_eq!(after.trashed_at, before.trashed_at, "{guard}");
+        }
+    }
+
+    #[test]
+    fn trash_untouched_note_preserves_draft_with_child() {
+        let conn = open_in_memory().unwrap();
+        let note = untouched_note(&conn);
+        create_object(&conn, "note", "Child", None, None, Some(&note.id)).unwrap();
+        assert!(trash_untouched_note(&conn, &note.id, note.updated_at).unwrap().is_none());
+        assert!(get_object(&conn, &note.id).unwrap().unwrap().trashed_at.is_none());
+    }
+
+    #[test]
+    fn trash_untouched_note_moves_pristine_draft_to_trash() {
+        let conn = open_in_memory().unwrap();
+        let note = untouched_note(&conn);
+        let trashed = trash_untouched_note(&conn, &note.id, note.updated_at).unwrap().unwrap();
+        assert_eq!(trashed.id, note.id);
+        assert!(trashed.trashed_at.is_some());
+        assert_eq!(list_trash(&conn).unwrap()[0].id, note.id);
+    }
 
     /// The `image` node shape (`{"type":"image","attrs":{"src":...}}`) and the
     /// `paragraph` shape holding literal `![]()` text as a text node both show
