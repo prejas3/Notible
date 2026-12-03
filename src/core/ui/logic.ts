@@ -4,7 +4,7 @@
 
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(T\d{2}:\d{2})?$/;
 const DOTTED = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/;
-const US = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
+const SLASH = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
 
 function validYmd(y: number, m: number, d: number): boolean {
   if (m < 1 || m > 12 || d < 1 || d > 31) return false;
@@ -12,14 +12,19 @@ function validYmd(y: number, m: number, d: number): boolean {
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
-/** Accept ISO, day.month.year and US month/day/year in every UI language. */
-export function parseDate(text: string, _locale: string): string | null {
+/** Accept ISO, day.month.year and locale-ordered slash dates. */
+export function parseDate(text: string, locale: string): string | null {
   const raw = text.trim();
   if (!raw) return "";
   const iso = ISO.exec(raw);
   const dotted = DOTTED.exec(raw);
-  const us = US.exec(raw);
-  const parts = iso ? iso.slice(1, 4) : dotted ? [dotted[3], dotted[2], dotted[1]] : us ? [us[3], us[1], us[2]] : null;
+  const slash = SLASH.exec(raw);
+  const tag = locale.toLowerCase();
+  const dayFirst = /^pl(?:-|$)/.test(tag) || tag === "en-gb";
+  const parts = iso ? iso.slice(1, 4)
+    : dotted ? [dotted[3], dotted[2], dotted[1]]
+    : slash ? [slash[3], slash[dayFirst ? 2 : 1], slash[dayFirst ? 1 : 2]]
+    : null;
   if (!parts) return null;
   const [year, month, day] = parts;
   return validYmd(+year, +month, +day) ? `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}` : null;

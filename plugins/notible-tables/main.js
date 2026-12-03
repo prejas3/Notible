@@ -76,7 +76,7 @@ export function parseFormattedNumber(raw, locale) {
   if (typeof raw !== "string") return NaN;
   const trimmed = raw.trim();
   if (trimmed === "") return NaN;
-  const parts = new Intl.NumberFormat(locale).formatToParts(1234.5);
+  const parts = new Intl.NumberFormat(locale).formatToParts(12345.6);
   const group = parts.find((p) => p.type === "group")?.value ?? ",";
   const decimal = parts.find((p) => p.type === "decimal")?.value ?? ".";
   let normalized = trimmed.split(group).join("");
@@ -3014,7 +3014,7 @@ export default {
   manifest: {
     id: "notible.tables",
     name: "Notible Tables",
-    version: "0.7.2",
+    version: "0.7.3",
     apiVersion: "1.24",
     description: "Simple spreadsheets inside Notible: a grid you can sort, filter, format and fill quickly, kept as an ordinary item you can link from any note.",
     author: "Notible",

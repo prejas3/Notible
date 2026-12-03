@@ -2575,6 +2575,13 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       }
       const previousParent = objectParentId(current);
       if (previousParent === parentId) return;
+      if (parentId !== null) {
+        const destination = await coreDataApi.objects.get(parentId);
+        if (!destination || destination.trashed_at) {
+          showNotice(t("The destination is in the Trash or no longer exists."));
+          return;
+        }
+      }
       const updated = await coreDataApi.objects.move(objectId, parentId);
       setObjects((current) => current.map((item) => item.id === updated.id ? updated : item));
       // allObjects too: links and backlinks read it, and a save can bring new

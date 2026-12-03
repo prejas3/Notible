@@ -1,5 +1,19 @@
 # Notible release notes
 
+## 0.98.2
+
+Core 0.98.2 · plugin API 1.28 · MCP server 1.4.0 · official plugins: Tables 0.7.3.
+
+### Fixed
+
+- **Kanban column menu:** in 0.98.1, opening the **⋯** menu of a Kanban column could leave the window unresponsive. The menu now closes when you click outside it, press Esc or choose **Collapse column**, and the app keeps responding.
+- **Empty statuses on Kanban:** columns with no items are hidden again, as before 0.98.1. They appear while you drag a card, so you can drop it into an empty status, and **Show N empty statuses** in the view's **⋯** menu shows them all the time.
+- **Sidebar on a short window:** the sidebar scrolls as a whole when the notes tree, plugin views and widgets need more room than the window has, so nothing is cut off.
+- **Dates in Polish and British English:** a date written with slashes, such as 03/12/2026, is read day first in Polish and British English and month first in US English. Dates with dots and ISO dates work as before.
+- **Calendar quick add:** a title typed into a day of the calendar is saved when you press Enter or click elsewhere; Esc cancels it.
+- **Numbers in Tables:** numbers written the Polish way, such as 12,5 or 1 234,5, are read correctly in number columns.
+- Smaller fixes: Esc closes a drop-down list without also closing the form around it; Esc cancels the delete question for an automation rule; the date error message follows the app language; **Move to…** tells you when the destination has been moved to the Trash meanwhile instead of moving the item there.
+
 ## 0.98.1
 
 Core 0.98.1 · plugin API 1.28 · MCP server 1.4.0 · official plugins: Graph 0.11.8, Habits 0.9.3, Library 0.3.1, Note schemas 0.2.2, Sync 0.4.11, Sync Simple 0.5.12, Tables 0.7.2, Teams 0.1.5.

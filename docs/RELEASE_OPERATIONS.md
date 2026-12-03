@@ -12,21 +12,21 @@ lokalnej nie nadpisujemy produkcyjnych manifestów ani bucketu.
 
 ## Current release
 
-- The published release is `0.98.0` (GitHub Release `v0.98.0`). Next: `0.98.1`.
+- The published release is `0.98.1` (R2 and updater; on GitHub as tag `v0.98.1`, released together with `v0.98.2`). Next: `0.98.2`.
 - Cloudflare R2 bucket: `notible-updates`.
 - Objects are uploaded at the bucket root; do not create a version subfolder.
 - Public update manifest: `https://updates.szymonjankiewicz.com/latest.json`.
 - `latest.json` points the Windows updater to the signed NSIS installer:
-  `https://updates.szymonjankiewicz.com/Notible_0.98.0_x64-setup.exe`.
+  `https://updates.szymonjankiewicz.com/Notible_0.98.1_x64-setup.exe`.
 - Intended rule: old installers stay in the bucket and are never removed by a release. No script in this repo deletes or lifecycle-expires bucket objects; uploads are manual (dashboard or `wrangler r2 object put`).
 - Checked 12.10.2026 with read-only HEAD requests, this is not what the bucket holds: `Notible_<v>_x64-setup.exe` returns 404 for every version from 0.22.0 to 0.81.2 (0.80.2 among them), 200 for 0.81.3 through 0.96.0. Cause outside the repo; see "Old installers" below.
 
-Published `0.98.0` objects (the same six-file layout for every release):
+Published `0.98.1` objects (the same six-file layout for every release):
 
-- `Notible_0.98.0_x64-setup.exe`
-- `Notible_0.98.0_x64-setup.exe.sig`
-- `Notible_0.98.0_x64_en-US.msi`
-- `Notible_0.98.0_x64_en-US.msi.sig`
+- `Notible_0.98.1_x64-setup.exe`
+- `Notible_0.98.1_x64-setup.exe.sig`
+- `Notible_0.98.1_x64_en-US.msi`
+- `Notible_0.98.1_x64_en-US.msi.sig`
 - `latest.json`
 - `SHA256SUMS`
 

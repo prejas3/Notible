@@ -24,7 +24,7 @@ import {
   type ViewLayout,
 } from "./views.ts";
 import { tagColor } from "./PropertiesEditor.tsx";
-import { isSimpleStatusSet, shownStatuses, statusChoices } from "./task-statuses.ts";
+import { emptyStatusColumns, isSimpleStatusSet, shownStatuses, statusChoices, visibleKanbanColumns } from "./task-statuses.ts";
 import { appLocale } from "./app-locale.ts";
 import { PluginI18nProvider, tr, useT, type Translate } from "./i18n.tsx";
 import { Select, DatePicker, formatDate } from "../../src/core/ui/index.ts";
@@ -622,6 +622,7 @@ export function ViewContent({
   onTrash,
   addRow,
   addColumnItem,
+  showEmptyKanbanColumns = false,
   onQuickCreate,
 }: {
   layout: ViewLayout;
@@ -641,6 +642,7 @@ export function ViewContent({
   onTrash?: (id: string) => void;
   addRow?: (defaults: Record<string, string>) => ReactNode;
   addColumnItem?: (column: string, header?: boolean) => ReactNode;
+  showEmptyKanbanColumns?: boolean;
   /** Create a record with the calendar day as its due date. */
   onQuickCreate?: (title: string, fields: Record<string, string>) => void;
 }) {
@@ -761,12 +763,29 @@ export function ViewContent({
   // which column's "…" menu is open. Same not-persisted rule as the list groups.
   const [collapsedKanbanCols, setCollapsedKanbanCols] = useState<Set<string>>(new Set());
   const [kanbanColMenu, setKanbanColMenu] = useState<string | null>(null);
+  const kanbanMenuAnchor = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    if (!kanbanColMenu) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); setKanbanColMenu(null); } };
+    if (kanbanColMenu === null) return;
+    if (!kanbanMenuAnchor.current) {
+      setKanbanColMenu(null);
+      return;
+    }
+    const onOutside = (event: PointerEvent) => {
+      if (!kanbanMenuAnchor.current?.contains(event.target as Node)) setKanbanColMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      kanbanMenuAnchor.current?.querySelector("button")?.focus();
+      setKanbanColMenu(null);
+    };
+    window.addEventListener("pointerdown", onOutside, true);
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [kanbanColMenu]);
+    return () => {
+      window.removeEventListener("pointerdown", onOutside, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [kanbanColMenu, objects, statusOptions, showEmptyKanbanColumns, layout]);
   // Moving a wide Kanban sideways. The board has a fixed height and each
   // column scrolls inside it (the natural-height board of
   // 0.91.3 kept growing and pushed its scrollbar below the window), so the
@@ -872,7 +891,8 @@ export function ViewContent({
 
   if (layout === "kanban") {
     const { columns, grouped } = groupByStatus(true);
-    return <><div className="plugin-view-kanban" ref={setKanbanBoard}>{columns.map((column) => {
+    const visibleColumns = visibleKanbanColumns(columns, grouped, showEmptyKanbanColumns || dragId !== null);
+    return <><div className="plugin-view-kanban" ref={setKanbanBoard}>{visibleColumns.map((column) => {
       const items = grouped.get(column) ?? [];
       const isDropTarget = dragId !== null && dropCol === column;
       const isCollapsed = collapsedKanbanCols.has(column);
@@ -887,10 +907,10 @@ export function ViewContent({
           <span className="plugin-view-kanban-count">{items.length}</span>
           <span className="plugin-view-kanban-head-actions">
             {!isCollapsed && (addColumnItem?.(column, true) ?? <button type="button" className="plugin-view-kanban-head-btn" aria-label={t("Add to {column}", { column: column === "__none__" ? t("No status") : t(labelOf(column)) })} onClick={() => onCreate(undefined, undefined, column === "__none__" ? undefined : column)}>+</button>)}
-            <span className="plugin-view-submenu">
-              <button type="button" className="plugin-view-kanban-head-btn" aria-haspopup="true" aria-expanded={kanbanColMenu === column} onClick={() => setKanbanColMenu((current) => current === column ? null : column)}>…</button>
+            <span className="plugin-view-submenu" ref={kanbanColMenu === column ? kanbanMenuAnchor : undefined}>
+              <button type="button" className="plugin-view-kanban-head-btn" aria-label={t("Column actions")} aria-haspopup="menu" aria-expanded={kanbanColMenu === column} onClick={() => setKanbanColMenu((current) => current === column ? null : column)}>…</button>
               {kanbanColMenu === column && <div className="plugin-view-submenu-panel" role="menu" style={{ left: "auto", right: 0, top: "100%", marginLeft: 0, marginTop: 3 }}>
-                <button type="button" onClick={() => { toggleCollapsed(); setKanbanColMenu(null); }}>{isCollapsed ? t("Expand column") : t("Collapse column")}</button>
+                <button type="button" role="menuitem" onClick={() => { toggleCollapsed(); kanbanMenuAnchor.current?.querySelector("button")?.focus(); setKanbanColMenu(null); }}>{isCollapsed ? t("Expand column") : t("Collapse column")}</button>
               </div>}
             </span>
           </span>
@@ -927,7 +947,6 @@ export function ViewContent({
           </div>
         </article>;
       })()}
-      {kanbanColMenu && <div className="plugin-view-menu-backdrop" onClick={() => setKanbanColMenu(null)} />}
       {cardMenuNode}
     </div></>;
   }
@@ -964,8 +983,18 @@ export function ViewContent({
               onPointerDown={(event) => { if (event.button !== 0) return; dragArm.current = { id: object.id, x: event.clientX, y: event.clientY }; didDrag.current = false; }}
               onClick={() => { if (didDrag.current) { didDrag.current = false; return; } onOpenObject(object.id); }}>{object.title || t("Untitled")}</button>)}
             {calAdding === cell.iso && <input className="plugin-view-cal-new" autoFocus placeholder={t("New task…")} aria-label={t("New task on {date}", { date: dateLabel(cell.iso) })}
-              onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setCalAdding(null); } if (event.key === "Enter") { const title = event.currentTarget.value.trim(); setCalAdding(null); if (title) onQuickCreate?.(title, { due: cell.iso }); } }}
-              onBlur={() => setCalAdding(null)} />}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || (event.key !== "Escape" && event.key !== "Enter")) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.key === "Escape") event.currentTarget.value = "";
+                event.currentTarget.blur();
+              }}
+              onBlur={(event) => {
+                const title = event.currentTarget.value.trim();
+                setCalAdding(null);
+                if (title) onQuickCreate?.(title, { due: cell.iso });
+              }} />}
             {items.length > 3 && !expanded && <button type="button" className="plugin-view-cal-more" onClick={() => setCalExpanded(cell.iso)}>+{items.length - 3} {t("more")}</button>}
             {expanded && <button type="button" className="plugin-view-cal-more" onClick={() => setCalExpanded(null)}>{t("Show less")}</button>}
           </div>;
@@ -1088,6 +1117,7 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
   const [creating, setCreating] = useState(false);
   const creatingRef = useRef(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const composerPointer = useRef<PointerEvent | null>(null);
   const [newType, setNewType] = useState("task");
   const [newTitle, setNewTitle] = useState("");
   const [newContent, setNewContent] = useState("");
@@ -1100,6 +1130,7 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
   const [importOpen, setImportOpen] = useState(false);
   // Import and export are rare: one "⋯" menu, so the toolbar stops wrapping (V-SURFACES-05).
   const [moreOpen, setMoreOpen] = useState(false);
+  const [showEmptyKanbanColumns, setShowEmptyKanbanColumns] = useState(false);
   // The last deleted view, for Undo (T8). Cleared after a few seconds.
   const [deletedView, setDeletedView] = useState<{ view: PluginViewDefinition; index: number } | null>(null);
   useEffect(() => {
@@ -1121,6 +1152,16 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
   }
 
   useEffect(() => closeComposer(false), [active?.id, active?.layout, defaultType]);
+
+  useEffect(() => {
+    if (composer?.kind !== "toolbar" || newTitle.trim() || creating) return;
+    const onOutside = (event: PointerEvent) => {
+      if (event === composerPointer.current || triggerRef.current?.contains(event.target as Node)) return;
+      closeComposer(false);
+    };
+    window.addEventListener("pointerdown", onOutside);
+    return () => window.removeEventListener("pointerdown", onOutside);
+  }, [composer?.kind, creating, newTitle]);
 
   function openComposer(position: ComposerPosition, overrides: Record<string, string> = {}) {
     const defaults = { ...queryDefaults, ...overrides };
@@ -1385,13 +1426,26 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
     return list;
   }, [objects, search, sortField, sortDir, active?.layout, priorityOptions]);
 
+  const boardStatuses = useMemo(() => shownStatusOptions.length > 0 ? shownStatusOptions : ["todo", "doing", "done"], [shownStatusOptions]);
+  const emptyStatusCount = useMemo(
+    () => emptyStatusColumns(boardStatuses, visibleObjects.map((object) => textProp(object, "status"))).length,
+    [boardStatuses, visibleObjects],
+  );
+  const emptyStatusToggle = active?.layout === "kanban" && (emptyStatusCount > 0 || showEmptyKanbanColumns) &&
+    <button type="button" role="menuitemcheckbox" aria-checked={showEmptyKanbanColumns} onClick={() => {
+      setMoreOpen(false);
+      setShowEmptyKanbanColumns(!showEmptyKanbanColumns);
+      if (showEmptyKanbanColumns && composer?.kind === "column") closeComposer(false);
+    }}>{showEmptyKanbanColumns ? t("Hide empty statuses") : t("Show {count} empty statuses", { count: emptyStatusCount })}</button>;
+
   const createForm = composer && (() => {
     const statuses = statusChoices(shownStatuses(selectOptions(types, newType, "status"), containerProps, newType), newStatus);
     const priorities = statusChoices(selectOptions(types, newType, "priority"), newPriority);
     return <form className={`plugin-view-create-form is-${composer.kind}`} aria-busy={creating}
       onSubmit={(event) => void createRecord(event)}
+      onPointerDownCapture={(event) => { composerPointer.current = event.nativeEvent; }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeComposer(true); }
+        if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); closeComposer(true); }
       }}>
       <div className="plugin-view-create-line">
         <label className="plugin-view-create-title">
@@ -1430,12 +1484,12 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
     {error && <div role="alert" className="plugin-view-error">{error}</div>}
     {container && <>
       <div className="plugin-view-tabs" role="tablist">{views.map((view) => <div key={view.id} className={`plugin-view-tab${view.id === active?.id ? " active" : ""}`} role="tab" aria-selected={view.id === active?.id} onClick={() => chooseView(view.id)}>{renamingId === view.id ? <input autoFocus value={renameValue} onChange={(event) => setRenameValue(event.target.value)} onBlur={() => { const name = renameValue.trim(); setRenamingId(null); if (name && name !== view.name) void persistViews(views.map((candidate) => candidate.id === view.id ? { ...candidate, name } : candidate)); }} onFocus={(event) => event.currentTarget.select()} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") setRenamingId(null); }} onClick={(event) => event.stopPropagation()} aria-label={t("View name")} /> : <button type="button" onDoubleClick={(event) => { event.stopPropagation(); setRenamingId(view.id); setRenameValue(view.name); }}>{viewLabel(view)} · {layoutLabel(view.layout)}</button>}{views.length > 1 && <button type="button" className="plugin-view-tab-delete" onClick={(event) => { event.stopPropagation(); if (view.id === active?.id && views.length > 1) chooseView(views.find((candidate) => candidate.id !== view.id)?.id ?? ""); setDeletedView({ view, index: views.indexOf(view) }); void persistViews(views.filter((candidate) => candidate.id !== view.id)); }} aria-label={t("Delete view {name}", { name: view.name })} title={t("Delete view")}>×</button>}</div>)}<button type="button" onClick={() => { const created = { id: queryId("view"), name: t("New view"), layout: "table" as const }; setActiveId(created.id); setRenamingId(created.id); setRenameValue(created.name); void persistViews([...views, created]); }}>+ {t("New view")}</button><button type="button" onClick={() => { if (!active) return; const copy = { ...active, id: queryId("view"), name: `${active.name} copy` }; setActiveId(copy.id); void persistViews([...views, copy]); }}>{t("Duplicate view")}</button></div>
-      <div className="plugin-view-toolbar">{!initialContainerId && <span className="plugin-view-picker"><Select ariaLabel={t("Source")} value={active?.dataSourceId ? `saved:${active.dataSourceId}` : active?.source?.scope.kind === "workspace" ? "workspace" : active?.source?.scope.kind === "type" ? `type:${active.source.scope.type}` : "current"} onChange={(value) => { if (!active) return; const source = value === "workspace" ? { version: 1 as const, scope: { kind: "workspace" as const } } : value.startsWith("type:") ? { version: 1 as const, scope: { kind: "type" as const, type: value.slice(5) } } : value.startsWith("saved:") ? undefined : { version: 1 as const, scope: { kind: "container" as const, id: container.id } }; void persistViews(views.map((view) => view.id === active.id ? { ...view, source, dataSourceId: value.startsWith("saved:") ? value.slice(6) : undefined } : view)); }} options={[{ value: "current", label: t("Current container") }, { value: "workspace", label: t("Entire workspace") }, ...types.map((type) => ({ value: `type:${type.name}`, label: t(labelOf(type.name)) })), ...dataSources.map((source) => ({ value: `saved:${source.id}`, label: source.name }))]} /></span>}<span className="plugin-view-picker plugin-view-labelled"><span className="plugin-view-sort-label">{t("Showing")}</span><Select ariaLabel={t("Showing")} value={typeFilter} placeholder={t("All types")} onChange={(next) => { if (!active) return; void persistViews(views.map((view) => view.id === active.id ? { ...view, typeFilter: next || undefined } : view)); }} options={[{ value: "", label: t("All types") }, ...pickableTypes.map((type) => ({ value: type.name, label: t(labelOf(type.name)) }))]} /></span><span className="plugin-view-layouts" title={t("Changes how this view shows its items")}>{VIEW_LAYOUTS.map((layout) => <button type="button" key={layout} className={active?.layout === layout ? "active" : ""} onClick={() => { if (!active) return; void persistViews(views.map((view) => view.id === active.id ? { ...view, layout } : view)); }}>{layoutLabel(layout)}</button>)}</span><input type="search" className="plugin-view-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("Search…")} aria-label={t("Search")} />{active?.layout !== "table" && <span className="plugin-view-sort"><span className="plugin-view-sort-label">{t("Sort")}</span><Select ariaLabel={t("Sort by")} value={sortField} placeholder={t("Sort")} onChange={(next) => setSort(next as SortField | "", next === "created_at" || next === "updated_at" ? "desc" : "asc")} options={[{ value: "", label: t("Manual") }, { value: "title", label: t("Title") }, { value: "created_at", label: t("Created") }, { value: "updated_at", label: t("Updated") }, { value: "due", label: t("Due date") }, { value: "priority", label: t("Priority") }]} />{sortField && <button type="button" className="plugin-view-sort-dir" aria-label={sortDir === "asc" ? t("Ascending") : t("Descending")} onClick={() => setSort(sortField, sortDir === "asc" ? "desc" : "asc")}>{sortDir === "asc" ? "↑" : "↓"}</button>}</span>}<button type="button" className={active && (active.query ? active.query.children.length > 0 : (active.source?.query?.children.length ?? 0) > 0) ? "active" : ""} onClick={() => setQueryOpen((current) => !current)}>{t("Filters")}</button><span className="plugin-view-create-anchor"><button ref={triggerRef} type="button" className="btn-primary" aria-expanded={composer?.kind === "toolbar"} onClick={() => composer?.kind === "toolbar" ? closeComposer(false) : openComposer({ kind: "toolbar" }, active?.layout === "table" ? active.columnFilters : undefined)}>+ {newRecordLabel}</button>{composer?.kind === "toolbar" && createForm}</span><span className="plugin-view-more"><button type="button" className={moreOpen || importOpen ? "active" : ""} aria-expanded={moreOpen} aria-label={t("More actions")} title={t("More actions")} onClick={() => setMoreOpen((current) => !current)}>⋯</button>{moreOpen && <span className="plugin-view-more-menu" role="menu"><button type="button" role="menuitem" onClick={() => { setMoreOpen(false); void handleExportCsv(); }}>{t("Export CSV")}</button><button type="button" role="menuitem" onClick={() => { setMoreOpen(false); setImportOpen((current) => !current); }}>{t("Import CSV")}</button>{offersStatusSet && <button type="button" role="menuitemcheckbox" aria-checked={!simpleStatuses} onClick={() => { setMoreOpen(false); void setStatusSet(!simpleStatuses); }}>{simpleStatuses ? t("Show all statuses") : t("Show primary statuses")}</button>}</span>}</span></div>
+      <div className="plugin-view-toolbar">{!initialContainerId && <span className="plugin-view-picker"><Select ariaLabel={t("Source")} value={active?.dataSourceId ? `saved:${active.dataSourceId}` : active?.source?.scope.kind === "workspace" ? "workspace" : active?.source?.scope.kind === "type" ? `type:${active.source.scope.type}` : "current"} onChange={(value) => { if (!active) return; const source = value === "workspace" ? { version: 1 as const, scope: { kind: "workspace" as const } } : value.startsWith("type:") ? { version: 1 as const, scope: { kind: "type" as const, type: value.slice(5) } } : value.startsWith("saved:") ? undefined : { version: 1 as const, scope: { kind: "container" as const, id: container.id } }; void persistViews(views.map((view) => view.id === active.id ? { ...view, source, dataSourceId: value.startsWith("saved:") ? value.slice(6) : undefined } : view)); }} options={[{ value: "current", label: t("Current container") }, { value: "workspace", label: t("Entire workspace") }, ...types.map((type) => ({ value: `type:${type.name}`, label: t(labelOf(type.name)) })), ...dataSources.map((source) => ({ value: `saved:${source.id}`, label: source.name }))]} /></span>}<span className="plugin-view-picker plugin-view-labelled"><span className="plugin-view-sort-label">{t("Showing")}</span><Select ariaLabel={t("Showing")} value={typeFilter} placeholder={t("All types")} onChange={(next) => { if (!active) return; void persistViews(views.map((view) => view.id === active.id ? { ...view, typeFilter: next || undefined } : view)); }} options={[{ value: "", label: t("All types") }, ...pickableTypes.map((type) => ({ value: type.name, label: t(labelOf(type.name)) }))]} /></span><span className="plugin-view-layouts" title={t("Changes how this view shows its items")}>{VIEW_LAYOUTS.map((layout) => <button type="button" key={layout} className={active?.layout === layout ? "active" : ""} onClick={() => { if (!active) return; void persistViews(views.map((view) => view.id === active.id ? { ...view, layout } : view)); }}>{layoutLabel(layout)}</button>)}</span><input type="search" className="plugin-view-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("Search…")} aria-label={t("Search")} />{active?.layout !== "table" && <span className="plugin-view-sort"><span className="plugin-view-sort-label">{t("Sort")}</span><Select ariaLabel={t("Sort by")} value={sortField} placeholder={t("Sort")} onChange={(next) => setSort(next as SortField | "", next === "created_at" || next === "updated_at" ? "desc" : "asc")} options={[{ value: "", label: t("Manual") }, { value: "title", label: t("Title") }, { value: "created_at", label: t("Created") }, { value: "updated_at", label: t("Updated") }, { value: "due", label: t("Due date") }, { value: "priority", label: t("Priority") }]} />{sortField && <button type="button" className="plugin-view-sort-dir" aria-label={sortDir === "asc" ? t("Ascending") : t("Descending")} onClick={() => setSort(sortField, sortDir === "asc" ? "desc" : "asc")}>{sortDir === "asc" ? "↑" : "↓"}</button>}</span>}<button type="button" className={active && (active.query ? active.query.children.length > 0 : (active.source?.query?.children.length ?? 0) > 0) ? "active" : ""} onClick={() => setQueryOpen((current) => !current)}>{t("Filters")}</button><span className="plugin-view-create-anchor"><button ref={triggerRef} type="button" className="btn-primary" aria-expanded={composer?.kind === "toolbar"} onClick={() => composer?.kind === "toolbar" ? closeComposer(false) : openComposer({ kind: "toolbar" }, active?.layout === "table" ? active.columnFilters : undefined)}>+ {newRecordLabel}</button>{composer?.kind === "toolbar" && createForm}</span><span className="plugin-view-more"><button type="button" className={moreOpen || importOpen ? "active" : ""} aria-expanded={moreOpen} aria-label={t("More actions")} title={t("More actions")} onClick={() => setMoreOpen((current) => !current)}>⋯</button>{moreOpen && <span className="plugin-view-more-menu" role="menu"><button type="button" role="menuitem" onClick={() => { setMoreOpen(false); void handleExportCsv(); }}>{t("Export CSV")}</button><button type="button" role="menuitem" onClick={() => { setMoreOpen(false); setImportOpen((current) => !current); }}>{t("Import CSV")}</button>{emptyStatusToggle}{offersStatusSet && <button type="button" role="menuitemcheckbox" aria-checked={!simpleStatuses} onClick={() => { setMoreOpen(false); void setStatusSet(!simpleStatuses); }}>{simpleStatuses ? t("Show all statuses") : t("Show primary statuses")}</button>}</span>}</span></div>
       {queryOpen && active && <PluginQueryBuilder query={active.query ?? active.source?.query} fields={queryFields} onApply={applyQuery} onClose={() => setQueryOpen(false)} />}
       {importOpen && container && <CsvImportPanel containerId={container.id} types={types} context={context} onClose={() => setImportOpen(false)} onImported={() => { setImportOpen(false); void refreshRecords(); host?.notifyChanged(); }} />}
       {deletedView && <div className="plugin-view-undo" role="status">{t("Deleted view {name}", { name: deletedView.view.name })}<button type="button" onClick={() => { const restored = views.filter((view) => view.id !== deletedView.view.id); restored.splice(Math.min(deletedView.index, restored.length), 0, deletedView.view); setDeletedView(null); setActiveId(deletedView.view.id); void persistViews(restored); }}>{t("Undo")}</button></div>}
       <div className="plugin-view-summary">{loading ? t("Loading…") : search ? `${visibleObjects.length} / ${t("{count} items", { count: objects.length })}` : t("{count} items", { count: objects.length })} · {active ? viewLabel(active) : t("No view")}</div>
-      {active && <div key={active.layout} className="plugin-view-content-fade"><ViewContent layout={active.layout} objects={visibleObjects} view={active} typeIcons={typeIcons} statusOptions={shownStatusOptions.length > 0 ? shownStatusOptions : ["todo", "doing", "done"]} priorityOptions={priorityOptions.length > 0 ? priorityOptions : ["low", "medium", "high"]} onOpenObject={(id) => void host?.openObject(id)} onUpdateProp={(id, key, value) => void updateProp(id, key, value)} onCreate={() => openComposer({ kind: "toolbar" })} onPersistView={(patch) => { if (active) void persistViews(views.map((view) => view.id === active.id ? { ...view, ...patch } : view)); }} onRename={(id, title) => void renameRecord(id, title)} onTrash={(id) => void trashRecord(id)} addRow={addRow} addColumnItem={addColumnItem} onQuickCreate={(title, fields) => void quickCreate(title, fields)} /></div>}
+      {active && <div key={active.layout} className="plugin-view-content-fade"><ViewContent layout={active.layout} objects={visibleObjects} view={active} typeIcons={typeIcons} statusOptions={boardStatuses} showEmptyKanbanColumns={showEmptyKanbanColumns} priorityOptions={priorityOptions.length > 0 ? priorityOptions : ["low", "medium", "high"]} onOpenObject={(id) => void host?.openObject(id)} onUpdateProp={(id, key, value) => void updateProp(id, key, value)} onCreate={() => openComposer({ kind: "toolbar" })} onPersistView={(patch) => { if (active) void persistViews(views.map((view) => view.id === active.id ? { ...view, ...patch } : view)); }} onRename={(id, title) => void renameRecord(id, title)} onTrash={(id) => void trashRecord(id)} addRow={addRow} addColumnItem={addColumnItem} onQuickCreate={(title, fields) => void quickCreate(title, fields)} /></div>}
     </>}
   </article>;
 }

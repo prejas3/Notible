@@ -25,3 +25,12 @@ export function shownStatuses(all: string[], containerProps: Record<string, unkn
 export function statusChoices(shown: string[], current: string): string[] {
   return current && !shown.some((status) => status.toLowerCase() === current.toLowerCase()) ? [...shown, current] : shown;
 }
+
+export function emptyStatusColumns(statuses: string[], recordStatuses: string[]): string[] {
+  const occupied = new Set(recordStatuses.map((status) => status.trim().toLowerCase()));
+  return statuses.filter((status) => !occupied.has(status.toLowerCase()));
+}
+
+export function visibleKanbanColumns<T>(columns: string[], grouped: Map<string, T[]>, includeEmpty: boolean): string[] {
+  return includeEmpty ? columns : columns.filter((column) => grouped.get(column)?.length);
+}

@@ -3,6 +3,8 @@
   "name": "Polski",
   "strings": {
     "app": {
+      "Enter a valid date.": "Wpisz poprawną datę.",
+      "The destination is in the Trash or no longer exists.": "Miejsce docelowe znajduje się w Koszu lub już nie istnieje.",
       "Selected: {count}": "Wybrano: {count}",
       "Open items with deadlines: {count}": "Otwarte elementy z terminem: {count}",
       "Earliest deadline: {date}": "Najwcześniejszy termin: {date}",
@@ -163,6 +165,9 @@
       "Close": "Zamknij",
       "Close filters": "Zamknij filtry",
       "Collapse column": "Zwiń kolumnę",
+      "Column actions": "Działania kolumny",
+      "Hide empty statuses": "Ukryj puste statusy",
+      "Show {count} empty statuses": "Pokaż puste statusy ({count})",
       "Community plugins are published by other people and are not reviewed by Notible. You install them at your own risk.": "Wtyczki społeczności są publikowane przez inne osoby i nie są weryfikowane przez Notible. Instalujesz je na własne ryzyko.",
       "Condition combinator": "Łącznik warunków",
       "Condition field": "Pole warunku",

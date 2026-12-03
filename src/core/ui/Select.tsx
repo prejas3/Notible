@@ -70,6 +70,7 @@ export function Select({
     }
     if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
       setOpen(false);
       btnRef.current?.focus();
     } else if (e.key === "ArrowDown") {

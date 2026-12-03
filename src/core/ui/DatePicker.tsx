@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { tCore } from "../app/core-i18n.ts";
 import { usePopover, PopoverLayer } from "./anchorPopover.ts";
 import { clampDate, formatDate, monthGrid, normaliseTime, parseDate, withTime } from "./logic.ts";
 import "./core-ui.css";
@@ -41,7 +42,7 @@ function defaultLocale(): string {
   // navigator.language is the OS locale, which is a different thing — a
   // Polish Windows running the English UI was getting Polish month names.
   const lang = typeof document !== "undefined" ? document.documentElement.lang?.toLowerCase() : "";
-  return lang?.startsWith("pl") ? "pl" : "en";
+  return lang?.startsWith("pl") ? "pl" : lang || "en";
 }
 
 function monthLabel(year: number, month: number, locale: string): string {
@@ -187,7 +188,7 @@ export function DatePicker({
           }
         }}
       />
-      {invalid && <span id={errorId} className="nb-datepicker-error" role="alert">{locale === "pl" ? "Wpisz poprawną datę." : "Enter a valid date."}</span>}
+      {invalid && <span id={errorId} className="nb-datepicker-error" role="alert">{tCore("Enter a valid date.")}</span>}
       {open && !disabled && (
         <PopoverLayer>
           <div ref={panelRef} className={`nb-popover nb-popover-${placement} nb-datepicker-panel`} style={panelStyle}>

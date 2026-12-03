@@ -1,5 +1,19 @@
 # System aktualizacji Notible
 
+## 0.98.2
+
+Core 0.98.2 · API pluginów 1.28 · serwer MCP 1.4.0 · oficjalne pluginy: Tables 0.7.3 (parsowanie liczb). Karty NO-139, NO-140, NO-141 w jednym commicie „Notible 0.98.2”; 0.98.1 (ecd556f) zostaje osobnym commitem, bo tak poszło na R2.
+
+### Poprawki
+
+- **Menu kolumny Kanban:** w 0.98.1 menu **⋯** kolumny mogło zablokować okno (zawieszony backdrop). Menu zamyka się kliknięciem obok, Esc i **Zwiń kolumnę**; fokus wraca na przycisk.
+- **Puste statusy na Kanbanie:** kolumny bez elementów znów ukryte, widoczne podczas przeciągania; **Pokaż puste statusy** w menu widoku.
+- **Niski pasek boczny:** cała zawartość paska przewija się, gdy drzewo, widoki pluginów i widgety się nie mieszczą.
+- **Daty PL / en-GB:** 03/12/2026 czytane jako dzień/miesiąc w pl i en-GB, miesiąc/dzień w en-US.
+- **Szybkie dodawanie w kalendarzu:** Enter lub kliknięcie obok zapisuje, Esc anuluje.
+- **Liczby w Tables:** 12,5 i 1 234,5 (pl-PL) czytane poprawnie.
+- Drobne: Esc w Select nie zamyka formularza; Esc anuluje pytanie o usunięcie reguły automatyzacji; komunikat błędu daty z i18n; **Przenieś do…** odmawia przeniesienia do celu w Koszu.
+
 ## 0.98.1
 
 Core 0.98.1 · API pluginów 1.28 · serwer MCP 1.4.0 · oficjalne pluginy (etykiety po zmianie języka, drobne poprawki): Graph 0.11.8, Habits 0.9.3, Library 0.3.1, Note schemas 0.2.2, Sync 0.4.11, Sync Simple 0.5.12, Tables 0.7.2, Teams 0.1.5. Karty NO-131, NO-132, NO-134, NO-135, NO-136, NO-137 w jednym commicie.

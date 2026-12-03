@@ -1,7 +1,7 @@
 // R4 T2 (repair plan D2): which task statuses a project shows.
 //   node --experimental-strip-types scripts/task-statuses-check.mjs
 import assert from "node:assert/strict";
-import { NEW_PROJECT_PROPS, SIMPLE_TASK_STATUSES, shownStatuses, statusChoices } from "../plugins/builtin/task-statuses.ts";
+import { emptyStatusColumns, NEW_PROJECT_PROPS, SIMPLE_TASK_STATUSES, shownStatuses, statusChoices, visibleKanbanColumns } from "../plugins/builtin/task-statuses.ts";
 import { WORK_MODEL_DEFINITIONS } from "../plugins/builtin/work-models.ts";
 
 const all = WORK_MODEL_DEFINITIONS.find((model) => model.name === "task").fields.status.options;
@@ -23,5 +23,18 @@ assert.deepEqual(shownStatuses(["a", "b"], { ...NEW_PROJECT_PROPS }, "task"), ["
 assert.deepEqual(statusChoices(["todo", "done"], "triage"), ["todo", "done", "triage"]);
 assert.deepEqual(statusChoices(["todo", "done"], "Done"), ["todo", "done"]);
 assert.deepEqual(statusChoices(["todo", "done"], ""), ["todo", "done"]);
+
+const columns = ["todo", "in-progress", "blocked", "resolved", "__none__"];
+const grouped = new Map(columns.map((column) => [column, []]));
+grouped.get("in-progress").push("task");
+grouped.get("resolved").push("legacy task");
+grouped.get("__none__").push("unstatused task");
+assert.deepEqual(visibleKanbanColumns(columns, grouped, false), ["in-progress", "resolved", "__none__"]);
+assert.deepEqual(visibleKanbanColumns(columns, grouped, true), columns);
+grouped.get("in-progress").pop();
+grouped.get("blocked").push("task");
+assert.deepEqual(visibleKanbanColumns(columns, grouped, false), ["blocked", "resolved", "__none__"]);
+assert.ok(visibleKanbanColumns(columns, grouped, true).includes("in-progress"), "the next drag can return the last card");
+assert.deepEqual(emptyStatusColumns(columns.slice(0, 3), [" In-progress ", "Resolved", ""]), ["todo", "blocked"]);
 
 console.log("task-statuses-check: ok");

@@ -2,9 +2,9 @@
 //
 //   NODE_PATH="$TEMP/notible-pw/node_modules" node scripts/cdp/scenarios/r4-projects.cjs [--size 1366x768] [--theme paper|night] [--shots <dir>]
 //
-// A new project shows four statuses as board columns, empty ones too; a column's "+" fills the
+// A new project can reveal four statuses as board columns; a column's "+" fills the
 // status; quick add keeps focus and can add another; the card menu opens, renames, sets status,
-// due date and trashes; "All statuses" shows eleven; the table hides Type, edits and sorts Due by
+// due date and trashes; "Show all statuses" extends the workflow to eleven; the table hides Type, edits and sorts Due by
 // date; views are named on creation and a deleted one comes back with Undo; the calendar uses the
 // app language, adds a task in the day and moves one by dragging; Manual order puts new work last;
 // Properties offers the project's statuses and says what goes in Assignee; Modules turns on
@@ -57,7 +57,10 @@ const tag = `${SIZE}-${THEME}`;
     await board().waitFor({ timeout: 20000 });
     await page.waitForTimeout(600);
 
-    // T1/T2: four columns, empty ones too, one width.
+    // T1/T2: a fresh board hides empty statuses until requested.
+    check(await board().locator("[data-kanban-col]").count() === 0, "an empty board hides its empty statuses");
+    await page.getByRole("button", { name: "More actions", exact: true }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Show 4 empty statuses" }).click();
     const cols = await page.evaluate(() => [...document.querySelectorAll(".plugin-view-kanban-col")].map((col) => ({ id: col.dataset.kanbanCol, name: col.querySelector(".plugin-view-kanban-head span")?.textContent, width: Math.round(col.getBoundingClientRect().width) })));
     check(cols.map((col) => col.id).join(",") === "todo,in-progress,blocked,done" && cols[0].name === "To do", `a new project's board shows To do / In progress / Blocked / Done (${cols.map((col) => col.name).join(", ")})`);
     check(new Set(cols.map((col) => col.width)).size === 1, `the columns are one width (${[...new Set(cols.map((col) => col.width))].join(", ")} px)`);
@@ -132,7 +135,7 @@ const tag = `${SIZE}-${THEME}`;
     check(await page.locator(".plugin-view-kanban-col").count() === 4, "Show primary statuses returns to four columns");
     await shot("board");
 
-    // An older project (no statusSet) still exposes all its workflow columns.
+    // An older project (no statusSet) still offers the full workflow on demand.
     await page.evaluate(async () => {
       const invoke = window.__TAURI_INTERNALS__.invoke;
       const doc = JSON.stringify({ type: "doc", content: [{ type: "paragraph" }] });
@@ -144,6 +147,9 @@ const tag = `${SIZE}-${THEME}`;
     await page.locator(".core-object-row", { hasText: "Older project" }).click();
     await board().waitFor({ timeout: 20000 });
     await page.waitForTimeout(800);
+    check(await board().locator("[data-kanban-col]").count() === 1, "an older project initially shows only Done");
+    await page.getByRole("button", { name: "More actions", exact: true }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Show 10 empty statuses" }).click();
     const legacy = await page.evaluate(() => {
       const cards = [...document.querySelectorAll(".plugin-view-kanban-card")];
       const visible = cards.filter((card) => { const r = card.getBoundingClientRect(); return r.right <= innerWidth && r.left >= 0; });
@@ -218,6 +224,19 @@ const tag = `${SIZE}-${THEME}`;
     await page.waitForTimeout(900);
     const chip = page.locator(`[data-cal-day="${day(15)}"] .plugin-view-cal-chip`, { hasText: "Call the vendor" });
     check(await chip.count() === 1, "double-clicking a day adds a task right there");
+    const quickAdd = page.locator(".plugin-view-cal-new");
+    const blurDay = page.locator(`[data-cal-day="${day(17)}"]`);
+    await blurDay.locator(".plugin-view-cal-daynum").dblclick();
+    await quickAdd.fill("  Save this on blur  ");
+    await page.locator(".plugin-view-cal-head strong").click();
+    const blurChip = blurDay.locator(".plugin-view-cal-chip", { hasText: "Save this on blur" });
+    await blurChip.waitFor();
+    check(await blurChip.count() === 1, "a calendar title is trimmed and saved once on outside click");
+    await blurDay.locator(".plugin-view-cal-daynum").dblclick();
+    await quickAdd.fill("Discard this title");
+    await quickAdd.press("Escape");
+    await quickAdd.waitFor({ state: "detached" });
+    check(await blurDay.locator(".plugin-view-cal-chip", { hasText: "Discard this title" }).count() === 0, "Escape discards the quick-add title");
     const from = await chip.boundingBox();
     const to = await page.locator(`[data-cal-day="${day(16)}"]`).boundingBox();
     await page.mouse.move(from.x + 10, from.y + from.height / 2);

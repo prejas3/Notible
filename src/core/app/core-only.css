@@ -917,7 +917,7 @@ body { min-width: 0; }
   -webkit-backdrop-filter: var(--notible-sidebar-filter, none);
   backdrop-filter: var(--notible-sidebar-filter, none);
 }
-.core-sidebar-content { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; gap: inherit; overflow: clip; }
+.core-sidebar-content { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; gap: inherit; overflow-y: auto; scrollbar-width: none; }
 .core-brand { padding: 0 10px; }
 .core-brand-text { font-size: 23px; }
 .core-sidebar-actions { flex-wrap: nowrap; gap: 6px; padding: 0 4px; }
@@ -1052,17 +1052,13 @@ body { min-width: 0; }
   background: transparent;
 }
 .core-sidebar-notes .core-list-heading { padding: 9px 8px 4px; }
-/* CCS/1 RULE:reserve a scrollport for navigation even with all plugin slots filled. */
 .core-sidebar-notes .core-search,
 .core-sidebar-notes .core-search-filters { flex: none; }
 .core-sidebar-note-scroll { flex: 1; min-block-size: 0; overflow-y: auto; contain: size; padding: 0 2px; }
-/* CCS/1 RULE:SIDEBAR-TREE-FLOOR (NO-137) The tree keeps about six rows on a short
-   window; the plugin view list gives way first and scrolls in its own box above it.
-   The notes section must not shrink below the tree's floor (min 0 let the tree
-   overflow onto Sidebar widgets). */
+/* CCS/1 RULE:keep the tree floor on short windows | Sidebar content scrolls
+   when navigation and widgets need more space | one visible scrollbar per row. */
 .core-sidebar-notes { min-block-size: auto; }
 .core-sidebar-tree-scroll { min-block-size: min(216px, 28dvh); }
-.core-sidebar-content > .core-nav { flex: 0 1 auto; min-block-size: 72px; max-block-size: 42%; overflow-y: auto; }
 .core-sidebar-note-scroll .core-object-row:focus-visible strong {
   white-space: normal;
   overflow-wrap: anywhere;
@@ -1098,7 +1094,6 @@ body { min-width: 0; }
 .core-sidebar-widgets-toggle:hover { background: var(--core-hover); }
 .core-sidebar-widgets-toggle:focus-visible { outline: 2px solid var(--core-accent); outline-offset: -2px; }
 .core-sidebar-widgets-toggle .is-expanded { transform: rotate(90deg); }
-.core-sidebar-widget-content { max-block-size: 16dvh; overflow-y: auto; contain: paint; }
 .core-sidebar-widget-content .core-plugin-mount { flex: none; }
 .core-sidebar-utilities { flex: none; display: grid; gap: 2px; }
 @media (max-height: 800px) {
