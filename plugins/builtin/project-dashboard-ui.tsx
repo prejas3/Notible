@@ -870,6 +870,10 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
     if (propertyFilterKey && propertyFilterValue && String(props[propertyFilterKey] ?? "") !== propertyFilterValue) return false;
     return true;
   });
+  const boardWork = filteredWork.filter((item) => schemaField(types, item.type, "status"));
+  const boardStatuses = boardWork.some((item) => item.type === "issue")
+    ? [...new Set([...statusOptions, ...selectOptions(types, "issue", "status")])]
+    : statusOptions;
 
   async function updateProp(id: string, key: string, value: string) {
     return updateProps(id, { [key]: value });
@@ -987,7 +991,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
 
   async function createTask(status?: string, type = "task") {
     try {
-      const selectedStatus = status === undefined ? defaultStatus(types, type) : statusForType(types, type, status);
+      const selectedStatus = status === undefined ? defaultStatus(types, type, projectProps) : statusForType(types, type, status);
       if (status !== undefined && selectedStatus === undefined) return;
       await context.data.objects.create({ type, title: t(type === "issue" ? "New issue" : "New task"), parentId: containerId, props: JSON.stringify({ status: selectedStatus, priority: "none" }) });
       await refresh();
@@ -1141,7 +1145,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
         {propertyFilterKey && <label className="pd-filter">{t("Value")}<Select value={propertyFilterValue} ariaLabel={t("Value")} placeholder={t("Any")} onChange={(next) => setPropertyFilterValue(next)} options={propertyValueOptions.map((value) => ({ value, label: value }))} /></label>}
       </div>
       <div className="pd-kanban-scroll">
-        <ViewContent layout="kanban" objects={filteredWork.filter((item) => schemaField(types, item.type, "status"))} types={types} statusOptions={[...new Set([...statusOptions, ...selectOptions(types, "issue", "status")])]} priorityOptions={priorityOptions.length > 0 ? priorityOptions : ["low", "medium", "high"]} onOpenObject={(id) => void host?.openObject(id)} onUpdateProp={(id, key, value) => void updateProp(id, key, value)} onCreate={(_type, _date, status) => void createTask(status, status && statusForType(types, "task", status) === undefined ? "issue" : "task")} />
+        <ViewContent layout="kanban" objects={boardWork} types={types} statusOptions={boardStatuses} priorityOptions={priorityOptions.length > 0 ? priorityOptions : ["low", "medium", "high"]} onOpenObject={(id) => void host?.openObject(id)} onUpdateProp={(id, key, value) => void updateProp(id, key, value)} onCreate={(_type, _date, status) => void createTask(status, status && statusForType(types, "task", status) === undefined ? "issue" : "task")} />
       </div>
     </div>}
 

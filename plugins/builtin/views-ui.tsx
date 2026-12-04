@@ -1160,7 +1160,7 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
       ? pickableTypes.find(({ name }) => statusForType(types, name, column) !== undefined)?.name ?? defaultType
       : defaultType;
     setNewType(type);
-    setNewStatus((defaults.status === undefined ? undefined : statusForType(types, type, defaults.status)) ?? defaultStatus(types, type) ?? "");
+    setNewStatus((defaults.status === undefined ? undefined : statusForType(types, type, defaults.status)) ?? defaultStatus(types, type, containerProps) ?? "");
     setNewPriority(defaults.priority ?? "");
     setNewDue(defaults.due ?? "");
     setNewTitle("");
@@ -1300,7 +1300,7 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
     const type = defaultType;
     try {
       const requestedStatus = fields.status ?? queryDefaults.status;
-      const status = (requestedStatus === undefined ? undefined : statusForType(types, type, requestedStatus)) ?? defaultStatus(types, type);
+      const status = (requestedStatus === undefined ? undefined : statusForType(types, type, requestedStatus)) ?? defaultStatus(types, type, containerProps);
       const priority = queryDefaults.priority ?? "";
       await context.data.objects.create({ type, title, content: JSON.stringify({ type: "doc", content: [{ type: "paragraph" }] }), parentId: container.id, props: JSON.stringify({ priority, ...fields, status }) });
       await refreshRecords();
@@ -1465,7 +1465,7 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
       {detailsOpen && <div className="plugin-view-create-details">
         {pickableTypes.length > 1 && <label>{t("Type")} <Select ariaLabel={t("Type")} value={newType} onChange={(next) => {
           setNewType(next);
-          setNewStatus(defaultStatus(types, next) ?? "");
+          setNewStatus(defaultStatus(types, next, containerProps) ?? "");
           setNewPriority("");
         }} options={pickableTypes.map((type) => ({ value: type.name, label: t(labelOf(type.name)) }))} /></label>}
         {statuses.length > 0 && <label>{t("Status")} <Select ariaLabel={t("Status")} value={newStatus} onChange={setNewStatus} options={[{ value: "", label: t("No status") }, ...statuses.map((value) => ({ value, label: t(labelOf(value)) }))]} /></label>}

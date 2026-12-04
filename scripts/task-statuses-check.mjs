@@ -1,7 +1,7 @@
 // R4 T2 (repair plan D2): which task statuses a project shows.
 //   node --experimental-strip-types scripts/task-statuses-check.mjs
 import assert from "node:assert/strict";
-import { emptyStatusColumns, isClosedStatus, NEW_PROJECT_PROPS, schemaField, SIMPLE_TASK_STATUSES, shownStatuses, statusChoices, statusForType, visibleKanbanColumns } from "../plugins/builtin/task-statuses.ts";
+import { defaultStatus, emptyStatusColumns, isClosedStatus, NEW_PROJECT_PROPS, schemaField, SIMPLE_TASK_STATUSES, shownStatuses, statusChoices, statusForType, visibleKanbanColumns } from "../plugins/builtin/task-statuses.ts";
 import { WORK_MODEL_DEFINITIONS } from "../plugins/builtin/work-models.ts";
 
 for (const status of ["done", "completed", "complete", "closed", "resolved", "cancelled", "canceled", "archived", "released", "merged"]) {
@@ -24,6 +24,11 @@ assert.deepEqual(shownStatuses(all, { statusSet: "all" }, "task"), all);
 const issue = WORK_MODEL_DEFINITIONS.find((model) => model.name === "issue").fields.status.options;
 const types = WORK_MODEL_DEFINITIONS.map(({ name, fields }) => ({ name, schema: JSON.stringify({ fields }) }));
 types.push({ name: "note", schema: "{}" });
+types.push({ name: "custom", schema: '{"fields":{"status":{"type":"text"}}}' });
+assert.equal(defaultStatus(types, "task", NEW_PROJECT_PROPS), "todo");
+assert.equal(defaultStatus(types, "task"), "triage");
+assert.equal(defaultStatus(types, "issue", NEW_PROJECT_PROPS), "triage");
+assert.equal(statusForType(types, "custom", "  Waiting for input  "), "Waiting for input");
 assert.equal(Boolean(schemaField(types, "note", "status")), false);
 assert.equal(statusForType(types, "note", "done"), undefined);
 assert.equal(statusForType(types, "issue", "todo"), undefined);

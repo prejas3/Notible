@@ -121,7 +121,15 @@ function parseWorkRecordInput(input: unknown): { title?: string; parentId?: stri
 async function createWorkRecord(context: PluginContext, type: "project" | "task" | "issue", input?: unknown) {
   const parsed = parseWorkRecordInput(input);
   const title = parsed.title ?? (type === "project" ? "New project" : `New ${type}`);
-  const props: Record<string, unknown> = { status: defaultStatus(await context.data.types.list(), type), priority: "none" };
+  const [types, parent] = await Promise.all([
+    context.data.types.list(),
+    type === "task" && parsed.parentId ? context.data.objects.get(parsed.parentId) : null,
+  ]);
+  let containerProps: Record<string, unknown> | undefined;
+  if (parent) {
+    try { containerProps = JSON.parse(parent.props); } catch { /* Missing or malformed container props use the full status set. */ }
+  }
+  const props: Record<string, unknown> = { status: defaultStatus(types, type, containerProps), priority: "none" };
   if (type === "project") Object.assign(props, NEW_PROJECT_PROPS);
   if (type === "project" && parsed.modules) props._modules = parsed.modules;
   return context.data.objects.create({

@@ -32,6 +32,12 @@ async function run() {
           type: "task", title, content, props: JSON.stringify({ status }), parentId: project.id,
         });
       }
+      const simple = await invoke("create_object", {
+        type: "project", title: "Simple status project", content, props: '{"statusSet":"simple"}', parentId: null,
+      });
+      await invoke("create_object", {
+        type: "note", title: "Plain note", content, props: "{}", parentId: simple.id,
+      });
     });
     await page.reload();
     await ready.waitFor();
@@ -110,6 +116,25 @@ async function run() {
     await more.click();
     await page.getByRole("menuitemcheckbox", { name: "Hide empty statuses" }).click();
     assert.equal(await columns.count(), 5, "the populated To do column stays visible");
+    await page.locator(".core-object-row", { hasText: "Simple status project" }).click();
+    await page.getByRole("button", { name: "+ New task", exact: true }).click();
+    const newTaskForm = page.locator(".plugin-view-create-form");
+    await newTaskForm.getByRole("textbox", { name: "Title" }).fill("Simple task");
+    await newTaskForm.getByRole("button", { name: "Add", exact: true }).click();
+    const simpleCard = card("todo", "Simple task");
+    await simpleCard.waitFor();
+    assert.equal(await board.getByText("Plain note", { exact: true }).count(), 0);
+    const box = await simpleCard.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    try {
+      await page.mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2);
+      await board.locator(".plugin-view-kanban-ghost").waitFor();
+      assert.deepEqual(await columns.evaluateAll((items) => items.map((item) => item.dataset.kanbanCol)), ["todo", "in-progress", "blocked", "done"]);
+      if (process.env.KANBAN_SHOT) await page.screenshot({ path: process.env.KANBAN_SHOT });
+    } finally {
+      await page.mouse.up();
+    }
     assert.deepEqual(errors, [], "the scenario produces no uncaught application errors");
     console.log(`PASS ${name}: column menus, collapse/expand, last-card round trip, status count, and column quick add`);
   } catch (error) {

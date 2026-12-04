@@ -11,7 +11,7 @@ function scenario() {
   ]);
   const records = [];
   const data = {
-    objects: { get: async () => null, create: async (input) => { const object = { id: `object-${records.length + 1}`, ...input, props: input.props ?? "{}", created_at: 1, updated_at: 1, archived_at: null, trashed_at: null }; records.push(object); return object; }, update: async () => null, trash: async () => null, query: async () => [] },
+    objects: { get: async (id) => records.find((record) => record.id === id) ?? null, create: async (input) => { const object = { id: `object-${records.length + 1}`, ...input, props: input.props ?? "{}", created_at: 1, updated_at: 1, archived_at: null, trashed_at: null }; records.push(object); return object; }, update: async () => null, trash: async () => null, query: async () => [] },
     relations: { list: async () => [], create: async () => ({ from_id: "a", to_id: "b", kind: "related" }), delete: async () => true },
     types: {
       list: async () => [...types.values()],
@@ -60,6 +60,8 @@ assert.equal(project.title, "Launch project");
 assert.equal(state.records.length, 1);
 const createIssue = snapshot[0].commands.find((candidate) => candidate.id === "create-issue");
 assert.equal(JSON.parse((await createIssue.execute("New bug")).props).status, "triage");
+const createTask = snapshot[0].commands.find((candidate) => candidate.id === "create-task");
+assert.equal(JSON.parse((await createTask.execute({ title: "Simple task", parentId: project.id })).props).status, "todo");
 // create-project forwards a _modules list into the new project's props.
 const withModules = await createProject.execute({ title: "Scoped", modules: ["notible.views:tasks", "notible.planning:finance"] });
 assert.equal(withModules.type, "project");

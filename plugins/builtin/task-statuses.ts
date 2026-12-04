@@ -36,14 +36,17 @@ export function selectOptions(types: PluginType[], typeName: string, field: stri
   return Array.isArray(options) ? options.filter((value): value is string => typeof value === "string") : [];
 }
 
-export function defaultStatus(types: PluginType[], typeName: string): string | undefined {
-  return selectOptions(types, typeName, "status").find((status) => status.trim() && !isClosedStatus(status));
+export function defaultStatus(types: PluginType[], typeName: string, containerProps?: Record<string, unknown>): string | undefined {
+  return shownStatuses(selectOptions(types, typeName, "status"), containerProps, typeName)
+    .find((status) => status.trim() && !isClosedStatus(status));
 }
 
 export function statusForType(types: PluginType[], typeName: string, value: string): string | undefined {
-  if (!schemaField(types, typeName, "status")) return undefined;
-  if (!value) return "";
-  return selectOptions(types, typeName, "status").find((option) => option.toLowerCase() === value.toLowerCase());
+  const field = schemaField(types, typeName, "status");
+  if (!field) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || !Array.isArray(field.options)) return trimmed;
+  return selectOptions(types, typeName, "status").find((option) => option.toLowerCase() === trimmed.toLowerCase());
 }
 
 export function isSimpleStatusSet(containerProps: Record<string, unknown> | undefined): boolean {
