@@ -1338,6 +1338,8 @@ const MIGRATIONS: &[Migration] = &[
       WHERE name = 'task' AND json_valid(schema)
         AND NOT EXISTS (SELECT 1 FROM json_each(schema, '$.fields.status.options') WHERE lower(value) = 'merged');
     "#),
+    // 037 - remember which source bytes produced a shell import.
+    Migration::Sql("ALTER TABLE markdown_open_imports ADD COLUMN source_hash TEXT;"),
 ];
 
 /// Migration 029, idempotent (see its entry in MIGRATIONS).

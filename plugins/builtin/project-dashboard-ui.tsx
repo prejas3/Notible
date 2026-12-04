@@ -522,7 +522,7 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
       <button type="button" className="pd-gantt-nav-btn" aria-label={t("Next month")} onClick={() => navigateWindow(1)}><ChevronRight size={14} /></button>
       <button type="button" onClick={jumpToToday}>{t("Today")}</button>
       <span className="pd-gantt-zoom-label">{t("Zoom")}</span>
-      {(["day", "week", "month"] as GanttZoom[]).map((option) => <button type="button" key={option} className={zoom === option ? "active" : ""} onClick={() => setZoom(option)}>{labelOf(option)}</button>)}
+      {(["day", "week", "month"] as GanttZoom[]).map((option) => <button type="button" key={option} className={zoom === option ? "active" : ""} onClick={() => setZoom(option)}>{t(labelOf(option))}</button>)}
       <span className="pd-gantt-zoom-hint">{ZOOM_UNIT_LABEL[zoom]}</span>
       <Select
         ariaLabel={t("Dependencies")}
@@ -573,7 +573,7 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
           onContextMenu={(event) => { event.preventDefault(); setMenuPos(null); setMenu({ itemId: item.id, x: event.clientX, y: event.clientY }); }}
         >
           <span className="pd-gantt-reorder-handle" aria-hidden="true" title={t("Drag to reorder")}>⠿</span>
-          <span className="pd-gantt-label" title={item.title || t("Untitled")}><strong>{item.title || "Untitled"}</strong><em className={`pd-gantt-kind pd-gantt-kind-${item.type}`}>{labelOf(item.type)}</em>{status && <em className="pd-gantt-status">{labelOf(status)}</em>}</span>
+          <span className="pd-gantt-label" title={item.title || t("Untitled")}><strong>{item.title || "Untitled"}</strong><em className={`pd-gantt-kind pd-gantt-kind-${item.type}`}>{t(labelOf(item.type))}</em>{status && <em className="pd-gantt-status">{t(labelOf(status))}</em>}</span>
           <div className="pd-gantt-track">
             {/* Milestones are a point in time, not a duration — the industry-
                 standard shape for that is a diamond, not a bar. Cycles and

@@ -211,6 +211,10 @@ fn parse_import(raw: &str, fallback_title: String) -> MarkdownImport {
 }
 
 pub fn read_note(path: &Path) -> Result<MarkdownImport, ReadError> {
+    Ok(parse_file(path, &read_source(path)?))
+}
+
+fn read_source(path: &Path) -> Result<String, ReadError> {
     let meta = path.metadata().map_err(crate::err_to_string)?;
     if !meta.is_file() {
         return Err(ReadError::Other("not a regular file".into()));
@@ -227,17 +231,20 @@ pub fn read_note(path: &Path) -> Result<MarkdownImport, ReadError> {
     if raw.len() as u64 > MAX_BYTES {
         return Err(ReadError::TooLarge);
     }
-    let raw = String::from_utf8(raw).map_err(|_| ReadError::InvalidUtf8)?;
-    Ok(parse_import(
-        &raw,
+    String::from_utf8(raw).map_err(|_| ReadError::InvalidUtf8)
+}
+
+fn parse_file(path: &Path, raw: &str) -> MarkdownImport {
+    parse_import(
+        raw,
         path.file_stem()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned(),
-    ))
+    )
 }
 
-fn open_note(conn: &mut Connection, path: &Path) -> Result<db::Object, ReadError> {
+fn open_note(conn: &mut Connection, path: &Path) -> Result<(db::Object, SourceStatus), ReadError> {
     let resolved = path.canonicalize().map_err(crate::err_to_string)?;
     #[cfg(windows)]
     if !is_filesystem_path(&resolved) {
@@ -246,28 +253,35 @@ fn open_note(conn: &mut Connection, path: &Path) -> Result<db::Object, ReadError
     if !is_markdown(path) || !is_markdown(&resolved) {
         return Err(ReadError::Other("only Markdown files can be opened".into()));
     }
-    let imported = read_note(&resolved)?;
+    let raw = read_source(&resolved)?;
+    let source_hash = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(raw.as_bytes()));
     // CCS/1 RULE:canonical path -> one live note in this workspace | SEC:source path stays local
     let path_key = format!(
         "{:x}",
         <sha2::Sha256 as sha2::Digest>::digest(resolved.as_os_str().as_encoded_bytes())
     );
     let tx = conn.transaction().map_err(crate::err_to_string)?;
-    let existing: Option<String> = tx
+    let existing: Option<(String, Option<String>)> = tx
         .query_row(
-            "SELECT note_id FROM markdown_open_imports WHERE path_key = ?1",
+            "SELECT note_id, source_hash FROM markdown_open_imports WHERE path_key = ?1",
             [&path_key],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
         .map_err(crate::err_to_string)?;
-    if let Some(id) = existing {
+    if let Some((id, previous_hash)) = existing {
         if let Some(note) = db::get_object(&tx, &id).map_err(crate::err_to_string)? {
             if note.trashed_at.is_none() && note.archived_at.is_none() {
-                return Ok(note);
+                let source = match previous_hash {
+                    Some(hash) if hash == source_hash => SourceStatus::Current,
+                    Some(_) => SourceStatus::Changed,
+                    None => SourceStatus::Unknown,
+                };
+                return Ok((note, source));
             }
         }
     }
+    let imported = parse_file(&resolved, &raw);
     let props = imported
         .validated_props(&tx)
         .map_err(crate::err_to_string)?;
@@ -281,12 +295,20 @@ fn open_note(conn: &mut Connection, path: &Path) -> Result<db::Object, ReadError
     )
     .map_err(crate::err_to_string)?;
     tx.execute(
-        "INSERT OR REPLACE INTO markdown_open_imports (path_key, note_id) VALUES (?1, ?2)",
-        params![path_key, note.id],
+        "INSERT OR REPLACE INTO markdown_open_imports (path_key, note_id, source_hash) VALUES (?1, ?2, ?3)",
+        params![path_key, note.id, source_hash],
     )
     .map_err(crate::err_to_string)?;
     tx.commit().map_err(crate::err_to_string)?;
-    Ok(note)
+    Ok((note, SourceStatus::Current))
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceStatus {
+    Current,
+    Changed,
+    Unknown,
 }
 
 #[derive(Serialize)]
@@ -300,7 +322,7 @@ pub enum FailureReason {
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum OpenResult {
-    Opened { note: db::Object },
+    Opened { note: db::Object, source: SourceStatus },
     Failed { name: String, reason: FailureReason },
 }
 
@@ -327,7 +349,7 @@ pub fn drain_markdown_opens(
     paths
         .into_iter()
         .map(|path| match open_note(&mut conn, &path) {
-            Ok(note) => OpenResult::Opened { note },
+            Ok((note, source)) => OpenResult::Opened { note, source },
             Err(error) => OpenResult::Failed {
                 name: path
                     .file_name()
@@ -448,14 +470,19 @@ mod tests {
         let file = dir.join("Notatka Ł.MARKDOWN");
         std::fs::write(&file, "# Original\n\nBody").unwrap();
         let mut conn = db::open_in_memory().unwrap();
-        let note = open_note(&mut conn, &file).unwrap();
+        let (note, source) = open_note(&mut conn, &file).unwrap();
+        assert_eq!(source, SourceStatus::Current);
+        assert_eq!(open_note(&mut conn, &file).unwrap().1, SourceStatus::Current);
         assert_eq!(note.title, "Original");
         assert!(note.content.contains("Body"));
         let alias = dir.join(".").join(file.file_name().unwrap());
         std::fs::write(&file, "# Changed").unwrap();
-        let reopened = open_note(&mut conn, &alias).unwrap();
+        let (reopened, source) = open_note(&mut conn, &alias).unwrap();
+        assert_eq!(source, SourceStatus::Changed);
         assert_eq!(note.id, reopened.id);
         assert_eq!(reopened.title, "Original");
+        conn.execute("UPDATE markdown_open_imports SET source_hash = NULL", []).unwrap();
+        assert_eq!(open_note(&mut conn, &file).unwrap().1, SourceStatus::Unknown);
         let unsupported = dir.join("other.txt");
         std::fs::write(&unsupported, "not Markdown").unwrap();
         assert!(open_note(&mut conn, &unsupported).is_err());

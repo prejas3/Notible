@@ -160,7 +160,7 @@ import "./midnight-theme.css";
  */
 type CorePluginViewSection = `plugin-view:${string}`;
 type MarkdownOpenResult =
-  | { status: "opened"; note: PluginObject }
+  | { status: "opened"; note: PluginObject; source: "current" | "changed" | "unknown" }
   | { status: "failed"; name: string; reason: "too_large" | "invalid_utf8" | "other" };
 type CoreSection = "notes" | "settings" | "help" | "sync-conflicts" | CorePluginViewSection;
 
@@ -2172,6 +2172,11 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       }
       const { note } = result;
       triedFavouriteRef.current = true;
+      if (result.source === "changed") {
+        showNotice(tCore("This Markdown file changed since it was imported. Use Import Markdown to bring in the latest version."));
+      } else if (result.source === "unknown") {
+        showNotice(tCore("This Markdown file was imported earlier. Use Import Markdown if you need the latest version."));
+      }
       if (selectedIdRef.current !== note.id) {
         setObjects((current) => [note, ...current.filter((item) => item.id !== note.id)]);
         setAllObjects((current) => [note, ...current.filter((item) => item.id !== note.id)]);

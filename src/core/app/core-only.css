@@ -917,7 +917,7 @@ body { min-width: 0; }
   -webkit-backdrop-filter: var(--notible-sidebar-filter, none);
   backdrop-filter: var(--notible-sidebar-filter, none);
 }
-.core-sidebar-content { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; gap: inherit; overflow-y: auto; scrollbar-width: none; }
+.core-sidebar-content { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; gap: inherit; overflow-y: auto; scrollbar-width: thin; }
 .core-brand { padding: 0 10px; }
 .core-brand-text { font-size: 23px; }
 .core-sidebar-actions { flex-wrap: nowrap; gap: 6px; padding: 0 4px; }

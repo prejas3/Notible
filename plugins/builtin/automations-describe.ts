@@ -70,6 +70,7 @@ function describeAction(a: PluginAutomationAction, d: DescribeContext): string {
 
 /** "When Due arrives or has passed, only if Status is Pending: set Status to closed." */
 export function describeRule(rule: PluginAutomationRule, d: DescribeContext): string {
+  if (rule.actions.length === 0) return d.t("Add an action to complete this rule.");
   const filter = rule.conditions ? describeQuery(rule.conditions, d) : "";
   const then = rule.actions.map((action) => describeAction(action, d)).join(", ");
   const when = describeTrigger(rule.trigger, d);
