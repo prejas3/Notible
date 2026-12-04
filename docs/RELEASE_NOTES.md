@@ -4,8 +4,14 @@
 
 Core 0.99.0 · plugin API 1.29.
 
-- **New notes in projects:** the project toolbar's **New note** button has been removed. Use `Ctrl+N` in the open project or its folder, the sidebar **+** menu, or **New inside…** in the sidebar row menu.
+- **New notes:** the project toolbar's **New note** button has been removed. Use `Ctrl+N` to create a note in the open folder or project, or beside the open note in its nearest container. With no container in context, it creates a top-level note. The sidebar **+** and **New inside…** menus also create notes.
+- **Safer imports:** imports match only active items of the same type. A match by title stays inside the destination, so an item with the same title elsewhere is safe.
+- **Closed statuses:** saved views, dashboards, and automations agree on what counts as closed, including **Merged**. Closed items stay out of overdue views, open-work counts, and deadline reminders.
 - **Recurring work and cycles:** archived, released, merged, canceled, and complete items stay out of the next cycle. Canceling or archiving a recurring task ends the series without creating another occurrence.
+- **Status boards:** notes stay off status boards. New tasks use the project's first open status, and changing an item's type clears fields the new type doesn't support.
+- **Unfinished in notes:** the dashboard counts unchecked boxes from open items. **Show all** expands the list, and **Ignore** and **Restore ignored** control which sources appear.
+- **MCP edits:** Notible runs the edits through its backend so recurring tasks and automations respond. Edits queue while the app is closed, invalid statuses are rejected, and notes can be created inside folders and workspaces.
+- **Markdown and dashboards:** Markdown round trips keep checkbox state, status, due date, and priority. The Projects panel counts open work without due dates, project dashboards include work in subfolders, and **Recently changed** shows items in edit order.
 
 ## 0.98.2
 

@@ -120,7 +120,7 @@ import { CoreSwitch } from "./CoreSwitch.tsx";
 import { McpCleanupPanel, listHeldIds, useMcpCleanupHeartbeat } from "./McpCleanupPanel.tsx";
 import { settleDrafts } from "./settleDrafts.ts";
 import { documentFromText, textFromDocument } from "./coreDocument.ts";
-import { objectToMarkdown, parseMarkdownTransfer } from "./coreMarkdownTransfer.ts";
+import { objectToMarkdown, parseMarkdownTransfer, validateMarkdownWorkProps } from "./coreMarkdownTransfer.ts";
 import { GrantedFolderSettings, PluginHotkeySettings } from "./CoreSettingsPanels.tsx";
 import { mediaSharingStatus, saveMedia, setMediaSharing, setTrayTexts, setUiLanguage, setBeforeExit, quitApp, watchExternalChanges } from "../data/core-data-api.ts";
 import { collapseMediaReference } from "./mediaRef.ts";
@@ -1211,9 +1211,10 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     return path;
   }, [allObjects, objects, selected]);
   const shortcutNoteParent = useRef<string | undefined>(undefined);
-  const openProject = selected?.type === "project" ? selected : selectedPath.filter((item) => item.type === "project").pop();
-  shortcutNoteParent.current = section === "notes" && openProject
-    ? (selected?.type === "folder" ? selected.id : openProject.id)
+  const nearestContainer = selected && containerTypes.has(selected.type) ? selected
+    : selectedPath.filter((item) => containerTypes.has(item.type)).pop();
+  shortcutNoteParent.current = section === "notes" && selected
+    ? nearestContainer?.id
     : undefined;
   // Auto mode reveals the open item (N11); Manual keeps the user's tree.
   useEffect(() => {
@@ -2405,7 +2406,8 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     setBusy(true);
     try {
       const { type, title, body, props } = parseMarkdownTransfer(await file.text(), file.name.replace(/\.(?:md|markdown|mdx)$/iu, ""));
-      const object = await coreDataApi.objects.create({ type, title, props: JSON.stringify(props) });
+      const schema = type === "note" ? undefined : (await coreDataApi.types.list()).find((entry) => entry.name === type)?.schema;
+      const object = await coreDataApi.objects.create({ type, title, props: JSON.stringify(validateMarkdownWorkProps(props, schema)) });
       const updated = await coreDataApi.objects.update(object.id, { content: documentFromText(body) }, object.updated_at);
       setObjects((current) => [updated, ...current.filter((item) => item.id !== updated.id)]);
       setAllObjects((current) => [updated, ...current.filter((item) => item.id !== updated.id)]);
@@ -3623,7 +3625,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                 <button type="button" className="core-icon-action core-action-tooltip" onClick={() => void removeNote()} aria-label={t("Move to trash")}><Trash2 size={15} /></button>
                 <PluginSlot name="editor.toolbar" objectId={selected?.id} inline />{focusModeAvailable && <button type="button" className="core-icon-action core-action-tooltip core-focus-keep" onClick={toggleFocusMode} aria-label={t(focusMode ? "Exit focus mode" : "Focus mode")}>{focusMode ? <Maximize2 size={15} /> : <Minimize2 size={15} />}</button>}</div></div>
               <div className="core-object-kind-banner"><strong>{objectTypeLabel(selected)}</strong></div>
-              <textarea className="core-title-input" rows={1} spellCheck={false} value={title} placeholder={t("Untitled note")} onKeyDown={(event) => { if (event.nativeEvent.isComposing) return; if (event.key === "Escape" && untouchedBlankNote()) { event.preventDefault(); discardBlankNote(); } else if (event.key === "Enter") { event.preventDefault(); enterBodyFromTitle(event.currentTarget); } }} onChange={(event) => applyTitle(event.target.value)} aria-label={t("Note title")} />
+              <textarea className="core-title-input" rows={1} spellCheck={false} value={title} placeholder={selected.type === "project" ? t("Untitled project") : selected.type === "note" ? t("Untitled note") : t("Untitled")} onKeyDown={(event) => { if (event.nativeEvent.isComposing) return; if (event.key === "Escape" && untouchedBlankNote()) { event.preventDefault(); discardBlankNote(); } else if (event.key === "Enter") { event.preventDefault(); enterBodyFromTitle(event.currentTarget); } }} onChange={(event) => applyTitle(event.target.value)} aria-label={t("Note title")} />
               {/* Static breadcrumb text, not part of the note body. Clicking in the
                   gap right below the title (between it and the first block, e.g.
                   an image) used to land the browser's plain-text selection here

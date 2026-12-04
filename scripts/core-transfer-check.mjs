@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { collectObjectTree, exportObjectTreeJson, importObjectTreeJson } from "../src/core/app/coreTransfer.ts";
-import { objectToMarkdown, parseMarkdownTransfer } from "../src/core/app/coreMarkdownTransfer.ts";
+import { objectToMarkdown, parseMarkdownTransfer, validateMarkdownWorkProps } from "../src/core/app/coreMarkdownTransfer.ts";
 
 const objects = [
   { id: "p", title: "Projekt", type: "project", parent_id: null, props: "{}", content: "" },
@@ -63,5 +63,8 @@ assert.deepEqual(parseMarkdownTransfer("# Note\n\n- [ ] Keep this", "file"), {
   type: "note", title: "Note", body: "- [ ] Keep this", props: {},
 });
 assert.equal(parseMarkdownTransfer("---\nlayout: default\n---\n# External", "file").body, "---\nlayout: default\n---\n# External");
+const schema = JSON.stringify({ fields: { status: { options: ["merged"] }, priority: { options: ["high"] } } });
+assert.deepEqual(validateMarkdownWorkProps({ status: " MERGED ", priority: "unknown", due: "2026-12-05" }, schema), { status: "merged", due: "2026-12-05" });
+assert.deepEqual(validateMarkdownWorkProps({ status: "alien", priority: " HIGH " }, schema), { priority: "high" });
 
 console.log("core-transfer-check: ok (tree order, re-parenting, legacy format, malformed input rejected)");

@@ -10,7 +10,7 @@ Notible is a notes app that keeps your work on your own computer. It starts as a
 
 Press **+** at the top of the sidebar and choose **New note**, or press `Ctrl+N`. Type a title, then write underneath it. Notible saves as you type; there is no Save button.
 
-When a project or one of its items is open, `Ctrl+N` creates the note in that project. When you open a folder within the project, it creates the note in that folder.
+`Ctrl+N` creates the note inside the open folder, project, or workspace. When a note or task is open, it uses the closest container holding that item. It creates a top-level note when there is no container in context.
 
 ## The + menu
 

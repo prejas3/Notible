@@ -2,6 +2,26 @@ import { textFromDocument } from "./coreDocument.ts";
 
 const TRANSFER_FIELDS = ["status", "due", "priority"] as const;
 
+/** CCS/1 RULE: Keep permitted metadata in schema spelling; drop unknown values. */
+export function validateMarkdownWorkProps(props: Record<string, string>, schema: string | undefined) {
+  let fields: Record<string, { type?: string; options?: unknown }> = {};
+  try { fields = JSON.parse(schema ?? "{}")?.fields ?? {}; } catch { /* Missing schema permits no select values. */ }
+  const valid = { ...props };
+  for (const key of ["status", "priority"]) {
+    delete valid[key];
+    const value = props[key]?.trim();
+    const field = fields[key];
+    if (!value || !field) continue;
+    if (Array.isArray(field.options)) {
+      const option = field.options.find((item) => typeof item === "string" && item.toLowerCase() === value.toLowerCase());
+      if (typeof option === "string") valid[key] = option;
+    } else if (field.type === "text") {
+      valid[key] = value;
+    }
+  }
+  return valid;
+}
+
 /** CCS/1 RULE: Notible frontmatter uses JSON string scalars, which are valid YAML. */
 export function objectToMarkdown(object: { type: string; title: string; content: string; props: string }): string {
   const header: string[] = [];

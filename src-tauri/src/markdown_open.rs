@@ -104,6 +104,54 @@ pub struct MarkdownImport {
     pub props: String,
 }
 
+impl MarkdownImport {
+    /// CCS/1 RULE: Match the in-app importer’s schema validation for work metadata.
+    pub fn validated_props(&self, conn: &Connection) -> rusqlite::Result<String> {
+        if self.kind == "note" {
+            return Ok(self.props.clone());
+        }
+        let schema: Option<String> = conn
+            .query_row(
+                "SELECT schema FROM types WHERE name = ?1",
+                [&self.kind],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let schema: serde_json::Value = schema
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        let mut props: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&self.props).unwrap_or_default();
+        for key in ["status", "priority"] {
+            let Some(value) = props.remove(key) else {
+                continue;
+            };
+            let Some(value) = value
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            else {
+                continue;
+            };
+            let field = &schema["fields"][key];
+            let allowed = if let Some(options) = field["options"].as_array() {
+                options
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .find(|option| option.to_lowercase() == value.to_lowercase())
+            } else if field["type"] == "text" {
+                Some(value)
+            } else {
+                None
+            };
+            if let Some(allowed) = allowed {
+                props.insert(key.into(), allowed.into());
+            }
+        }
+        Ok(serde_json::Value::Object(props).to_string())
+    }
+}
+
 /// CCS/1 RULE: Match the Notible YAML subset emitted by coreMarkdownTransfer.ts.
 fn parse_import(raw: &str, fallback_title: String) -> MarkdownImport {
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
@@ -220,12 +268,15 @@ fn open_note(conn: &mut Connection, path: &Path) -> Result<db::Object, ReadError
             }
         }
     }
+    let props = imported
+        .validated_props(&tx)
+        .map_err(crate::err_to_string)?;
     let note = db::create_object(
         &tx,
         &imported.kind,
         &imported.title,
         Some(&imported.content),
-        Some(&imported.props),
+        Some(&props),
         None,
     )
     .map_err(crate::err_to_string)?;
@@ -296,6 +347,18 @@ pub fn drain_markdown_opens(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_import_drops_unknown_status_and_normalizes_allowed_priority() {
+        let conn = db::open_in_memory().unwrap();
+        let imported = parse_import("---\nnotible: 1\ntype: \"issue\"\nstatus: \"merged\"\ndue: \"2026-12-05\"\npriority: \" HIGH \"\n---\n# Import\n", "File".into());
+        let props: serde_json::Value =
+            serde_json::from_str(&imported.validated_props(&conn).unwrap()).unwrap();
+        assert_eq!(
+            props,
+            serde_json::json!({"due":"2026-12-05","priority":"high"})
+        );
+    }
 
     #[test]
     fn notible_frontmatter_keeps_work_metadata_and_checkbox_state() {

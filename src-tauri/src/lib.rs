@@ -2316,6 +2316,7 @@ fn import_markdown(
     }
     let imported = markdown_open::read_note(p).map_err(err_to_string)?;
     let conn = state.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let props = imported.validated_props(&conn).map_err(err_to_string)?;
     if let Some(pid) = &parent_id {
         require_object_exists(&conn, pid)?;
     }
@@ -2324,7 +2325,7 @@ fn import_markdown(
         &imported.kind,
         &imported.title,
         Some(&imported.content),
-        Some(&imported.props),
+        Some(&props),
         parent_id.as_deref(),
     )
     .map_err(err_to_string)

@@ -148,7 +148,10 @@ async function run() {
     await shortcutNote(folder.id);
     const nestedItem = await create({ page, invoke }, { type: "note", title: "Shortcut source note", parentId: folder.id });
     await openObject({ page }, nestedItem.title);
-    await shortcutNote(project.id);
+    await shortcutNote(folder.id);
+    const rootFolder = await create({ page, invoke }, { type: "folder", title: "Top-level shortcut folder" });
+    await openObject({ page }, rootFolder.title);
+    await shortcutNote(rootFolder.id);
     await button("All notes").click();
     await title.waitFor({ state: "hidden" });
     await shortcutNote(null);
@@ -159,13 +162,14 @@ async function run() {
       await main.locator(".wd-empty-actions").getByRole("button", { name: action, exact: true }).click();
       await title.and(page.locator(":focus")).waitFor();
       assert.equal(await title.inputValue(), "");
+      assert.equal(await title.getAttribute("placeholder"), type === "project" ? "Untitled project" : "Untitled note");
       const objects = await invoke("list_objects", {});
       assert.ok(objects.some((object) => object.type === type && object.title === "" && object.parent_id === workspace.id));
     }
 
     console.log("PASS Project notes open blank and focused under their project, including with sidebar search open");
     console.log("PASS Project toolbar actions are ordered and aligned in light and dark modes");
-    console.log("PASS Ctrl+N creates under the open project or its open folder, and at top level with no selection");
+    console.log("PASS Ctrl+N uses the closest folder or project, and works at top level with no selection");
     console.log("PASS Back and Escape trash untouched notes and preserve edited notes");
     console.log("PASS Filtered views label and preselect Task and Issue");
     console.log("PASS Empty workspace actions open and focus new blank notes and projects");
