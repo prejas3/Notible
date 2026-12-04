@@ -1537,28 +1537,22 @@ fn restore_database(
     }
 
     let in_memory = db::open_in_memory().map_err(err_to_string)?;
-    {
-        let mut guard = state.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let old = std::mem::replace(&mut *guard, in_memory);
-        drop(old);
-    }
+    let mut guard = locked(&state.conn);
+    // CCS/1 RULE: count pending live writes while the worker is excluded from the swap.
+    let dropped_writes = mcp_writes::pending_write_count(&guard).map_err(err_to_string)?;
+    *guard = in_memory;
 
     if let Err(error) = db::restore_db_copy(&backup, &destination) {
         let reopened = db::open(destination.to_str().ok_or("database path is not UTF-8")?)
             .map_err(err_to_string)?;
-        let mut guard = state.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let old = std::mem::replace(&mut *guard, reopened);
-        drop(old);
+        *guard = reopened;
         return Err(error);
     }
 
     let reopened = db::open(destination.to_str().ok_or("database path is not UTF-8")?)
         .map_err(err_to_string)?;
-    let mut guard = locked(&state.conn);
-    let old = std::mem::replace(&mut *guard, reopened);
-    drop(old);
-    guard.execute_batch("DELETE FROM mcp_write_requests; DELETE FROM mcp_write_events; DELETE FROM mcp_write_session;")
-        .map_err(err_to_string)?;
+    *guard = reopened;
+    mcp_writes::clear_after_restore(&guard, dropped_writes).map_err(err_to_string)?;
     // STORE-API (Hive #5): the store described the database just replaced.
     // Main DB lock is held first, then the store lock, for the whole wipe.
     let mut store_guard = locked(&store.conn);

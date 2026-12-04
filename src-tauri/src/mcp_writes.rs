@@ -415,6 +415,33 @@ fn advertise(conn: &Connection, session_id: &str, now: i64) -> rusqlite::Result<
     tx.commit()
 }
 
+pub fn pending_write_count(conn: &Connection) -> rusqlite::Result<u64> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM mcp_write_requests WHERE response IS NULL",
+        [],
+        |row| row.get(0),
+    )
+}
+
+pub fn clear_after_restore(conn: &Connection, dropped: u64) -> rusqlite::Result<()> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    tx.execute_batch(
+        "DELETE FROM mcp_write_requests; DELETE FROM mcp_write_events; DELETE FROM mcp_write_session;",
+    )?;
+    if dropped > 0 {
+        mcp_cleanup::ensure_schema(&tx)?;
+        tx.execute(
+            "INSERT INTO mcp_cleanup_audit (at, event, request_id, client, reason, items, outcome)
+             VALUES (?1, 'write_failed', '', '', '', '[]', ?2)",
+            params![
+                mcp_cleanup::now(),
+                format!("Backup restore dropped {dropped} queued MCP write(s).")
+            ],
+        )?;
+    }
+    tx.commit()
+}
+
 /// CCS/1 RULE: Native polling keeps writes and cleanup heartbeats live while the WebView is hidden.
 pub fn start_worker(app: tauri::AppHandle) {
     std::thread::spawn(move || {
@@ -475,6 +502,35 @@ pub fn mcp_take_write_events(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restore_audits_pending_live_writes_once_and_clears_the_restored_queue() {
+        let live = db::open_in_memory().unwrap();
+        let restored = db::open_in_memory().unwrap();
+        live.execute_batch(
+            "INSERT INTO mcp_write_requests (id, expires_at, request, response) VALUES
+             ('one', 25000, '{}', NULL), ('two', 25000, '{}', NULL), ('done', 25000, '{}', '{}');",
+        ).unwrap();
+        restored.execute_batch(
+            "INSERT INTO mcp_write_requests (id, expires_at, request) VALUES ('old', 25000, '{}');
+             INSERT INTO mcp_write_events VALUES ('{}');
+             INSERT INTO mcp_write_session VALUES (1, 'stale', 1000);",
+        ).unwrap();
+
+        clear_after_restore(&restored, pending_write_count(&live).unwrap()).unwrap();
+
+        let queue_rows: u64 = restored.query_row(
+            "SELECT (SELECT COUNT(*) FROM mcp_write_requests)
+                  + (SELECT COUNT(*) FROM mcp_write_events)
+                  + (SELECT COUNT(*) FROM mcp_write_session)",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(queue_rows, 0);
+        let log = mcp_cleanup::list_audit(&restored, 50).unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].event, "write_failed");
+        assert_eq!(log[0].outcome, "Backup restore dropped 2 queued MCP write(s).");
+    }
 
     fn write(conn: &Connection, request: Value) -> (Value, Vec<WriteEvent>) {
         conn.execute(

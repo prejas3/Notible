@@ -118,6 +118,7 @@ import type { CodeFormatAction } from "./codeFormat.ts";
 import { exportObjectTreeJson, importObjectTreeJson } from "./coreTransfer.ts";
 import { CoreSwitch } from "./CoreSwitch.tsx";
 import { McpCleanupPanel, listHeldIds, useMcpCleanupHeartbeat } from "./McpCleanupPanel.tsx";
+import { startMcpWriteEvents } from "./mcpStartup.ts";
 import { settleDrafts } from "./settleDrafts.ts";
 import { documentFromText, textFromDocument } from "./coreDocument.ts";
 import { objectToMarkdown, parseMarkdownTransfer, validateMarkdownWorkProps } from "./coreMarkdownTransfer.ts";
@@ -1830,7 +1831,6 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     }
     window.addEventListener("notible:object-event", onObjectEvent);
     window.addEventListener("notible:workspace-changed", onWorkspaceChanged);
-    coreHost.emit("app.ready", {});
     return () => {
       window.removeEventListener("notible:object-event", onObjectEvent);
       window.removeEventListener("notible:workspace-changed", onWorkspaceChanged);
@@ -1872,7 +1872,21 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     return matchesAllWords([object.title, textFromDocument(object.content), object.props], value);
   }
 
-  useEffect(() => { void refreshPlugins().catch(showError); }, []);
+  const startupPlugins = useRef<Promise<void> | null>(null);
+  useEffect(() => {
+    const lifetime = new AbortController();
+    startupPlugins.current ??= refreshPlugins();
+    void startMcpWriteEvents({
+      pluginsLoaded: startupPlugins.current,
+      signal: lifetime.signal,
+      ready: () => coreHost.emit("app.ready", {}),
+      subscribe: (wake) => isTauri() ? listen("notible-mcp-writes", wake) : Promise.resolve(() => {}),
+      take: () => isTauri() ? invoke("mcp_take_write_events") : Promise.resolve([]),
+      emit: (event, payload) => coreHost.emit(event, payload),
+      changed: () => window.dispatchEvent(new Event("notible:workspace-changed")),
+    }).catch((error) => { if (!lifetime.signal.aborted) showError(error); });
+    return () => lifetime.abort();
+  }, []);
   useEffect(() => {
     if (section === "settings" && settingsSection === "recovery") { void refreshTrash().catch(showError); void refreshBackups(); }
   }, [section, settingsSection]);

@@ -13,7 +13,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { Bot, Copy } from "lucide-react";
 import type { PluginObject } from "../../../packages/plugin-api/src/index.ts";
 import { getMcpInfo, type McpInfo } from "../../lib/api.ts";
@@ -60,22 +59,6 @@ export function useMcpCleanupHeartbeat(favouriteId: string | null, onNew: () => 
   onNewRef.current = onNew;
   useEffect(() => {
     let stopped = false;
-    let unlistenWrites: (() => void) | undefined;
-    const readWrites = async () => {
-      try {
-        const writes = await invoke<Array<{ id: string; type: string; event: string; previousProps?: string }>>("mcp_take_write_events");
-        for (const { event, ...payload } of writes) {
-          window.dispatchEvent(new CustomEvent("notible:object-event", { detail: { event, payload } }));
-        }
-        if (writes.length) window.dispatchEvent(new Event("notible:workspace-changed"));
-      } catch {
-        // The worker is only available in the desktop app.
-      }
-    };
-    void listen("notible-mcp-writes", () => void readWrites()).then((unlisten) => {
-      if (stopped) unlisten();
-      else { unlistenWrites = unlisten; void readWrites(); }
-    }).catch(() => {});
     const tick = async () => {
       try {
         await invoke("mcp_cleanup_heartbeat", { favouriteId });
@@ -95,7 +78,7 @@ export function useMcpCleanupHeartbeat(favouriteId: string | null, onNew: () => 
     const timer = window.setInterval(() => void tick(), HEARTBEAT_MS);
     const onChanged = () => void tick();
     window.addEventListener(CHANGED_EVENT, onChanged);
-    return () => { stopped = true; unlistenWrites?.(); window.clearInterval(timer); window.removeEventListener(CHANGED_EVENT, onChanged); };
+    return () => { stopped = true; window.clearInterval(timer); window.removeEventListener(CHANGED_EVENT, onChanged); };
   }, [favouriteId]);
   return pending;
 }

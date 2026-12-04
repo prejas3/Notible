@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ExtensionHost } from "../src/core/extensions/host.ts";
+import { startMcpWriteEvents } from "../src/core/app/mcpStartup.ts";
 import { loadPluginPackage } from "../src/core/extensions/package.ts";
 import { automationsPlugin, executeAutomationRule, isRecurringDue, listAutomationRules, parsePluginAutomationRules, pluginAutomationExecutionKey, pluginAutomationMatches, previewRuleMatches, upsertAutomationRules } from "../plugins/builtin/automations.ts";
 
@@ -110,6 +111,40 @@ await flush();
 bgContainerNow = await state.data.objects.get(bgContainer.id);
 bgLog = JSON.parse(bgContainerNow.props)._automationLog ?? [];
 assert.ok(bgLog.some((entry) => entry.ruleId === "rule-status" && entry.status === "success"), "property_changed rule must have run in the background");
+
+const startupTask = await state.data.objects.create({
+  type: "task", title: "Queued at startup", parentId: bgContainer.id, props: '{"status":"open"}',
+});
+const startupHost = new ExtensionHost(state.data);
+const startupLifetime = new AbortController();
+let finishLoading;
+const pluginsLoaded = new Promise((resolve) => { finishLoading = resolve; });
+let readCount = 0;
+const readyOrder = [];
+const queuedWrites = [];
+const startup = startMcpWriteEvents({
+  pluginsLoaded,
+  signal: startupLifetime.signal,
+  ready: () => { readyOrder.push("app.ready"); startupHost.emit("app.ready", {}); },
+  subscribe: async () => () => {},
+  take: async () => { readCount++; return queuedWrites.splice(0); },
+  emit: (event, payload) => { readyOrder.push(event); startupHost.emit(event, payload); },
+  changed: () => {},
+});
+await state.data.objects.update(startupTask.id, { props: '{"status":"done"}' });
+queuedWrites.push({ id: startupTask.id, type: "task", event: "object.updated", previousProps: startupTask.props });
+assert.equal(readCount, 0, "startup must leave committed writes pending during activation");
+await startupHost.enable(automationsPlugin);
+finishLoading();
+await startup;
+await flush();
+assert.equal(readCount, 1);
+assert.deepEqual(readyOrder, ["app.ready", "object.updated"]);
+const startupLog = JSON.parse((await state.data.objects.get(bgContainer.id)).props)._automationLog;
+assert.ok(startupLog.some((entry) => entry.ruleId === "rule-status" && entry.objectId === startupTask.id && entry.status === "success"),
+  "a queued startup status change must fire the property_changed automation");
+startupLifetime.abort();
+await startupHost.disable(automationsPlugin.manifest.id);
 
 await state.data.relations.create(bgTask.id, "some-other-id", "blocks");
 host.emit("relation.created", { fromId: bgTask.id, toId: "some-other-id", kind: "blocks" });
