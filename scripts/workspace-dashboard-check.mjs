@@ -40,7 +40,7 @@ assert.ok(isCopy("Plan (conflict copy)"));
 assert.ok(isCopy("Plan (conflict copy — Laptop, 03.10.2026"), "truncated Sync title");
 assert.ok(!isCopy("Notible"));
 assert.ok(!isCopy("Resolving a conflict copy storm"));
-assert.match(view, /descendantsOf\(containerId\)\)\.filter\(\(object\) => !isConflictCopy\(object\.title\)\)/, "dashboard no longer filters conflict copies");
+assert.match(view, /descendantsOf\(plugin\.data\.objects, containerId\)\)\.filter\(\(object\) => !isConflictCopy\(object\.title\)\)/, "dashboard no longer filters conflict copies");
 
 // Exercise the real mount with a minimal DOM and the public plugin API.
 class Element {
@@ -62,8 +62,9 @@ class Element {
 }
 
 const exports = {};
-const { outputText } = ts.transpileModule(view, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
-runInNewContext(outputText, { exports, document: { createElement: () => new Element() }, require: (path) => path === "./task-statuses.ts" ? taskStatuses : {} });
+const { outputText } = ts.transpileModule(view, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
+const viewImports = { "./task-statuses.ts": taskStatuses, "./workspace-objects.ts": require("../plugins/builtin/workspace-objects.ts") };
+runInNewContext(outputText, { exports, document: { createElement: () => new Element() }, require: (path) => viewImports[path] ?? {} });
 
 const root = new Element();
 const objects = [];
@@ -79,6 +80,9 @@ function offsetDate(days) {
 }
 add("project", "project", {}, "workspace");
 add("Root note", "note", {}, "workspace");
+add("Closed project", "project", { status: " Complete " }, "workspace");
+add("Closed project folder", "folder", {}, "Closed project");
+add("Undated in closed project", "task", {}, "Closed project folder");
 add("Sprint", "folder", {}, "project");
 add("Medium task", "task", { due: offsetDate(-2), priority: "medium", status: "IN_PROGRESS" });
 add("Urgent task", "task", { due: offsetDate(-2) + "T18:00", priority: "urgent", status: "open" }, "Sprint");
@@ -104,7 +108,7 @@ const checkboxRows = [
   { object_id: "Merged task", kind: "task", checked: false, value: "Closed source" },
   { object_id: "Other workspace", kind: "task", checked: false, value: "Other workspace" },
 ];
-const stored = new Map([["wd-ignored:workspace", ["Undated 0"]]]);
+const stored = new Map([["wd-ignored:workspace", ["Undated 0"]], ["wd-ignored-checklists:workspace", ["Removed source"]]]);
 
 exports.mountWorkspaceDashboard({
   container: root,
@@ -113,7 +117,7 @@ exports.mountWorkspaceDashboard({
     i18n: { t: (key, values = {}) => key.replace(/\{(\w+)\}/g, (_, name) => values[name]) },
     storage: { get: (key) => stored.get(key), set: (key, value) => stored.set(key, value) },
     data: {
-      objects: { query: async ({ parentId }) => objects.filter((object) => object.parent_id === parentId) },
+      objects: { query: async ({ parentId }) => objects.filter((object) => object.parent_id === parentId), get: async (id) => objects.find((object) => object.id === id) ?? null },
       index: { query: async ({ kind, checked, objectIds }) => {
         assert.equal(kind, "task");
         assert.equal(checked, false);
@@ -146,9 +150,12 @@ assert.match(attention("Due today").text, /Issue No status/);
 assert.match(attention("Overdue").withClass("wd-attention-row")[0].text, /Task Open Sprint Urgent/);
 assert.match(attention("Overdue").text, /Task In progress/);
 assert.doesNotMatch(root.withClass("wd-column-main")[0].text, /invoice|Time log|Dated note|Finished task|Shipped release/);
-assert.match(attention("Recently opened").text, /Paid invoice/);
-assert.match(attention("Recently opened").text, /Time log/);
-assert.match(root.withClass("wd-project")[0].text, /Open items with deadlines: 17 Earliest deadline: 2 days ago/);
+assert.match(attention("Recently changed").text, /Paid invoice/);
+assert.match(attention("Recently changed").text, /Time log/);
+assert.match(root.withClass("wd-project")[0].text, /Open: 30 \(with due date: 17\) Earliest deadline: 2 days ago/);
+assert.equal(root.withClass("wd-project").length, 1);
+assert.ok(!rowTitles("No due date").includes("Undated in closed project"));
+assert.equal(stored.get("wd-ignored-checklists:workspace").length, 0);
 const checkboxes = () => attention("Unfinished in notes");
 assert.equal(checkboxes().withClass("wd-section-count")[0].text, "12");
 assert.equal(checkboxes().withClass("wd-row").length, 10);

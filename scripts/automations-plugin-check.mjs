@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ExtensionHost } from "../src/core/extensions/host.ts";
 import { loadPluginPackage } from "../src/core/extensions/package.ts";
-import { automationsPlugin, executeAutomationRule, isRecurringDue, listAutomationRules, parsePluginAutomationRules, pluginAutomationExecutionKey, pluginAutomationMatches, upsertAutomationRules } from "../plugins/builtin/automations.ts";
+import { automationsPlugin, executeAutomationRule, isRecurringDue, listAutomationRules, parsePluginAutomationRules, pluginAutomationExecutionKey, pluginAutomationMatches, previewRuleMatches, upsertAutomationRules } from "../plugins/builtin/automations.ts";
 
 // automationsOnActivate's listeners are async fire-and-forget (host.emit does
 // not await them), so a test that emits an event needs to give the resulting
@@ -49,6 +49,11 @@ assert.equal(pluginAutomationMatches(parsed, target, "manual"), true);
 assert.ok(pluginAutomationExecutionKey(parsed, target, "manual").startsWith("rule-status:automation-"));
 assert.equal(pluginAutomationMatches(parsed, target, "record_created"), false);
 assert.equal(parsed.actions.length, 1);
+const statusRule = { ...rule, trigger: { type: "property_changed", field: "status", value: " Done " }, conditions: undefined };
+const statusRecord = { ...target, props: JSON.stringify({ status: " DONE " }) };
+assert.deepEqual(previewRuleMatches(statusRule, [target, statusRecord]), [statusRecord]);
+assert.equal(pluginAutomationMatches(statusRule, statusRecord, "property_changed", { status: " done " }), true);
+assert.equal(pluginAutomationMatches(statusRule, statusRecord, "property_changed", { priority: "done" }), false);
 const overdueRule = { ...rule, conditions: { kind: "group", combinator: "and", children: [{ kind: "condition", field: "due", operator: "overdue" }] } };
 const dateRule = { ...rule, trigger: { type: "date_reached", field: "due" }, conditions: undefined };
 for (const [status, expected] of [["in review", true], [" Merged ", false], ["Canceled", false]]) {

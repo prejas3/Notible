@@ -47,7 +47,7 @@ That's the whole work loop.
   "id": "acme.focus",
   "name": "Focus tools",
   "version": "0.1.0",
-  "apiVersion": "1.28",
+  "apiVersion": "1.29",
   "description": "In short: what this plugin does.",
   "author": "Your name",
   "entry": "main.js",
@@ -58,7 +58,7 @@ That's the whole work loop.
 - **`id`** — lowercase letters, digits, dots and hyphens (`acme.focus`,
   `acme-focus`). Must be unique and **can never change again**: it is how
   Notible recognises updates.
-- **`apiVersion`** — today `"1.28"`. The host checks it at load time.
+- **`apiVersion`** — today `"1.29"`. The host checks it at load time.
 - **`entry`** — a path relative to the plugin directory, `.js` or `.mjs`.
   Paths that leave the directory (`../`) are rejected.
 - **`permissions`** — see [Permissions](REFERENCE.md#permissions). Declare only
@@ -76,7 +76,7 @@ export default {
     id: "acme.focus",
     name: "Focus tools",
     version: "0.1.0",
-    apiVersion: "1.28",
+    apiVersion: "1.29",
     permissions: ["data.read", "workspace.ui"],
   },
 

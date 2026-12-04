@@ -1,0 +1,50 @@
+import { textFromDocument } from "./coreDocument.ts";
+
+const TRANSFER_FIELDS = ["status", "due", "priority"] as const;
+
+/** CCS/1 RULE: Notible frontmatter uses JSON string scalars, which are valid YAML. */
+export function objectToMarkdown(object: { type: string; title: string; content: string; props: string }): string {
+  const header: string[] = [];
+  if (object.type === "task" || object.type === "issue") {
+    header.push("---", "notible: 1", `type: ${JSON.stringify(object.type)}`);
+    let props: Record<string, unknown> | null = null;
+    try { props = JSON.parse(object.props); } catch { /* Missing metadata is omitted. */ }
+    for (const key of TRANSFER_FIELDS) {
+      if (typeof props?.[key] === "string") header.push(`${key}: ${JSON.stringify(props[key])}`);
+    }
+    header.push("---", "");
+  }
+  return [...header, `# ${object.title || "Untitled"}`, "", textFromDocument(object.content), ""].join("\n");
+}
+
+export function parseMarkdownTransfer(raw: string, fallbackTitle: string) {
+  let lines = raw.replace(/^\uFEFF/u, "").replace(/\r\n/gu, "\n").split("\n");
+  let type = "note";
+  const props: Record<string, string> = {};
+  const end = lines.indexOf("---", 2);
+  if (lines[0] === "---" && lines[1] === "notible: 1" && end >= 2 && end <= 6) {
+    const metadata = new Map<string, string>();
+    for (const line of lines.slice(2, end)) {
+      const separator = line.indexOf(": ");
+      if (separator < 0) continue;
+      try {
+        const value: unknown = JSON.parse(line.slice(separator + 2));
+        if (typeof value === "string") metadata.set(line.slice(0, separator), value);
+      } catch { /* Ignore malformed values. */ }
+    }
+    const kind = metadata.get("type");
+    if (kind === "task" || kind === "issue") {
+      type = kind;
+      for (const key of TRANSFER_FIELDS) {
+        const value = metadata.get(key);
+        if (value !== undefined) props[key] = value;
+      }
+    }
+    lines = lines.slice(end + 1);
+    while (lines[0] === "") lines.shift();
+  }
+  const titled = lines[0]?.startsWith("# ");
+  const title = titled ? lines[0].slice(2).trim() : fallbackTitle;
+  const body = (titled ? lines.slice(1) : lines).join("\n").replace(/^\n+/u, "");
+  return { type, title, body, props };
+}

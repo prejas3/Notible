@@ -336,7 +336,7 @@ export async function devInvoke<T>(cmd: string, args: Record<string, unknown> = 
       // one would rot. This returns enough for the harness to render the
       // sections that read it.
       const query = (args ?? {}) as { kind?: string; value?: string; objectId?: string; objectIds?: string[]; checked?: boolean; limit?: number; offset?: number };
-      const found = store.objects.flatMap((object) => {
+      const found = [...store.objects].sort((a, b) => b.updated_at - a.updated_at || a.id.localeCompare(b.id)).flatMap((object) => {
         if (query.objectId && object.id !== query.objectId) return [];
         if (query.objectIds && !query.objectIds.includes(object.id)) return [];
         const doc = object.content && object.content.startsWith("{") ? object.content : "";
@@ -355,8 +355,7 @@ export async function devInvoke<T>(cmd: string, args: Record<string, unknown> = 
         (!query.kind || entry.kind === query.kind) &&
         (query.checked === undefined || entry.checked === query.checked) &&
         (query.value === undefined || String(entry.value).toLowerCase() === query.value.toLowerCase()),
-      ).sort((a, b) => String(a.object_id).localeCompare(String(b.object_id)))
-        .slice(offset, offset + Math.min(query.limit ?? 500, 5000)) as T;
+      ).slice(offset, offset + Math.min(query.limit ?? 500, 5000)) as T;
     }
     default:
       console.warn(`[dev-mock-invoke] unhandled command: ${cmd}`, args);

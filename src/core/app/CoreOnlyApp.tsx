@@ -120,6 +120,7 @@ import { CoreSwitch } from "./CoreSwitch.tsx";
 import { McpCleanupPanel, listHeldIds, useMcpCleanupHeartbeat } from "./McpCleanupPanel.tsx";
 import { settleDrafts } from "./settleDrafts.ts";
 import { documentFromText, textFromDocument } from "./coreDocument.ts";
+import { objectToMarkdown, parseMarkdownTransfer } from "./coreMarkdownTransfer.ts";
 import { GrantedFolderSettings, PluginHotkeySettings } from "./CoreSettingsPanels.tsx";
 import { mediaSharingStatus, saveMedia, setMediaSharing, setTrayTexts, setUiLanguage, setBeforeExit, quitApp, watchExternalChanges } from "../data/core-data-api.ts";
 import { collapseMediaReference } from "./mediaRef.ts";
@@ -2403,12 +2404,8 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   async function importMarkdownFile(file: File) {
     setBusy(true);
     try {
-      const raw = await file.text();
-      const lines = raw.replace(/\r\n/gu, "\n").split("\n");
-      const titled = lines[0]?.startsWith("# ");
-      const title = titled ? lines[0].slice(2).trim() : file.name.replace(/\.mdx?$/iu, "");
-      const body = (titled ? lines.slice(1) : lines).join("\n").replace(/^\n+/u, "");
-      const object = await createNote(title, "");
+      const { type, title, body, props } = parseMarkdownTransfer(await file.text(), file.name.replace(/\.(?:md|markdown|mdx)$/iu, ""));
+      const object = await coreDataApi.objects.create({ type, title, props: JSON.stringify(props) });
       const updated = await coreDataApi.objects.update(object.id, { content: documentFromText(body) }, object.updated_at);
       setObjects((current) => [updated, ...current.filter((item) => item.id !== updated.id)]);
       setAllObjects((current) => [updated, ...current.filter((item) => item.id !== updated.id)]);
@@ -2423,7 +2420,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   }
 
   function exportObjectAsMarkdown(object: PluginObject) {
-    const markdown = `# ${object.title || "Untitled"}\n\n${textFromDocument(object.content)}\n`;
+    const markdown = objectToMarkdown(object);
     const blob = new Blob([markdown], { type: "text/markdown" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");

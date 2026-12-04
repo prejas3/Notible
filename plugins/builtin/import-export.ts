@@ -1,5 +1,6 @@
 import type { PluginContext, PluginObject } from "../../packages/plugin-api/src/index.ts";
 import { createBuiltinSurface } from "./scaffold.ts";
+export { objectToMarkdown } from "../../src/core/app/coreMarkdownTransfer.ts";
 
 /** Whole-workspace backup/restore is Core's job (Settings → Recovery →
  * "Create database backup"), not this plugin's — this plugin exists for
@@ -41,28 +42,6 @@ export async function exportObjectTree(context: PluginContext, input?: unknown) 
 
 export async function exportPluginData(context: PluginContext) { const objects = await context.data.objects.query({ limit: 5000 }); return { pluginId: context.manifest.id, format: "notible-plugin-export", content: exportWorkspace(objects), count: objects.length }; }
 
-interface TiptapNode { type?: string; text?: string; content?: TiptapNode[] }
-
-/** Plain-text run of a Tiptap node tree — good enough for the flattened
- * paragraph-per-line documents both Core's editor and simple notes produce;
- * headings/lists still read as sensible Markdown lines. */
-function nodeToMarkdownLine(node: TiptapNode): string {
-  if (node.type === "text") return node.text ?? "";
-  const inner = (node.content ?? []).map(nodeToMarkdownLine).join("");
-  if (node.type === "heading") return `## ${inner}`;
-  if (node.type === "listItem" || node.type === "taskItem") return `- ${inner}`;
-  return inner;
-}
-
-/** Renders one object as a standalone Markdown document ("# Title" plus one
- * line per top-level content block) for "Download as .md". */
-export function objectToMarkdown(object: PluginObject): string {
-  let doc: { content?: TiptapNode[] } = {};
-  try { doc = JSON.parse(object.content || "{}") as { content?: TiptapNode[] }; } catch { /* not JSON content */ }
-  const body = (doc.content ?? []).map(nodeToMarkdownLine).join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
-  return `# ${object.title || "Untitled"}\n\n${body}\n`;
-}
-
 /** Imports a previously exported object tree. `parentId` re-roots the
  * import under a different existing object (e.g. dropping an exported note
  * into another project); omitted, the import starts at the workspace root.
@@ -82,9 +61,11 @@ export async function importPluginData(context: PluginContext, input?: unknown) 
     const originalParentId = typeof object.parent_id === "string" ? object.parent_id : undefined;
     const parentId = result.length === 0 ? reroot : (originalParentId && idMap.get(originalParentId)) ?? reroot;
     const existing = typeof object.id === "string" && object.id ? await context.data.objects.get(object.id) : null;
+    const matchesType = (record: PluginObject) => record.type === object.type && record.archived_at == null && record.trashed_at == null;
     // CCS/1 RULE: title fallback only among same-type siblings of the import target.
-    const matched = existing ?? (await context.data.objects.query({ parentId, type: object.type, limit: 5000 }))
-      .find((sibling) => sibling.title === object.title && (sibling.parent_id ?? undefined) === parentId);
+    const matched = existing && matchesType(existing) ? existing
+      : (await context.data.objects.query({ parentId, type: object.type, limit: 5000 }))
+        .find((sibling) => matchesType(sibling) && sibling.title === object.title && (sibling.parent_id ?? undefined) === parentId);
     const created = matched
       ? await context.data.objects.update(matched.id, { title: object.title, content, props })
       : await context.data.objects.create({ type: object.type, title: object.title, content, props, parentId });

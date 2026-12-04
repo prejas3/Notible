@@ -60,6 +60,13 @@ export function shownStatuses(all: string[], containerProps: Record<string, unkn
   return simple.length > 0 ? simple : all;
 }
 
+export function boardStatusesForTypes(types: PluginType[], itemTypes: string[], containerProps: Record<string, unknown>, primary: string[]): string[] {
+  return [...new Set([
+    ...primary,
+    ...[...new Set(itemTypes)].flatMap((type) => shownStatuses(selectOptions(types, type, "status"), containerProps, type)),
+  ])];
+}
+
 /** A status list for a picker: the shown ones, plus the record's own value if it is outside them. */
 export function statusChoices(shown: string[], current: string): string[] {
   return current && !shown.some((status) => status.toLowerCase() === current.toLowerCase()) ? [...shown, current] : shown;

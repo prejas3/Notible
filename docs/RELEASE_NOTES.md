@@ -2,7 +2,10 @@
 
 ## 0.99.0
 
+Core 0.99.0 · plugin API 1.29.
+
 - **New notes in projects:** the project toolbar's **New note** button has been removed. Use `Ctrl+N` in the open project or its folder, the sidebar **+** menu, or **New inside…** in the sidebar row menu.
+- **Recurring work and cycles:** archived, released, merged, canceled, and complete items stay out of the next cycle. Canceling or archiving a recurring task ends the series without creating another occurrence.
 
 ## 0.98.2
 

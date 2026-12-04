@@ -1,6 +1,6 @@
 # Notible — plugin author documentation
 
-API version: **1.28** (frozen on 1.x)
+API version: **1.29** (frozen on 1.x)
 
 The same content is available from inside the app: Settings → **Plugins** →
 **Market** tab → **Developer pack**. The button writes to disk a complete set

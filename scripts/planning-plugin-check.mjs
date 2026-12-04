@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { descendantsOf } from "../plugins/builtin/workspace-objects.ts";
 import { readFileSync } from "node:fs";
 import { ExtensionHost } from "../src/core/extensions/host.ts";
 import { loadPluginPackage } from "../src/core/extensions/package.ts";
@@ -78,6 +79,13 @@ assert.ok(ui.includes("context.data.objects.create") || ui.includes("createPlann
 
 // Gantt parity (2026-09-03): a bar can be moved AND resized from either edge.
 const dashboard = readFileSync(new URL("../plugins/builtin/project-dashboard-ui.tsx", import.meta.url), "utf8");
+const folders = Array.from({ length: 6 }, (_, index) => ({ id: `folder-${index}`, parent_id: index ? `folder-${index - 1}` : "project", type: "folder" }));
+const projectTree = [...folders, { id: "nested-task", parent_id: "folder-4", type: "task" }, { id: "below-limit", parent_id: "folder-5", type: "task" }];
+const projectChildren = await descendantsOf({ query: async ({ parentId }) => projectTree.filter((item) => item.parent_id === parentId) }, "project");
+assert.ok(projectChildren.some(({ id }) => id === "nested-task"));
+assert.ok(!projectChildren.some(({ id }) => id === "below-limit"));
+assert.match(dashboard, /descendantsOf\(context\.data\.objects, containerId\)/);
+assert.match(dashboard, /boardStatusesForTypes\(types, boardWork\.map\(\(item\) => item\.type\), projectProps, statusOptions\)/);
 assert.match(dashboard, /const isDone = isClosedStatus\(statusKey\)/);
 assert.match(dashboard, /dueFilter === "overdue" && \(isClosedStatus\(props\.status\) \|\|/);
 for (const marker of ["pd-gantt-resize-start", "pd-gantt-resize-end", 'beginBarEdit(event, item, range, "start")', 'beginBarEdit(event, item, range, "end")']) {

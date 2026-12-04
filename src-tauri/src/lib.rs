@@ -405,7 +405,7 @@ fn upsert_plugin_registry(
 /// fails the build if the two drift. Until 0.46.0 this side said "0.1" long
 /// after the TypeScript side had moved on, so every scaffolded plugin and the
 /// developer pack's own header advertised a version that no longer existed.
-const PLUGIN_API_VERSION: &str = "1.28";
+const PLUGIN_API_VERSION: &str = "1.29";
 
 /// The developer pack, compiled into the binary so it always matches the
 /// build the user is running. Documentation that ships separately from the
@@ -2292,7 +2292,7 @@ fn set_calendar_sharing(
     Ok(allowed)
 }
 
-/// Import a Markdown file from disk as a new note (optionally into a parent).
+/// Import a Markdown file as a new object (optionally into a parent).
 #[tauri::command]
 fn import_markdown(
     app: tauri::AppHandle,
@@ -2314,17 +2314,17 @@ fn import_markdown(
     if !matches!(ext.as_deref(), Some("md") | Some("markdown") | Some("txt")) {
         return Err("only .md, .markdown and .txt files can be imported".into());
     }
-    let (title, content) = markdown_open::read_note(p).map_err(err_to_string)?;
+    let imported = markdown_open::read_note(p).map_err(err_to_string)?;
     let conn = state.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(pid) = &parent_id {
         require_object_exists(&conn, pid)?;
     }
     db::create_object(
         &conn,
-        "note",
-        &title,
-        Some(&content),
-        None,
+        &imported.kind,
+        &imported.title,
+        Some(&imported.content),
+        Some(&imported.props),
         parent_id.as_deref(),
     )
     .map_err(err_to_string)

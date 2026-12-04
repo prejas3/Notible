@@ -8,6 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { collectObjectTree, exportObjectTreeJson, importObjectTreeJson } from "../src/core/app/coreTransfer.ts";
+import { objectToMarkdown, parseMarkdownTransfer } from "../src/core/app/coreMarkdownTransfer.ts";
 
 const objects = [
   { id: "p", title: "Projekt", type: "project", parent_id: null, props: "{}", content: "" },
@@ -46,5 +47,21 @@ assert.equal(await importObjectTreeJson(JSON.stringify({ format: "notible-plugin
 await assert.rejects(() => importObjectTreeJson("{}", "target", api), /format/i);
 await assert.rejects(() => importObjectTreeJson("not json", "target", api), /JSON|format/i);
 await assert.rejects(() => importObjectTreeJson(JSON.stringify({ format: "notible-core-export" }), "target", api), /format|objects/i);
+
+const markdown = objectToMarkdown({ type: "task", title: "Release task", props: JSON.stringify({ status: "merged", due: "2026-12-05", priority: "high", _private: true }),
+  content: JSON.stringify({ type: "doc", content: [{ type: "taskList", content: [
+    { type: "taskItem", attrs: { checked: true }, content: [{ type: "paragraph", content: [{ type: "text", text: "Reviewed" }] }] },
+    { type: "taskItem", attrs: { checked: false }, content: [{ type: "paragraph", content: [{ type: "text", text: "Publish" }] }] },
+  ] }] }),
+});
+assert.match(markdown, /^---\nnotible: 1\n/);
+assert.doesNotMatch(markdown, /_private/);
+assert.deepEqual(parseMarkdownTransfer(markdown.replaceAll("\n", "\r\n"), "file"), {
+  type: "task", title: "Release task", body: "- [x] Reviewed\n- [ ] Publish\n", props: { status: "merged", due: "2026-12-05", priority: "high" },
+});
+assert.deepEqual(parseMarkdownTransfer("# Note\n\n- [ ] Keep this", "file"), {
+  type: "note", title: "Note", body: "- [ ] Keep this", props: {},
+});
+assert.equal(parseMarkdownTransfer("---\nlayout: default\n---\n# External", "file").body, "---\nlayout: default\n---\n# External");
 
 console.log("core-transfer-check: ok (tree order, re-parenting, legacy format, malformed input rejected)");

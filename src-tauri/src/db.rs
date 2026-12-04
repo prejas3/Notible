@@ -2147,7 +2147,7 @@ pub fn query_content_index(conn: &Connection, filter: ContentIndexFilter<'_>) ->
              FROM content_index_entries e JOIN objects o ON o.id = e.object_id WHERE {scope}
              AND (?3 IS NULL OR e.kind = ?3) AND (?4 IS NULL OR e.folded_value = ?4)
              AND (?5 IS NULL OR e.checked = ?5)
-             ORDER BY e.object_id, e.position LIMIT ?6 OFFSET ?7"
+             ORDER BY o.updated_at DESC, e.object_id, e.position LIMIT ?6 OFFSET ?7"
         ))?;
         let rows = stmt.query_map(params![filter.object_id, ids, filter.kind,
             filter.value.map(str::to_lowercase), filter.checked, limit, filter.offset.unwrap_or(0)], |row| {
@@ -5003,6 +5003,25 @@ mod tests {
         let headings: Vec<_> = index_content("obj", &content).into_iter().filter(|e| e.kind == "heading").collect();
         assert_eq!(headings.len(), 1);
         assert_eq!(headings[0].level, Some(1));
+    }
+
+    #[test]
+    fn content_index_respects_source_order_trash_delete_and_replace() {
+        let conn = open_in_memory().unwrap();
+        let older = create_object(&conn, "note", "Older", Some("- [ ] Older task"), None, None).unwrap();
+        let newer = create_object(&conn, "note", "Newer", Some("- [ ] Newer task"), None, None).unwrap();
+        conn.execute("UPDATE objects SET updated_at = ?2 WHERE id = ?1", params![older.id, 100]).unwrap();
+        conn.execute("UPDATE objects SET updated_at = ?2 WHERE id = ?1", params![newer.id, 200]).unwrap();
+        let ids = [older.id.clone(), newer.id.clone()];
+        let filter = || ContentIndexFilter { kind: Some("task"), object_ids: Some(&ids), checked: Some(false), ..Default::default() };
+        assert_eq!(query_content_index(&conn, filter()).unwrap()[0].object_id, newer.id);
+        conn.execute("UPDATE objects SET trashed_at = 201 WHERE id = ?1", [&newer.id]).unwrap();
+        assert_eq!(query_content_index(&conn, filter()).unwrap().len(), 1);
+        conn.execute("INSERT OR REPLACE INTO objects (id,type,title,content,props,created_at,updated_at) VALUES (?1,'note','Newer','- [ ] Replacement','{}',202,202)", [&newer.id]).unwrap();
+        assert_eq!(query_content_index(&conn, filter()).unwrap()[0].value, "Replacement");
+        conn.execute("DELETE FROM objects WHERE id = ?1", [&newer.id]).unwrap();
+        assert_eq!(query_content_index(&conn, filter()).unwrap().len(), 1);
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM content_index_sources WHERE object_id = ?1", [&newer.id], |row| row.get::<_, i64>(0)).unwrap(), 0);
     }
 
     #[test]

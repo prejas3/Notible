@@ -3,7 +3,8 @@ import type { CSSProperties, DragEvent as ReactDragEvent, PointerEvent as ReactP
 import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import type { PluginContext, PluginObject, PluginType } from "../../packages/plugin-api/src/index.ts";
 import { ViewContent, dateLabel } from "./views-ui.tsx";
-import { defaultStatus, isClosedStatus, schemaField, selectOptions, shownStatuses, statusForType } from "./task-statuses.ts";
+import { boardStatusesForTypes, defaultStatus, isClosedStatus, schemaField, selectOptions, shownStatuses, statusForType } from "./task-statuses.ts";
+import { descendantsOf } from "./workspace-objects.ts";
 import { CalendarMonthView } from "./CalendarMonthView.tsx";
 import { financeSummary, financeCsv, financeRows, financeImportRow, formatFinanceAmount, FINANCE_HEADERS, xlsxBytes, bytesToBase64, type FinanceSummary, type FinanceAlert } from "./finance.ts";
 import { parseDelimited } from "./views.ts";
@@ -806,7 +807,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
     setError("");
     try {
       const [children, nextTypes, nextSummary, project] = await Promise.all([
-        context.data.objects.query({ parentId: containerId, limit: 500 }),
+        descendantsOf(context.data.objects, containerId),
         context.data.types.list(),
         financeSummary(context, { parentId: containerId }),
         context.data.objects.get(containerId),
@@ -815,7 +816,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
       setSummary(nextSummary);
       setWork(children.filter((item) => WORK_TYPES.includes(item.type)));
       setPlanning(children.filter((item) => PLANNING_TYPES.includes(item.type)));
-      setEntries(children.filter((item) => item.type === "financial_entry" || item.type === "time_entry"));
+      setEntries(children.filter((item) => item.parent_id === containerId && (item.type === "financial_entry" || item.type === "time_entry")));
       const props = (() => { try { const parsed = JSON.parse(project?.props ?? "{}") as unknown; return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}; } catch { return {}; } })();
       setProjectProps(props);
       setBudgetDraft({
@@ -871,9 +872,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
     return true;
   });
   const boardWork = filteredWork.filter((item) => schemaField(types, item.type, "status"));
-  const boardStatuses = boardWork.some((item) => item.type === "issue")
-    ? [...new Set([...statusOptions, ...selectOptions(types, "issue", "status")])]
-    : statusOptions;
+  const boardStatuses = boardStatusesForTypes(types, boardWork.map((item) => item.type), projectProps, statusOptions);
 
   async function updateProp(id: string, key: string, value: string) {
     return updateProps(id, { [key]: value });

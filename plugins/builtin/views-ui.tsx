@@ -24,7 +24,7 @@ import {
   type ViewLayout,
 } from "./views.ts";
 import { tagColor } from "./PropertiesEditor.tsx";
-import { defaultStatus, emptyStatusColumns, isClosedStatus, isSimpleStatusSet, schemaField, selectOptions, shownStatuses, statusChoices, statusForType, visibleKanbanColumns } from "./task-statuses.ts";
+import { boardStatusesForTypes, defaultStatus, emptyStatusColumns, isClosedStatus, isSimpleStatusSet, schemaField, selectOptions, shownStatuses, statusChoices, statusForType, visibleKanbanColumns } from "./task-statuses.ts";
 import { appLocale } from "./app-locale.ts";
 import { PluginI18nProvider, tr, useT, type Translate } from "./i18n.tsx";
 import { Select, DatePicker, formatDate } from "../../src/core/ui/index.ts";
@@ -179,7 +179,7 @@ function matchesCondition(object: PluginObject, condition: PluginViewCondition):
     case "not_contains": return !actual.includes(expected);
     case "empty": return actual.length === 0;
     case "not_empty": return actual.length > 0;
-    case "overdue": return actual !== "" && actualDate < today;
+    case "overdue": return !isClosedStatus(fieldValue(object, "status")) && actual !== "" && actualDate < today;
     case "today": return actualDate === today;
     case "this_week": {
       if (!actualDate) return false;
@@ -1428,12 +1428,8 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
     return list;
   }, [objects, search, sortField, sortDir, active?.layout, priorityOptions, types]);
 
-  const boardStatuses = useMemo(() => [...new Set([
-    ...shownStatusOptions,
-    ...[...new Set(visibleObjects.map((object) => object.type))].flatMap((type) =>
-      shownStatuses(selectOptions(types, type, "status"), containerProps, type),
-    ),
-  ])], [shownStatusOptions, visibleObjects, types, containerProps]);
+  const boardStatuses = useMemo(() => boardStatusesForTypes(types, visibleObjects.map((object) => object.type), containerProps, shownStatusOptions),
+    [shownStatusOptions, visibleObjects, types, containerProps]);
   const emptyStatusCount = useMemo(
     () => emptyStatusColumns(boardStatuses, visibleObjects.map((object) => textProp(object, "status"))).length,
     [boardStatuses, visibleObjects],

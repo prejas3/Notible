@@ -90,7 +90,8 @@ function markdownFromNode(node: unknown, listContext: { ordered: boolean; start:
       const prefix = listContext?.ordered ? `${listContext.start + indexInList}. ` : "- ";
       return `${prefix}${inner}`;
     }
-    case "taskItem": {
+    case "taskItem":
+    case "checkboxItem": {
       const inner = (value.content ?? []).map((child) => markdownFromNode(child)).join(" ").trim();
       return `- [${attrs.checked === true ? "x" : " "}] ${inner}`;
     }

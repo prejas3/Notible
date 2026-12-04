@@ -90,6 +90,21 @@ assert.equal(repeated.objects[0].content, "new content");
 assert.equal(repeated.objects[1].id, child.id);
 const rootImport = await transfer.command.execute({ objects: [importedNote] });
 assert.equal(rootImport.objects[0].parent_id, null);
+const repeatedAtRoot = await transfer.command.execute({ objects: [{ ...importedNote, content: "root update" }] });
+assert.equal(repeatedAtRoot.objects[0].id, rootImport.objects[0].id);
+assert.equal(repeatedAtRoot.objects[0].content, "root update");
+const archived = await transferData.create({ type: "note", title: "Archived", parentId: target.id, content: "keep" });
+transfer.state.objects.set(archived.id, { ...archived, archived_at: 1 });
+const trashed = await transferData.create({ type: "note", title: "Archived", parentId: target.id, content: "also keep" });
+transfer.state.objects.set(trashed.id, { ...trashed, trashed_at: 1 });
+const unarchivedCopy = await transfer.command.execute({ objects: [{ id: archived.id, type: "note", title: "Archived", content: "new" }], parentId: target.id });
+assert.notEqual(unarchivedCopy.objects[0].id, archived.id);
+assert.notEqual(unarchivedCopy.objects[0].id, trashed.id);
+const reusedId = await transfer.command.execute({ objects: [{ id: source.id, type: "note", title: "Different type" }], parentId: target.id });
+assert.notEqual(reusedId.objects[0].id, source.id);
+assert.deepEqual(await transferData.get(source.id), source);
+assert.equal((await transferData.get(archived.id)).content, "keep");
+assert.equal((await transferData.get(trashed.id)).content, "also keep");
 assert.deepEqual(await transferData.get(unrelated.id), unrelated);
 await transfer.host.disable(importExportPlugin.manifest.id);
 
@@ -103,6 +118,13 @@ for (const id of ["notible.whiteboard", "notible.calendar", "notible.ai", "notib
   if (id === "notible.editor-extensions") assert.equal((await command.execute({ language: "python", source: "x" })).language, "python");
   if (id === "notible.themes") assert.equal((await command.execute({ themeId: null })).theme, null);
   if (id === "notible.import-export") assert.equal((await command.execute()).count, 0);
+  if (id === "notible.ai") {
+    const closed = ["done", "completed", "complete", "closed", "resolved", "cancelled", "canceled", "archived", "released", "merged"];
+    for (const status of [...closed, "review"]) {
+      await state.data.objects.create({ type: "task", title: status, props: JSON.stringify({ status: ` ${status.toUpperCase()} ` }) });
+    }
+    assert.deepEqual((await command.execute()).suggestions.map(({ object }) => object.title), ["review"]);
+  }
   await host.disable(id);
 }
 

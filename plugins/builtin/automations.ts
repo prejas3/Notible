@@ -259,9 +259,14 @@ export function parsePluginAutomationRules(value: unknown): PluginAutomationRule
  * different relation change on the same object at the same `updated_at`. */
 export interface AutomationRelationEvent { relation: string; change: "added" | "removed"; targetId: string; }
 
+function triggerValueMatches(actual: unknown, expected: string | undefined): boolean {
+  const value = expected?.trim().toLowerCase();
+  return !value || String(actual ?? "").trim().toLowerCase() === value;
+}
+
 export function pluginAutomationMatches(rule: PluginAutomationRule, object: PluginObject, event: PluginAutomationTrigger["type"], changedValues?: Record<string, string>, now = new Date(), relationEvent?: AutomationRelationEvent): boolean {
   if (!rule.enabled || rule.trigger.type !== event) return false;
-  if (rule.trigger.type === "property_changed" && (!(rule.trigger.field in (changedValues ?? {})) || (rule.trigger.value && changedValues?.[rule.trigger.field] !== rule.trigger.value))) return false;
+  if (rule.trigger.type === "property_changed" && (!(rule.trigger.field in (changedValues ?? {})) || !triggerValueMatches(changedValues?.[rule.trigger.field], rule.trigger.value))) return false;
   if (rule.trigger.type === "date_reached") {
     if (isClosedStatus(pluginValue(object, "status"))) return false;
     const raw = pluginDate(pluginValue(object, rule.trigger.field));
@@ -289,7 +294,7 @@ export function pluginAutomationMatches(rule: PluginAutomationRule, object: Plug
 export function previewRuleMatches(rule: PluginAutomationRule, records: PluginObject[], now = new Date()): PluginObject[] {
   return records.filter((record) => {
     if (rule.trigger.type === "date_reached") return pluginAutomationMatches({ ...rule, enabled: true }, record, "date_reached", undefined, now);
-    if (rule.trigger.type === "property_changed" && rule.trigger.value && String(pluginValue(record, rule.trigger.field) ?? "").toLocaleLowerCase() !== rule.trigger.value.toLocaleLowerCase()) return false;
+    if (rule.trigger.type === "property_changed" && !triggerValueMatches(pluginValue(record, rule.trigger.field), rule.trigger.value)) return false;
     return pluginQueryMatches(record, rule.conditions);
   });
 }

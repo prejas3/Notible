@@ -97,7 +97,72 @@ impl std::fmt::Display for ReadError {
     }
 }
 
-pub fn read_note(path: &Path) -> Result<(String, String), ReadError> {
+pub struct MarkdownImport {
+    pub kind: String,
+    pub title: String,
+    pub content: String,
+    pub props: String,
+}
+
+/// CCS/1 RULE: Match the Notible YAML subset emitted by coreMarkdownTransfer.ts.
+fn parse_import(raw: &str, fallback_title: String) -> MarkdownImport {
+    let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let mut body = raw.to_owned();
+    let mut kind = "note".to_owned();
+    let mut props = serde_json::Map::new();
+    let lines: Vec<_> = raw.lines().take(7).collect();
+    if lines.starts_with(&["---", "notible: 1"]) {
+        if let Some(end) = (2..lines.len()).find(|&index| lines[index] == "---") {
+            let metadata: std::collections::BTreeMap<_, _> = lines[2..end]
+                .iter()
+                .filter_map(|line| line.split_once(": "))
+                .filter_map(|(key, value)| {
+                    serde_json::from_str::<String>(value)
+                        .ok()
+                        .map(|value| (key, value))
+                })
+                .collect();
+            if let Some(value) = metadata
+                .get("type")
+                .filter(|value| matches!(value.as_str(), "task" | "issue"))
+            {
+                kind.clone_from(value);
+                for key in ["status", "due", "priority"] {
+                    if let Some(value) = metadata.get(key) {
+                        props.insert(key.into(), serde_json::Value::String(value.clone()));
+                    }
+                }
+            }
+            body = raw
+                .lines()
+                .skip(end + 1)
+                .skip_while(|line| line.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let (first, rest) = body.split_once('\n').unwrap_or((&body, ""));
+            if let Some(title) = first.strip_prefix("# ") {
+                return MarkdownImport {
+                    kind,
+                    title: title.trim().to_owned(),
+                    content: db::markdown_to_tiptap(rest).to_string(),
+                    props: serde_json::Value::Object(props).to_string(),
+                };
+            }
+        }
+    }
+    let title = body
+        .lines()
+        .find_map(|line| line.strip_prefix("# ").map(|title| title.trim().to_owned()))
+        .unwrap_or(fallback_title);
+    MarkdownImport {
+        kind,
+        title,
+        content: db::markdown_to_tiptap(&body).to_string(),
+        props: serde_json::Value::Object(props).to_string(),
+    }
+}
+
+pub fn read_note(path: &Path) -> Result<MarkdownImport, ReadError> {
     let meta = path.metadata().map_err(crate::err_to_string)?;
     if !meta.is_file() {
         return Err(ReadError::Other("not a regular file".into()));
@@ -115,16 +180,13 @@ pub fn read_note(path: &Path) -> Result<(String, String), ReadError> {
         return Err(ReadError::TooLarge);
     }
     let raw = String::from_utf8(raw).map_err(|_| ReadError::InvalidUtf8)?;
-    let title = raw
-        .lines()
-        .find_map(|line| line.strip_prefix("# ").map(|title| title.trim().to_owned()))
-        .unwrap_or_else(|| {
-            path.file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned()
-        });
-    Ok((title, db::markdown_to_tiptap(&raw).to_string()))
+    Ok(parse_import(
+        &raw,
+        path.file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+    ))
 }
 
 fn open_note(conn: &mut Connection, path: &Path) -> Result<db::Object, ReadError> {
@@ -136,7 +198,7 @@ fn open_note(conn: &mut Connection, path: &Path) -> Result<db::Object, ReadError
     if !is_markdown(path) || !is_markdown(&resolved) {
         return Err(ReadError::Other("only Markdown files can be opened".into()));
     }
-    let (title, content) = read_note(&resolved)?;
+    let imported = read_note(&resolved)?;
     // CCS/1 RULE:canonical path -> one live note in this workspace | SEC:source path stays local
     let path_key = format!(
         "{:x}",
@@ -158,8 +220,15 @@ fn open_note(conn: &mut Connection, path: &Path) -> Result<db::Object, ReadError
             }
         }
     }
-    let note = db::create_object(&tx, "note", &title, Some(&content), None, None)
-        .map_err(crate::err_to_string)?;
+    let note = db::create_object(
+        &tx,
+        &imported.kind,
+        &imported.title,
+        Some(&imported.content),
+        Some(&imported.props),
+        None,
+    )
+    .map_err(crate::err_to_string)?;
     tx.execute(
         "INSERT OR REPLACE INTO markdown_open_imports (path_key, note_id) VALUES (?1, ?2)",
         params![path_key, note.id],
@@ -227,6 +296,27 @@ pub fn drain_markdown_opens(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notible_frontmatter_keeps_work_metadata_and_checkbox_state() {
+        let imported = parse_import(
+            "---\r\nnotible: 1\r\ntype: \"issue\"\r\nstatus: \"resolved\"\r\ndue: \"2026-12-05\"\r\npriority: \"high\"\r\n---\r\n\r\n# Release\r\n\r\n- [x] Reviewed\r\n- [ ] Ship\r\n",
+            "Ignored filename".into(),
+        );
+        assert_eq!((&*imported.kind, &*imported.title), ("issue", "Release"));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&imported.props).unwrap(),
+            serde_json::json!({"status":"resolved","due":"2026-12-05","priority":"high"})
+        );
+        let checks = db::index_content("test", &imported.content);
+        assert_eq!(
+            checks
+                .iter()
+                .map(|entry| (entry.value.as_str(), entry.checked))
+                .collect::<Vec<_>>(),
+            vec![("Reviewed", Some(true)), ("Ship", Some(false))]
+        );
+    }
 
     #[test]
     fn resolves_markdown_arguments_against_the_launch_directory() {

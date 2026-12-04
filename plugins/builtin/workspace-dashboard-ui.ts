@@ -2,6 +2,7 @@ import type { ContentIndexEntry, PluginObject, ViewMount } from "../../packages/
 import "./surface.css";
 import "./workspace-dashboard-ui.css";
 import { defaultStatus, isClosedStatus, NEW_PROJECT_PROPS } from "./task-statuses.ts";
+import { CONTAINER_TYPES, descendantsOf } from "./workspace-objects.ts";
 
 /**
  * The workspace dashboard, written against the **public** plugin contract.
@@ -21,7 +22,6 @@ import { defaultStatus, isClosedStatus, NEW_PROJECT_PROPS } from "./task-statuse
 const DAY_MS = 86_400_000;
 /** How far ahead "coming up" reaches. Two weeks fits on one screen. */
 const HORIZON_DAYS = 14;
-const CONTAINER_TYPES = new Set(["project", "folder", "space", "whiteboard"]);
 /** Titles Sync ("(conflict copy — device, date)") and Teams ("(conflict copy,
  * name)") give the losing version. No `$` anchor: Sync may truncate the title. */
 export const isConflictCopy = (title: string | null | undefined) => /\(conflict copy\b/.test(title ?? "");
@@ -200,30 +200,6 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
     controls = [];
   }
 
-  async function descendantsOf(id: string): Promise<PluginObject[]> {
-    // Walk the tree breadth-first through the public query API. There is no
-    // "give me everything under this" call, and adding one would be a Core
-    // privilege a third-party plugin could not use — so this does it the way
-    // any plugin would have to.
-    const collected: PluginObject[] = [];
-    let frontier = [id];
-    const seen = new Set(frontier);
-    for (let depth = 0; depth < 6 && frontier.length > 0; depth += 1) {
-      const next: string[] = [];
-      for (const parentId of frontier) {
-        const children = await plugin.data.objects.query({ parentId, limit: 500 });
-        for (const child of children) {
-          if (seen.has(child.id)) continue;
-          seen.add(child.id);
-          collected.push(child);
-          if (CONTAINER_TYPES.has(child.type)) next.push(child.id);
-        }
-      }
-      frontier = next;
-    }
-    return collected;
-  }
-
   async function render() {
     const revision = ++renderRevision;
     if (!containerId) {
@@ -234,14 +210,22 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
     // the original, for review) but are not work to plan, so the dashboard
     // skips them (Hive #1, 03.10). ponytail: matched by title, the only marker
     // existing copies carry; a props flag would need all three sync plugins.
-    const everything = (await descendantsOf(containerId)).filter((object) => !isConflictCopy(object.title));
+    const everything = (await descendantsOf(plugin.data.objects, containerId)).filter((object) => !isConflictCopy(object.title));
     if (disposed || revision !== renderRevision) return;
 
     const today = new Date().setHours(0, 0, 0, 0);
     const leaves = everything.filter((object) => !CONTAINER_TYPES.has(object.type));
     const projects = everything.filter((object) => object.type === "project");
+    const closedProjects = new Set(projects.filter((project) => isClosedStatus(propsOf(project).status)).map((project) => project.id));
     const titleOf = new Map(everything.map((object) => [object.id, object.title || t("Untitled")]));
     const parents = new Map(everything.map((object) => [object.id, object.parent_id]));
+    function ancestorsOf(object: PluginObject): Set<string> {
+      const ancestors = new Set<string>();
+      for (let parent = object.parent_id; parent && parent !== object.id && !ancestors.has(parent); parent = parents.get(parent)) {
+        ancestors.add(parent);
+      }
+      return ancestors;
+    }
     function compareWork(left: PluginObject, right: PluginObject): number {
       const leftRank = PRIORITY_RANK.get(normalizeStatus(textProp(left, "priority"))) ?? 0;
       const rightRank = PRIORITY_RANK.get(normalizeStatus(textProp(right, "priority"))) ?? 0;
@@ -263,7 +247,7 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
     const nextSevenDays = dated.filter((entry) => entry.days > 0 && entry.days <= 7);
     const later = dated.filter((entry) => entry.days > 7 && entry.days <= HORIZON_DAYS);
     const ignored = new Set(plugin.storage.get<string[]>(ignoreKey(containerId)) ?? []);
-    const dateless = open.filter((entry) => entry.due === null).map((entry) => entry.object);
+    const dateless = open.filter(({ object, due }) => due === null && ![...ancestorsOf(object)].some((id) => closedProjects.has(id))).map(({ object }) => object);
     const undated = dateless.filter((object) => !ignored.has(object.id)).sort(compareWork);
 
     function setIgnored(next: Set<string>) {
@@ -400,22 +384,24 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
     if (triageSection) main.append(triageSection);
 
     // CCS/1 RULE:Project summaries share the deadline list's open-work filter.
-    if (projects.length > 0) {
-      const projectSection = section(t("Projects"), projects.length);
-      const summaryById = new Map(projects.map((object) => [
-        object.id, { object, open: 0, earliest: undefined as number | undefined },
+    const activeProjects = projects.filter((project) => !closedProjects.has(project.id));
+    if (activeProjects.length > 0) {
+      const projectSection = section(t("Projects"), activeProjects.length);
+      const summaryById = new Map(activeProjects.map((object) => [
+        object.id, { object, open: 0, withDue: 0, earliest: undefined as number | undefined },
       ]));
-      for (const { object, days } of dated) {
-        const seen = new Set([object.id]);
-        let parent = object.parent_id;
-        while (parent && !seen.has(parent)) {
-          seen.add(parent);
+      for (const { object, due } of open) {
+        for (const parent of ancestorsOf(object)) {
+          if (closedProjects.has(parent)) break;
           const summary = summaryById.get(parent);
           if (summary) {
             summary.open += 1;
-            summary.earliest ??= days;
+            if (due !== null) {
+              summary.withDue += 1;
+              const days = dayDiff(due, today);
+              summary.earliest = Math.min(summary.earliest ?? days, days);
+            }
           }
-          parent = parents.get(parent);
         }
       }
       const summaries = Array.from(summaryById.values()).sort((left, right) => right.open - left.open);
@@ -424,7 +410,7 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
         card.type = "button";
         card.className = "wd-project";
         card.append(el("span", summary.object.title || t("Untitled"), "wd-row-label"));
-        card.append(el("span", t("Open items with deadlines: {count}", { count: summary.open }), "wd-row-meta"));
+        card.append(el("span", t("Open: {count} (with due date: {dated})", { count: summary.open, dated: summary.withDue }), "wd-row-meta"));
         if (summary.earliest !== undefined) {
           card.append(el("span", t("Earliest deadline: {date}", { date: whenLabel(summary.earliest, t) }),
             summary.earliest < 0 ? "wd-row-meta wd-overdue-date" : "wd-row-meta"));
@@ -439,6 +425,12 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
     try {
       const key = `wd-ignored-checklists:${containerId}`;
       const ignoredSources = new Set(plugin.storage.get<string[]>(key) ?? []);
+      const missing = await Promise.all([...ignoredSources].filter((id) => !titleOf.has(id)).map(async (id) =>
+        await plugin.data.objects.get(id) ? null : id,
+      ));
+      if (disposed || revision !== renderRevision) return;
+      for (const id of missing) if (id) ignoredSources.delete(id);
+      if (missing.some(Boolean)) plugin.storage.set(key, [...ignoredSources]);
       const objectIds = everything.filter((object) =>
         !ignoredSources.has(object.id) && !isClosedStatus(propsOf(object).status),
       ).map((object) => object.id);
@@ -475,7 +467,7 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
             }
             list.append(wrap);
           }
-          toggle.textContent = t(showAllCheckboxes ? "Show less" : "Show all");
+          toggle.textContent = showAllCheckboxes ? t("Show less") : t("Show all");
           toggle.setAttribute("aria-expanded", String(showAllCheckboxes));
         }
         renderCheckboxes();
@@ -499,7 +491,7 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
 
     const recent = [...leaves].sort((left, right) => right.updated_at - left.updated_at).slice(0, 8);
     if (recent.length > 0) {
-      const recentSection = section(t("Recently opened"));
+      const recentSection = section(t("Recently changed"));
       for (const object of recent) {
         recentSection.append(openRow(
           object.title || t("Untitled"),

@@ -1,6 +1,6 @@
 # Notible Plugin API — full documentation
 
-Applies to `apiVersion` **1.28** — the contract is frozen on 1.x. Source
+Applies to `apiVersion` **1.29** — the contract is frozen on 1.x. Source
 contract: `packages/plugin-api/src/index.ts`.
 
 Everything below is public and **stable within 1.x**: adding things is a minor
@@ -306,10 +306,10 @@ interface ContentIndexQuery {
   kind?: "heading" | "tag" | "link" | "task";
   value?: string;      // exact match, case-insensitive
   objectId?: string;
-  objectIds?: string[]; // restrict to these source IDs
-  checked?: boolean;   // filter by checkbox state
+  objectIds?: string[]; // restrict to these source IDs (since 1.29)
+  checked?: boolean;   // filter by checkbox state (since 1.29)
   limit?: number;      // default 500, maximum 5000
-  offset?: number;     // results are ordered by source ID and document order
+  offset?: number;     // newest source changes first, then stable document order (since 1.29)
 }
 ```
 

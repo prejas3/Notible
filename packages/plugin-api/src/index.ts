@@ -4,7 +4,7 @@
  * without depending on Core internals.
  */
 
-export const EXTENSION_API_VERSION = "1.28";
+export const EXTENSION_API_VERSION = "1.29";
 
 /**
  * Can a plugin declaring `declared` run on a host offering `host`?
@@ -761,12 +761,12 @@ export interface ContentIndexQuery {
   /** Exact, case-insensitive match on the entry value. */
   value?: string;
   objectId?: string;
-  /** Scope to these object IDs. An empty array matches nothing. */
+  /** Scope to these object IDs. An empty array matches nothing. Since 1.29. */
   objectIds?: string[];
-  /** Require a checked or unchecked task. */
+  /** Require a checked or unchecked task. Since 1.29. */
   checked?: boolean;
   limit?: number;
-  /** Skip this many entries in object ID and document order. */
+  /** Skip this many entries. Sources sort by last change, with stable document order. Since 1.29. */
   offset?: number;
 }
 

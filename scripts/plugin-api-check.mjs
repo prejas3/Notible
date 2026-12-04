@@ -79,7 +79,7 @@ import {
 // the "workspace.corner" slot — what a helper plugin ("Nib") needs.
 // 1.24 (E14B-API, Hive #2): persistent code-block renderers with
 // updateSource/readOnly, insertsBlock slash commands, creates.slashMenu.
-assert.equal(EXTENSION_API_VERSION, "1.28");
+assert.equal(EXTENSION_API_VERSION, "1.29");
 assert.equal(isApiVersionCompatible("1.21", "1.22"), true, "a 1.21 plugin must stay compatible with a 1.22 host (minor bump)");
 assert.equal(isApiVersionCompatible("1.22", "1.23"), true, "a 1.22 plugin must stay compatible with a 1.23 host (minor bump)");
 assert.equal(isApiVersionCompatible("1.23", "1.24"), true, "a 1.23 plugin must stay compatible with a 1.24 host (minor bump)");
@@ -175,7 +175,7 @@ for (const [name, source] of [["src/index.ts", contractSource], ["notible-plugin
 // The editor types ship to plugin authors and are hand-maintained next to the
 // contract; a version skew between them is exactly the drift that made
 // README.md sit at 1.1 while the contract went to 1.3.
-assert.match(editorTypes, /EXTENSION_API_VERSION: "1.28"/, "notible-plugin-api.d.ts is not at 1.28");
+assert.match(editorTypes, /EXTENSION_API_VERSION: "1.29"/, "notible-plugin-api.d.ts is not at 1.29");
 assert.match(editorTypes, /importImageFromUrl\(url: string\): Promise<string>/, "notible-plugin-api.d.ts is missing MediaApi.importImageFromUrl (1.28)");
 assert.match(editorTypes, /networkHosts\?: string\[\];/, "notible-plugin-api.d.ts is missing manifest.networkHosts (1.28)");
 assert.match(editorTypes, /pickImage\(\): Promise<string \| null>/, "notible-plugin-api.d.ts is missing MediaApi.pickImage (1.27)");

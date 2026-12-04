@@ -117,6 +117,8 @@ async function run() {
     await page.getByRole("menuitemcheckbox", { name: "Hide empty statuses" }).click();
     assert.equal(await columns.count(), 5, "the populated To do column stays visible");
     await page.locator(".core-object-row", { hasText: "Simple status project" }).click();
+    await page.getByRole("combobox", { name: "Showing", exact: true }).click();
+    await page.getByRole("option", { name: "All types", exact: true }).click();
     await page.getByRole("button", { name: "+ New task", exact: true }).click();
     const newTaskForm = page.locator(".plugin-view-create-form");
     await newTaskForm.getByRole("textbox", { name: "Title" }).fill("Simple task");
