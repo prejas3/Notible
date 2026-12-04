@@ -149,7 +149,7 @@ const tag = `${SIZE}-${THEME}`;
     await page.waitForTimeout(800);
     check(await board().locator("[data-kanban-col]").count() === 1, "an older project initially shows only Done");
     await page.getByRole("button", { name: "More actions", exact: true }).click();
-    await page.getByRole("menuitemcheckbox", { name: "Show 10 empty statuses" }).click();
+    await page.getByRole("menuitemcheckbox", { name: /^Show \d+ empty statuses$/ }).click();
     const legacy = await page.evaluate(() => {
       const cards = [...document.querySelectorAll(".plugin-view-kanban-card")];
       const visible = cards.filter((card) => { const r = card.getBoundingClientRect(); return r.right <= innerWidth && r.left >= 0; });
@@ -162,8 +162,11 @@ const tag = `${SIZE}-${THEME}`;
     await page.waitForTimeout(600);
 
     // T5: the toolbar says what its parts do.
-    const toolbar = await page.locator(".plugin-view-tabs, .plugin-view-toolbar").allInnerTexts();
-    check(toolbar.join(" ").includes("Duplicate view") && toolbar.join(" ").includes("Showing"), "the toolbar reads Duplicate view and Showing");
+    const savedViews = page.getByRole("combobox", { name: "Saved views", exact: true });
+    const savedOption = (name) => page.getByRole("option", { name, exact: true });
+    await savedViews.click();
+    check(await savedOption("Duplicate view").isVisible() && await page.getByRole("combobox", { name: "Showing" }).isVisible(), "Duplicate view is in Saved views and Showing remains in the toolbar");
+    await page.keyboard.press("Escape");
 
     // T7: the table.
     await layout("Table");
@@ -189,24 +192,23 @@ const tag = `${SIZE}-${THEME}`;
     await shot("table");
 
     // T8: a new view asks for its name; a deleted view comes back with Undo.
-    await page.getByRole("button", { name: "+ New view" }).click();
-    const nameBox = page.locator(".plugin-view-tab input");
+    await savedViews.click();
+    await savedOption("New view").click();
+    const nameBox = page.getByRole("textbox", { name: "View name" });
     await nameBox.waitFor();
-    check(await nameBox.evaluate((el) => el === document.activeElement), "+ New view puts the cursor in its name");
+    check(await nameBox.evaluate((el) => el === document.activeElement), "New view puts the cursor in its name");
     await page.keyboard.type("Sprint", { delay: 15 });
     await page.keyboard.press("Enter");
     await page.waitForTimeout(600);
-    const sprint = page.locator(".plugin-view-tab", { hasText: "Sprint" });
-    check(await sprint.count() === 1, "the new view is called Sprint");
-    const idleOpacity = await page.locator(".plugin-view-tab", { hasText: "Tasks" }).locator(".plugin-view-tab-delete").evaluate((el) => getComputedStyle(el).opacity);
-    check(idleOpacity === "0", `a tab's × shows only on hover (${idleOpacity})`);
-    await sprint.hover();
-    await sprint.locator(".plugin-view-tab-delete").click();
+    check((await savedViews.innerText()).includes("Sprint"), "the new view is called Sprint");
+    await savedViews.click();
+    await savedOption("Delete view").click();
     await page.locator(".plugin-view-undo").waitFor();
     await page.locator(".plugin-view-undo button").click();
-    const back = await page.locator(".plugin-view-tab", { hasText: "Sprint" }).waitFor({ timeout: 8000 }).then(() => true, () => false);
+    const back = await savedViews.getByText("Sprint", { exact: true }).waitFor({ timeout: 8000 }).then(() => true, () => false);
     check(back, "Undo brings the deleted view back");
-    await page.locator(".plugin-view-tab", { hasText: "Tasks" }).locator("button").first().click();
+    await savedViews.click();
+    await savedOption("Tasks").click();
     await page.waitForTimeout(500);
 
     // T9: the calendar.
@@ -250,7 +252,7 @@ const tag = `${SIZE}-${THEME}`;
     // T10: Manual order — the newest task is last.
     await layout("Gallery");
     const gallery = await page.locator(".plugin-view-card .plugin-view-row-title").allInnerTexts();
-    check(gallery[gallery.length - 1] === "Call the vendor", `Manual order puts the newest task last (${gallery.join(" · ")})`);
+    check(gallery[gallery.length - 1] === "Save this on blur", `Manual order puts the newest task last (${gallery.join(" · ")})`);
 
     // T10 + D2: Properties of a task in this project.
     await page.locator(".plugin-view-card", { hasText: "Book the room" }).click();

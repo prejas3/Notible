@@ -3476,6 +3476,13 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     </div>;
   })}</div>;
 
+  const containerHeading = section === "notes" && selected && ["project", "folder", "space"].includes(selected.type);
+  const sidebarToggle = <button type="button" className="core-menu-toggle" aria-controls="core-sidebar" aria-expanded={sidebarOpen} aria-label={t("Show notes and menu")} title={t("Show notes and menu")} onClick={() => setSidebarOpen((open) => !open)}><Menu size={18} aria-hidden="true" /></button>;
+  const breadcrumb = <nav className="core-eyebrow core-breadcrumb" aria-label={t("Where this is")}>
+            <button type="button" onClick={() => { void goToTopLevel(); }}>{t("All notes")}</button>
+            {selectedPath.map((ancestor) => <span key={ancestor.id}><span aria-hidden="true">›</span><button type="button" onClick={() => void openObject(ancestor.id)}>{ancestor.title || t("Untitled note")}</button></span>)}
+          </nav>;
+  const titleField = selected && <textarea className="core-title-input" rows={1} spellCheck={false} value={title} placeholder={selected.type === "project" ? t("Untitled project") : selected.type === "note" ? t("Untitled note") : t("Untitled")} onKeyDown={(event) => { if (event.nativeEvent.isComposing) return; if (event.key === "Escape" && untouchedBlankNote()) { event.preventDefault(); discardBlankNote(); } else if (event.key === "Enter") { event.preventDefault(); enterBodyFromTitle(event.currentTarget); } }} onChange={(event) => applyTitle(event.target.value)} aria-label={t("Note title")} />;
   return (
     <main className={`core-shell core-${density}${focusModeOn ? " core-focus-mode" : ""}${sidebarOpen ? " is-sidebar-open" : ""}`} data-core-only="true" data-notible-density={density}>
       {sidebarOpen && <div className="core-sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
@@ -3605,13 +3612,10 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       </aside>
 
       <section className="core-main" data-notible-region="main">
-        <header className="core-topbar"><button type="button" className="core-menu-toggle" aria-controls="core-sidebar" aria-expanded={sidebarOpen} aria-label={t("Show notes and menu")} title={t("Show notes and menu")} onClick={() => setSidebarOpen((open) => !open)}><Menu size={18} aria-hidden="true" /></button><div>{section === "notes" && selected && !activePluginView
-          ? <nav className="core-eyebrow core-breadcrumb" aria-label={t("Where this is")}>
-            <button type="button" onClick={() => { void goToTopLevel(); }}>{t("All notes")}</button>
-            {selectedPath.map((ancestor) => <span key={ancestor.id}><span aria-hidden="true">›</span><button type="button" onClick={() => void openObject(ancestor.id)}>{ancestor.title || t("Untitled note")}</button></span>)}
-          </nav>
+        {!containerHeading && <header className="core-topbar">{sidebarToggle}<div>{section === "notes" && selected && !activePluginView
+          ? breadcrumb
           : <p className="core-eyebrow">{activePluginView ? shownTitle(activePluginView.pluginId, coreHost.getPluginContext(activePluginView.pluginId)?.manifest.name ?? "") : "Notible"}</p>}<h1>{activePluginView ? shownTitle(activePluginView.pluginId, activePluginView.registration.title) :section === "notes" ? t("Notes") : section === "help" ? t("Help") : t("Settings")}</h1></div><div className="core-top-actions">
-          {section !== "notes" && <button type="button" className="core-back-button" onClick={goBack}><ArrowLeft size={15} /> {t("Back")}</button>}</div></header>
+          {section !== "notes" && <button type="button" className="core-back-button" onClick={goBack}><ArrowLeft size={15} /> {t("Back")}</button>}</div></header>}
         {error && <div className="core-alert" role="alert"><span>{error}</span><button type="button" className="core-notice-action" onClick={() => setError("")} aria-label={t("Close")}>×</button></div>}
         {notice && <div className="core-notice" role="status">{notice.text}{notice.action && <button type="button" className="core-notice-action" onClick={() => { const action = notice.action; setNotice(null); action?.run(); }}>{notice.action.label}</button>}</div>}
 
@@ -3622,7 +3626,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
           <section className={`core-editor-panel${selected && !hasContainerSurface(selected.type, containerTypes, objectTabTypes) ? " is-note" : ""}`}>
             {!selected ? <div className="core-editor-empty"><div className="core-empty-icon"><FileText size={21} /></div><h2>{allObjects.length ? t("Pick something on the left") : t("Start with a note")}</h2><p>{t("Use + to create a note, project or whiteboard. Inside a note, type / for headings, lists, checklists and more.")}</p></div> : <>
               {syncConflicts.some(d=>d.copyId===selected.id || d.originalId===selected.id) && <div className="core-conflict-banner"><span>{t("A saved version needs review.")}</span><button type="button" className="core-button" onClick={()=>void openSyncConflictsRef.current(conflictCopyFor(selected.id)).catch(showError)}>{t("Resolve conflict")}</button></div>}
-              <div className="core-editor-toolbar"><div className="core-editor-status-group"><span className={`core-dirty${dirty || saving || justSaved ? " is-visible" : ""}${justSaved && !dirty && !saving ? " is-saved" : ""}`} role="status">{saving ? t("Saving…") : dirty ? t("Saving shortly…") : t("Saved")}</span>{proseProfile && !focusModeAvailable && <span className="core-editor-rules core-focus-keep">{t("editing rules")} · {proseProfile.pluginName}</span>}</div><div
+              <header className={`core-editor-toolbar${containerHeading ? " core-container-header" : ""}`}>
+                {containerHeading && <div className="core-container-heading">{sidebarToggle}<div>{breadcrumb}<h1 aria-label={title || t("Untitled")}>{titleField}</h1></div></div>}
+                <div className="core-editor-status-group"><span className={`core-dirty${dirty || saving || justSaved ? " is-visible" : ""}${justSaved && !dirty && !saving ? " is-saved" : ""}`} role="status">{saving ? t("Saving…") : dirty ? t("Saving shortly…") : t("Saved")}</span>{proseProfile && !focusModeAvailable && <span className="core-editor-rules core-focus-keep">{t("editing rules")} · {proseProfile.pluginName}</span>}</div><div
                 className="core-editor-actions"
                 onPointerOver={(event) => {
                   const action = (event.target as Element).closest("button");
@@ -3643,9 +3649,8 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                 />}</div>
                 {/* CCS/1 RULE:PROJECT-ACTIONS-LABELLED Projects label Move to… and Download like every other row; the 520px container query folds the labels (NO-124). */}<button type="button" className="core-button core-button-secondary core-note-action" onClick={() => exportSelectedAsMarkdown()} aria-label={t("Download as Markdown (.md)")}><Download size={15} aria-hidden="true" /><span>{t("Download")}</span></button>
                 <button type="button" className="core-icon-action core-action-tooltip" onClick={() => void removeNote()} aria-label={t("Move to trash")}><Trash2 size={15} /></button>
-                <PluginSlot name="editor.toolbar" objectId={selected?.id} inline />{focusModeAvailable && <button type="button" className="core-icon-action core-action-tooltip core-focus-keep" onClick={toggleFocusMode} aria-label={t(focusMode ? "Exit focus mode" : "Focus mode")}>{focusMode ? <Maximize2 size={15} /> : <Minimize2 size={15} />}</button>}</div></div>
-              <div className="core-object-kind-banner"><strong>{objectTypeLabel(selected)}</strong></div>
-              <textarea className="core-title-input" rows={1} spellCheck={false} value={title} placeholder={selected.type === "project" ? t("Untitled project") : selected.type === "note" ? t("Untitled note") : t("Untitled")} onKeyDown={(event) => { if (event.nativeEvent.isComposing) return; if (event.key === "Escape" && untouchedBlankNote()) { event.preventDefault(); discardBlankNote(); } else if (event.key === "Enter") { event.preventDefault(); enterBodyFromTitle(event.currentTarget); } }} onChange={(event) => applyTitle(event.target.value)} aria-label={t("Note title")} />
+                <PluginSlot name="editor.toolbar" objectId={selected?.id} inline />{focusModeAvailable && <button type="button" className="core-icon-action core-action-tooltip core-focus-keep" onClick={toggleFocusMode} aria-label={t(focusMode ? "Exit focus mode" : "Focus mode")}>{focusMode ? <Maximize2 size={15} /> : <Minimize2 size={15} />}</button>}</div></header>
+              {!containerHeading && <><div className="core-object-kind-banner"><strong>{objectTypeLabel(selected)}</strong></div>{titleField}</>}
               {/* Static breadcrumb text, not part of the note body. Clicking in the
                   gap right below the title (between it and the first block, e.g.
                   an image) used to land the browser's plain-text selection here

@@ -19,7 +19,8 @@
 }
 .plugin-view-toolbar select, .plugin-view-toolbar input { box-sizing: border-box; min-height: 34px; border: 1px solid var(--notible-border); border-radius: 8px; padding: 6px 9px; background: var(--notible-surface); color: var(--notible-text); font: inherit; }
 .plugin-view-load-row input { flex: 1 1 260px; min-width: 180px; }
-.plugin-view-toolbar { align-items: center; padding: 12px 0; border-bottom: 1px solid var(--notible-border); }
+.plugin-view-toolbar { align-items: center; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--notible-border); }
+.plugin-view-saved-picker, .plugin-view-toolbar .plugin-view-name-input { width: 132px; }
 .plugin-view-toolbar label, .plugin-view-create-form label { display: grid; gap: 4px; color: var(--notible-muted); font-size: 11px; }
 /* Segmented control — one bordered group, not six loose text buttons. */
 .plugin-view-layouts { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--notible-border); border-radius: 8px; overflow: hidden; }
@@ -46,7 +47,7 @@
 .plugin-view-tab.active > button { color: var(--notible-text); }
 .plugin-view-tab input { width: 120px; margin: 3px; }
 .plugin-view-tab-delete:hover { color: var(--notible-danger); }
-.plugin-view-summary { padding: 12px 0; color: var(--notible-muted); font-size: 12px; }
+.plugin-view-summary { padding: 6px 0; color: var(--notible-muted); font-size: 12px; }
 .plugin-view-error { margin-top: 12px; }
 .plugin-view-empty { justify-items: start; text-align: left; padding: 12px 0; }
 /* No fill — the form sits on the app background like everything else on this

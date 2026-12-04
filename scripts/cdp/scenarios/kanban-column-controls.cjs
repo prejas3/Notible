@@ -119,7 +119,7 @@ async function run() {
     await page.locator(".core-object-row", { hasText: "Simple status project" }).click();
     await page.getByRole("combobox", { name: "Showing", exact: true }).click();
     await page.getByRole("option", { name: "All types", exact: true }).click();
-    await page.getByRole("button", { name: "+ New task", exact: true }).click();
+    await page.getByRole("button", { name: "New task", exact: true }).click();
     const newTaskForm = page.locator(".plugin-view-create-form");
     await newTaskForm.getByRole("textbox", { name: "Title" }).fill("Simple task");
     await newTaskForm.getByRole("button", { name: "Add", exact: true }).click();

@@ -1798,6 +1798,12 @@ kbd { border: 1px solid var(--core-line); border-bottom-width: 2px; border-radiu
 /* Reference UI: quiet navigation, clear hierarchy and one primary action. */
 .core-main { padding: 24px clamp(20px, 3vw, 48px) 32px; }
 .core-editor-toolbar { margin-bottom: 16px; }
+.core-editor-toolbar.core-container-header { align-items: flex-end; flex-wrap: wrap; margin-bottom: 12px; }
+.core-container-heading { flex: 1 1 240px; align-items: flex-start; min-width: 0; }
+.core-container-heading > div { flex: 1; min-width: 0; }
+.core-container-heading h1 { margin: 0; }
+.core-container-heading .core-title-input { font-size: clamp(26px, 2.2vw, 34px); }
+.core-container-header .core-editor-status-group { min-width: 0; }
 .core-title-input { font-size: clamp(28px, 2.4vw, 36px); letter-spacing: -.035em; }
 .core-object-tabs { gap: 8px; overflow-x: auto; margin-bottom: 18px; }
 .core-object-tabs button { display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0; padding: 12px 10px; white-space: nowrap; }
@@ -1991,7 +1997,7 @@ p:has(+ .core-row-delete-actions),
   .core-properties-aside { display: none; }
   .core-properties-aside.is-open { display: block; }
 }
-.core-object-tabbar { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 18px; border-bottom: 1px solid var(--core-line-subtle); }
+.core-object-tabbar { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 10px; border-bottom: 1px solid var(--core-line-subtle); }
 .core-object-tabbar > .core-object-tabs { flex: 1 1 auto; min-width: 0; margin-bottom: 0; border-bottom: 0; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
 .core-object-tabbar > .core-object-tabs::-webkit-scrollbar { display: none; }
 .core-object-tabbar > .core-object-tabs-modules { flex: none; }

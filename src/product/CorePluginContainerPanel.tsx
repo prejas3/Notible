@@ -5,7 +5,7 @@ import { SlidersHorizontal } from "lucide-react";
 import { useCoreI18n } from "../core/app/core-i18n";
 import { coreDataApi } from "../core/data/core-data-api";
 import type { ObjectTabRegistration } from "../core/extensions/types";
-import { availableModules, filterTabsByModules, normaliseModules } from "./container-modules";
+import { availableModules, filterTabsByModules, normaliseModules, objectTabLabel } from "./container-modules";
 import { ContainerModulePicker } from "./ContainerModulePicker";
 
 const CONTAINER_KINDS = ["project", "folder", "space"];
@@ -40,9 +40,9 @@ function objectTabsFor(objectType: string, enabled?: string[]): TabItem[] {
   const all = coreHost.getSnapshot()
     .flatMap((snapshot) => ((snapshot.objectTabs ?? []) as RegisteredTab[]).map((tab) => ({ pluginId: snapshot.pluginId, tab })))
     .filter(({ tab }) => tab.objectTypes.includes(objectType as never))
-    // `order` decides, `id` breaks ties — deliberately not `label`, which is
-    // translatable and would make tab order depend on the interface language.
-    .sort((left, right) => (left.tab.order ?? 50) - (right.tab.order ?? 50) || left.tab.id.localeCompare(right.tab.id));
+    // CCS/1 RULE: Built-in view registrations precede extension mounts; order and id break ties.
+    .sort((left, right) => Number(Boolean(right.tab.viewId)) - Number(Boolean(left.tab.viewId))
+      || (left.tab.order ?? 50) - (right.tab.order ?? 50) || left.tab.id.localeCompare(right.tab.id));
   return filterTabsByModules(all, enabled);
 }
 
@@ -142,14 +142,17 @@ export function CorePluginContainerPanel({
     {/* The tabs scroll on their own (wheel too) with a fade, never a bare
         scrollbar; Modules sits outside them, so it is never cut off (V-SURFACES-04). */}
     <div className="core-object-tabs" role="tablist" onWheel={(event) => { if (event.deltaY && !event.deltaX) event.currentTarget.scrollLeft += event.deltaY; }}>
-      {tabs.map(({ pluginId, tab }) => <button
+      {tabs.map(({ pluginId, tab }) => {
+        const label = objectTabLabel(pluginId, tab, objectType);
+        return <button
         key={tab.id}
         type="button"
         role="tab"
         aria-selected={tab.id === active?.tab.id}
         className={tab.id === active?.tab.id ? "is-active" : ""}
         onClick={() => selectTab(tab.id)}
-      >{coreHost.getPluginContext(pluginId)?.i18n.t(tab.label) ?? t(tab.label)}</button>)}
+      >{coreHost.getPluginContext(pluginId)?.i18n.t(label) ?? t(label)}</button>;
+      })}
     </div>
       {showModulesButton && <>
         <button

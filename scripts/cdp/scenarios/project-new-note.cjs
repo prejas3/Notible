@@ -21,7 +21,7 @@ async function run() {
     const projectTab = (label) => page.locator(".core-object-tabs button").filter({ hasText: new RegExp(`^${label}$`) });
     const main = page.locator(".core-main");
     const title = main.getByRole("textbox", { name: "Note title", exact: true });
-    const toolbar = main.locator(".core-editor-toolbar");
+    const toolbar = main.locator(".core-editor-toolbar .core-editor-actions");
     const createInProject = async () => {
       await button("Create a note, folder or project").click();
       const menu = page.getByRole("menu").filter({ hasText: "Inside Demo project" });
@@ -59,8 +59,8 @@ async function run() {
     }, project.id);
 
     await projectTab("Tasks").click();
-    await button("+ New view").waitFor();
-    await button("+ New task").click();
+    await page.getByRole("combobox", { name: "Saved views", exact: true }).waitFor();
+    await button("New task").click();
     const composer = page.locator(".plugin-view-create-form");
     const composerType = composer.getByRole("combobox", { name: "Type", exact: true });
     const moreFields = composer.getByRole("button", { name: "More fields", exact: true });
@@ -73,7 +73,7 @@ async function run() {
     const showing = page.getByRole("combobox", { name: "Showing", exact: true });
     await showing.click();
     await page.getByRole("option", { name: "Issue", exact: true }).click();
-    await button("+ New issue").click();
+    await button("New issue").click();
     await moreFields.click();
     assert.equal(await composerType.innerText(), "Issue");
     await closeComposer.click();
