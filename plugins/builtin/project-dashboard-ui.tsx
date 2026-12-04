@@ -2,8 +2,8 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import type { CSSProperties, DragEvent as ReactDragEvent, PointerEvent as ReactPointerEvent } from "react";
 import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import type { PluginContext, PluginObject, PluginType } from "../../packages/plugin-api/src/index.ts";
-import { ViewContent, dateLabel, selectOptions } from "./views-ui.tsx";
-import { isClosedStatus, shownStatuses } from "./task-statuses.ts";
+import { ViewContent, dateLabel } from "./views-ui.tsx";
+import { defaultStatus, isClosedStatus, schemaField, selectOptions, shownStatuses, statusForType } from "./task-statuses.ts";
 import { CalendarMonthView } from "./CalendarMonthView.tsx";
 import { financeSummary, financeCsv, financeRows, financeImportRow, formatFinanceAmount, FINANCE_HEADERS, xlsxBytes, bytesToBase64, type FinanceSummary, type FinanceAlert } from "./finance.ts";
 import { parseDelimited } from "./views.ts";
@@ -985,9 +985,11 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
     void updateProps(id, { startDate: isoDay(newStart), [endKeyOf(dragged)]: isoDay(newStart + duration) });
   }
 
-  async function createTask(status?: string) {
+  async function createTask(status?: string, type = "task") {
     try {
-      await context.data.objects.create({ type: "task", title: t("New task"), parentId: containerId, props: JSON.stringify({ status: status || "todo", priority: "none" }) });
+      const selectedStatus = status === undefined ? defaultStatus(types, type) : statusForType(types, type, status);
+      if (status !== undefined && selectedStatus === undefined) return;
+      await context.data.objects.create({ type, title: t(type === "issue" ? "New issue" : "New task"), parentId: containerId, props: JSON.stringify({ status: selectedStatus, priority: "none" }) });
       await refresh();
       host?.notifyChanged();
     } catch (value) { setError(errorMessage(value)); }
@@ -1139,7 +1141,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
         {propertyFilterKey && <label className="pd-filter">{t("Value")}<Select value={propertyFilterValue} ariaLabel={t("Value")} placeholder={t("Any")} onChange={(next) => setPropertyFilterValue(next)} options={propertyValueOptions.map((value) => ({ value, label: value }))} /></label>}
       </div>
       <div className="pd-kanban-scroll">
-        <ViewContent layout="kanban" objects={filteredWork} statusOptions={statusOptions.length > 0 ? statusOptions : ["todo", "in-progress", "done"]} priorityOptions={priorityOptions.length > 0 ? priorityOptions : ["low", "medium", "high"]} onOpenObject={(id) => void host?.openObject(id)} onUpdateProp={(id, key, value) => void updateProp(id, key, value)} onCreate={(_type, _date, status) => void createTask(status)} />
+        <ViewContent layout="kanban" objects={filteredWork.filter((item) => schemaField(types, item.type, "status"))} types={types} statusOptions={[...new Set([...statusOptions, ...selectOptions(types, "issue", "status")])]} priorityOptions={priorityOptions.length > 0 ? priorityOptions : ["low", "medium", "high"]} onOpenObject={(id) => void host?.openObject(id)} onUpdateProp={(id, key, value) => void updateProp(id, key, value)} onCreate={(_type, _date, status) => void createTask(status, status && statusForType(types, "task", status) === undefined ? "issue" : "task")} />
       </div>
     </div>}
 

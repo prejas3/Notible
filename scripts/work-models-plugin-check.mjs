@@ -58,6 +58,8 @@ const project = await createProject.execute("Launch project");
 assert.equal(project.type, "project");
 assert.equal(project.title, "Launch project");
 assert.equal(state.records.length, 1);
+const createIssue = snapshot[0].commands.find((candidate) => candidate.id === "create-issue");
+assert.equal(JSON.parse((await createIssue.execute("New bug")).props).status, "triage");
 // create-project forwards a _modules list into the new project's props.
 const withModules = await createProject.execute({ title: "Scoped", modules: ["notible.views:tasks", "notible.planning:finance"] });
 assert.equal(withModules.type, "project");

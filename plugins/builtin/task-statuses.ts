@@ -1,3 +1,5 @@
+import type { PluginType } from "../../packages/plugin-api/src/index.ts";
+
 /**
  * Which task statuses a project shows (repair plan D2, 01.10). The Task type
  * keeps all 11 statuses and no data changes; a project created from 0.93.3 on
@@ -17,6 +19,31 @@ const CLOSED_STATUSES = new Set([
 
 export function isClosedStatus(status: unknown): boolean {
   return typeof status === "string" && CLOSED_STATUSES.has(status.trim().toLowerCase());
+}
+
+export function schemaField(types: PluginType[], typeName: string, field: string): { options?: unknown } | undefined {
+  const type = types.find((candidate) => candidate.name === typeName);
+  if (!type) return undefined;
+  try {
+    return JSON.parse(type.schema)?.fields?.[field] ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function selectOptions(types: PluginType[], typeName: string, field: string): string[] {
+  const options = schemaField(types, typeName, field)?.options;
+  return Array.isArray(options) ? options.filter((value): value is string => typeof value === "string") : [];
+}
+
+export function defaultStatus(types: PluginType[], typeName: string): string | undefined {
+  return selectOptions(types, typeName, "status").find((status) => status.trim() && !isClosedStatus(status));
+}
+
+export function statusForType(types: PluginType[], typeName: string, value: string): string | undefined {
+  if (!schemaField(types, typeName, "status")) return undefined;
+  if (!value) return "";
+  return selectOptions(types, typeName, "status").find((option) => option.toLowerCase() === value.toLowerCase());
 }
 
 export function isSimpleStatusSet(containerProps: Record<string, unknown> | undefined): boolean {

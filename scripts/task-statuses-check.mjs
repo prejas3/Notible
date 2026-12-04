@@ -1,7 +1,7 @@
 // R4 T2 (repair plan D2): which task statuses a project shows.
 //   node --experimental-strip-types scripts/task-statuses-check.mjs
 import assert from "node:assert/strict";
-import { emptyStatusColumns, isClosedStatus, NEW_PROJECT_PROPS, SIMPLE_TASK_STATUSES, shownStatuses, statusChoices, visibleKanbanColumns } from "../plugins/builtin/task-statuses.ts";
+import { emptyStatusColumns, isClosedStatus, NEW_PROJECT_PROPS, schemaField, SIMPLE_TASK_STATUSES, shownStatuses, statusChoices, statusForType, visibleKanbanColumns } from "../plugins/builtin/task-statuses.ts";
 import { WORK_MODEL_DEFINITIONS } from "../plugins/builtin/work-models.ts";
 
 for (const status of ["done", "completed", "complete", "closed", "resolved", "cancelled", "canceled", "archived", "released", "merged"]) {
@@ -22,6 +22,12 @@ assert.deepEqual(shownStatuses(all, undefined, "task"), all);
 assert.deepEqual(shownStatuses(all, { statusSet: "all" }, "task"), all);
 // Only tasks: issues keep their own lifecycle.
 const issue = WORK_MODEL_DEFINITIONS.find((model) => model.name === "issue").fields.status.options;
+const types = WORK_MODEL_DEFINITIONS.map(({ name, fields }) => ({ name, schema: JSON.stringify({ fields }) }));
+types.push({ name: "note", schema: "{}" });
+assert.equal(Boolean(schemaField(types, "note", "status")), false);
+assert.equal(statusForType(types, "note", "done"), undefined);
+assert.equal(statusForType(types, "issue", "todo"), undefined);
+assert.equal(statusForType(types, "issue", "Resolved"), "resolved");
 assert.deepEqual(shownStatuses(issue, { ...NEW_PROJECT_PROPS }, "issue"), issue);
 // A schema without those statuses falls back to its own list.
 assert.deepEqual(shownStatuses(["a", "b"], { ...NEW_PROJECT_PROPS }, "task"), ["a", "b"]);

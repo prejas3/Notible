@@ -1,6 +1,6 @@
 import type { PluginContext, PluginType } from "../../packages/plugin-api/src/index.ts";
 import { createBuiltinSurface } from "./scaffold.ts";
-import { NEW_PROJECT_PROPS } from "./task-statuses.ts";
+import { defaultStatus, NEW_PROJECT_PROPS } from "./task-statuses.ts";
 
 export interface WorkModelDefinition {
   name: string;
@@ -121,7 +121,7 @@ function parseWorkRecordInput(input: unknown): { title?: string; parentId?: stri
 async function createWorkRecord(context: PluginContext, type: "project" | "task" | "issue", input?: unknown) {
   const parsed = parseWorkRecordInput(input);
   const title = parsed.title ?? (type === "project" ? "New project" : `New ${type}`);
-  const props: Record<string, unknown> = { status: type === "project" ? "planned" : "todo", priority: "none" };
+  const props: Record<string, unknown> = { status: defaultStatus(await context.data.types.list(), type), priority: "none" };
   if (type === "project") Object.assign(props, NEW_PROJECT_PROPS);
   if (type === "project" && parsed.modules) props._modules = parsed.modules;
   return context.data.objects.create({

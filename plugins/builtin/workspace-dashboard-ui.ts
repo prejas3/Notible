@@ -1,7 +1,7 @@
 import type { PluginObject, ViewMount } from "../../packages/plugin-api/src/index.ts";
 import "./surface.css";
 import "./workspace-dashboard-ui.css";
-import { isClosedStatus, NEW_PROJECT_PROPS } from "./task-statuses.ts";
+import { defaultStatus, isClosedStatus, NEW_PROJECT_PROPS } from "./task-statuses.ts";
 
 /**
  * The workspace dashboard, written against the **public** plugin contract.
@@ -96,7 +96,7 @@ function openRow(label: string, meta: string, onOpen: () => void, className = "w
 }
 
 /** Object types Triage can hold before it's sorted into a project. */
-const TRIAGE_TYPES = new Set(["task", "issue", "note"]);
+const TRIAGE_TYPES = new Set(["task", "issue"]);
 const TRIAGE_TYPE_OPTIONS = ["task", "issue", "note"];
 
 function section(title: string, count?: number): HTMLElement {
@@ -278,7 +278,9 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
     ]));
 
     const capture = captureBar(t, (title) => {
-      void plugin.data.objects.create({ type: "task", title, parentId: containerId! }).then(() => void render());
+      void plugin.data.types.list().then((types) => plugin.data.objects.create({
+        type: "task", title, parentId: containerId!, props: JSON.stringify({ status: defaultStatus(types, "task") }),
+      })).then(() => void render());
     });
     body.append(capture);
 
@@ -309,7 +311,7 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
           value: object.type,
           ariaLabel: t("Type"),
           options: TRIAGE_TYPE_OPTIONS.map((option) => ({ value: option, label: option.charAt(0).toUpperCase() + option.slice(1) })),
-          onChange: (value) => void plugin.data.objects.setType(object.id, value).then(() => void render()),
+          onChange: (value) => void plugin.data.objects.setType(object.id, value, object.updated_at).then(() => void render()),
         }));
         row.append(typeHost);
 

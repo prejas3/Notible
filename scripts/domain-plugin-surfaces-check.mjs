@@ -55,6 +55,8 @@ const ui = readFileSync(new URL("../plugins/builtin/domain-plugin-ui.tsx", impor
 for (const id of domainIds.filter((candidate) => candidate !== "notible.views")) assert.ok(ui.includes(id), `Missing dedicated UI branch: ${id}`);
 const viewsUi = readFileSync(new URL("../plugins/builtin/views-ui.tsx", import.meta.url), "utf8");
 assert.match(viewsUi, /isFinished = .*=> isClosedStatus\(textProp\(object, "status"\)\)/);
+assert.match(viewsUi, /active\?\.layout !== "kanban" && active\?\.layout !== "list"\) \|\| schemaField\(types, object\.type, "status"\)/);
+assert.match(viewsUi, /const status = object && statusForType[\s\S]*?if \(status !== undefined\) onUpdateProp\(arm\.id, "status", status\)/);
 assert.ok(viewsUi.length > 200, "Views plugin surface must contain a real renderer");
 
 // Whiteboard parity (2026-09-03): shape/section/image/table node kinds +

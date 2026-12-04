@@ -78,6 +78,7 @@ function offsetDate(days) {
     .map((part) => String(part).padStart(2, "0")).join("-");
 }
 add("project", "project", {}, "workspace");
+add("Root note", "note", {}, "workspace");
 add("Sprint", "folder", {}, "project");
 add("Medium task", "task", { due: offsetDate(-2), priority: "medium", status: "IN_PROGRESS" });
 add("Urgent task", "task", { due: offsetDate(-2) + "T18:00", priority: "urgent", status: "open" }, "Sprint");
@@ -112,6 +113,7 @@ exports.mountWorkspaceDashboard({
   },
 });
 await new Promise(setImmediate);
+assert.equal(root.withClass("wd-triage-title").some((row) => row.text === "Root note"), false);
 const attention = (title) => root.withClass("wd-section").find((section) => section.withClass("wd-section-title")[0].text === title);
 const metrics = root.withClass("wd-metric");
 for (const [index, title, expected] of [[0, "Overdue", 13], [1, "Due today", 1], [2, "Next 7 days", 1], [3, "No due date", 12]]) {
@@ -151,6 +153,7 @@ exports.mountWorkspaceDashboard({
         create: async (object) => { creates.push(object); return { id: object.type }; },
       },
       index: { query: async () => [] },
+      types: { list: async () => [{ name: "task", schema: JSON.stringify({ fields: { status: { options: ["done", "triage", "todo"] } } }) }] },
     },
     events: { on: () => ({ dispose() {} }) },
   },
@@ -169,6 +172,7 @@ assert.equal(capture.placeholder, "Capture a task");
 assert.equal(capture.attributes["aria-label"], "Capture a task");
 capture.value = "Follow up";
 capture.listeners.keydown({ key: "Enter" });
+await new Promise(setImmediate);
 newProject.listeners.click();
 await new Promise(setImmediate);
 assert.deepEqual(creates.map(({ type, title, parentId }) => [type, title, parentId]), [
@@ -176,5 +180,6 @@ assert.deepEqual(creates.map(({ type, title, parentId }) => [type, title, parent
   ["project", "", "empty-workspace"],
 ]);
 assert.deepEqual(opened, ["project"]);
+assert.equal(JSON.parse(creates[0].props).status, "triage");
 
 console.log(`workspace-dashboard check ok (${options.length} schema options)`);

@@ -2215,11 +2215,39 @@ pub fn set_object_type(
         if previous.r#type == new_type {
             return Ok(previous);
         }
+        // CCS/1 RULE: Convert schema-owned fields atomically; preserve tags and custom metadata.
+        let fields_for = |name: &str| -> rusqlite::Result<serde_json::Value> {
+            let schema: Option<String> = conn
+                .query_row("SELECT schema FROM types WHERE name = ?1", [name], |row| row.get(0))
+                .optional()?;
+            Ok(schema.and_then(|schema| serde_json::from_str(&schema).ok()).unwrap_or_default())
+        };
+        let old_schema = fields_for(&previous.r#type)?;
+        let new_schema = fields_for(new_type)?;
+        let mut props = previous.props.clone();
+        if let Ok(serde_json::Value::Object(mut values)) = serde_json::from_str(&props) {
+            let original_count = values.len();
+            values.retain(|key, value| {
+                if key.starts_with('_') || key == "tags" {
+                    return true;
+                }
+                let new_field = new_schema["fields"].get(key);
+                if key == "status" {
+                    return new_field.is_some_and(|field| {
+                        field["options"].as_array().is_none_or(|options| options.contains(value))
+                    });
+                }
+                new_field.is_some() || old_schema["fields"].get(key).is_none()
+            });
+            if values.len() != original_count {
+                props = serde_json::Value::Object(values).to_string();
+            }
+        }
         let ts = now();
         let changed = conn.execute(
-            "UPDATE objects SET type = ?2, updated_at = MAX(?3, updated_at + 1)
+            "UPDATE objects SET type = ?2, props = ?5, updated_at = MAX(?3, updated_at + 1)
              WHERE id = ?1 AND (?4 IS NULL OR updated_at = ?4)",
-            params![id, new_type, ts, expected_updated_at],
+            params![id, new_type, ts, expected_updated_at, props],
         )?;
         if changed == 0 {
             return match get_object(conn, id)? {
@@ -6149,6 +6177,20 @@ mod tests {
         // missing object -> NotFound
         let err = update_object(&conn, "nope", Some("x"), None, None, None).unwrap_err();
         assert!(matches!(err, UpdateError::NotFound));
+    }
+
+    #[test]
+    fn set_object_type_drops_fields_owned_by_old_schema() {
+        let conn = open_in_memory().unwrap();
+        let props = r#"{"status":"todo","priority":"high","due":"2026-07-16","tags":["keep"],"custom":"keep"}"#;
+        let task = create_object(&conn, "task", "Task", None, Some(props), None).unwrap();
+        let issue = set_object_type(&conn, &task.id, "issue", Some(task.updated_at)).unwrap();
+        let issue_props: serde_json::Value = serde_json::from_str(&issue.props).unwrap();
+        assert!(issue_props.get("status").is_none());
+        assert_eq!(issue_props["priority"], "high");
+        let note = set_object_type(&conn, &issue.id, "note", Some(issue.updated_at)).unwrap();
+        let note_props: serde_json::Value = serde_json::from_str(&note.props).unwrap();
+        assert_eq!(note_props, serde_json::json!({"tags": ["keep"], "custom": "keep"}));
     }
 
     #[test]
