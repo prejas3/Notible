@@ -72,6 +72,19 @@ export function statusChoices(shown: string[], current: string): string[] {
   return current && !shown.some((status) => status.toLowerCase() === current.toLowerCase()) ? [...shown, current] : shown;
 }
 
+export function statusLabel(value: string, t: (key: string) => string): string {
+  if (!value) return "";
+  switch (value.toLowerCase()) {
+    case "open": return t("Open (status)").replace(/ \(status\)$/, "");
+    case "todo": return t("To do");
+    case "review": return t("In review");
+    default: {
+      const words = value.replaceAll(/[-_]/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
+      return t(words.charAt(0).toUpperCase() + words.slice(1));
+    }
+  }
+}
+
 export function emptyStatusColumns(statuses: string[], recordStatuses: string[]): string[] {
   const occupied = new Set(recordStatuses.map((status) => status.trim().toLowerCase()));
   return statuses.filter((status) => !occupied.has(status.toLowerCase()));

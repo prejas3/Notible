@@ -63,7 +63,12 @@ class Element {
 
 const exports = {};
 const { outputText } = ts.transpileModule(view, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
-const viewImports = { "./task-statuses.ts": taskStatuses, "./workspace-objects.ts": require("../plugins/builtin/workspace-objects.ts") };
+const viewImports = {
+  "./task-statuses.ts": taskStatuses,
+  "./workspace-objects.ts": require("../plugins/builtin/workspace-objects.ts"),
+  "../../src/core/ui/logic.ts": require("../src/core/ui/logic.ts"),
+  "./app-locale.ts": { appLocale: () => "en-GB" },
+};
 runInNewContext(outputText, { exports, document: { createElement: () => new Element() }, require: (path) => viewImports[path] ?? {} });
 
 const root = new Element();
@@ -152,6 +157,9 @@ assert.match(attention("Overdue").text, /Task In progress/);
 assert.doesNotMatch(root.withClass("wd-column-main")[0].text, /invoice|Time log|Dated note|Finished task|Shipped release/);
 assert.match(attention("Recently changed").text, /Paid invoice/);
 assert.match(attention("Recently changed").text, /Time log/);
+for (const date of attention("Recently changed").withClass("wd-row-meta")) {
+  assert.match(date.text, /^\d{4}-\d{2}-\d{2}$/);
+}
 assert.match(root.withClass("wd-project")[0].text, /Open: 30 \(with due date: 17\) Earliest deadline: 2 days ago/);
 assert.equal(root.withClass("wd-project").length, 1);
 assert.ok(!rowTitles("No due date").includes("Undated in closed project"));

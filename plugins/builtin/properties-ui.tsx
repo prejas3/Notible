@@ -112,16 +112,16 @@ function CustomFieldsSection({ values, onChange }: { values: Record<string, unkn
         ariaLabel={t("Property type")}
         onChange={(next) => setNewType(next as CustomFieldType)}
         options={[
-          { value: "text", label: "Text" },
-          { value: "date", label: "Date" },
+          { value: "text", label: t("Text") },
+          { value: "date", label: t("Date") },
           { value: "url", label: "URL" },
-          { value: "number", label: "Number" },
-          { value: "bool", label: "Checkbox" },
+          { value: "number", label: t("Number") },
+          { value: "bool", label: t("Checkbox") },
         ]}
       />
       <button type="button" className="pp-primary" onClick={addField} disabled={!newLabel.trim()}>{t("Add")}</button>
       <button type="button" onClick={() => setAdding(false)}>{t("Cancel")}</button>
-    </div> : <button type="button" className="pp-custom-field-add" onClick={() => setAdding(true)}>+ Add property</button>}
+    </div> : <button type="button" className="pp-custom-field-add" onClick={() => setAdding(true)}>{t("+ Add property")}</button>}
   </div>;
 }
 

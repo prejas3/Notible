@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { FileText, ListChecks, Bug, Folder, LayoutDashboard, BookText, BookCopy, BookMarked, PenLine, User, MapPin, Spline, GitBranch, CircleDashed, ChevronsUp, ChevronLeft, ChevronRight, ChevronUp, Minus, ChevronDown, MoreHorizontal, SlidersHorizontal, X, Check } from "lucide-react";
 import "./surface.css";
 import "./views-ui.css";
@@ -24,7 +24,7 @@ import {
   type ViewLayout,
 } from "./views.ts";
 import { tagColor } from "./PropertiesEditor.tsx";
-import { boardStatusesForTypes, defaultStatus, emptyStatusColumns, isClosedStatus, isSimpleStatusSet, schemaField, selectOptions, shownStatuses, statusChoices, statusForType, visibleKanbanColumns } from "./task-statuses.ts";
+import { boardStatusesForTypes, defaultStatus, emptyStatusColumns, isClosedStatus, isSimpleStatusSet, schemaField, selectOptions, shownStatuses, statusChoices, statusForType, statusLabel, visibleKanbanColumns } from "./task-statuses.ts";
 import { appLocale } from "./app-locale.ts";
 import { PluginI18nProvider, tr, useT, type Translate } from "./i18n.tsx";
 import { isObjectConflict, useWorkspaceRefresh } from "./workspace-refresh.ts";
@@ -374,10 +374,11 @@ export function dateLabel(value: string): string {
   return localDay || formatDate(value.slice(0, 10), locale) || value;
 }
 
-function ViewsTable({ objects, view, statusOptions, priorityOptions, onOpenObject, onUpdateProp, addRow, onPersistView }: {
+function ViewsTable({ objects, view, statusOptions, statusesByType, priorityOptions, onOpenObject, onUpdateProp, addRow, onPersistView }: {
   objects: PluginObject[];
   view: PluginViewDefinition;
   statusOptions: string[];
+  statusesByType: Map<string, string[]>;
   priorityOptions: string[];
   onOpenObject: (id: string) => void;
   onUpdateProp: (id: string, key: string, value: string) => void;
@@ -385,6 +386,9 @@ function ViewsTable({ objects, view, statusOptions, priorityOptions, onOpenObjec
   onPersistView: (patch: Partial<PluginViewDefinition>) => void;
 }) {
   const t = useT();
+  // CCS/1 RULE: Keep cell renderers mounted across record refreshes so focused controls and open menus survive.
+  const actions = useRef({ onOpenObject, onUpdateProp });
+  useLayoutEffect(() => { actions.current = { onOpenObject, onUpdateProp }; }, [onOpenObject, onUpdateProp]);
   const [sorting, setSorting] = useState<SortingState>(view.columnSort ? [{ id: view.columnSort.id, desc: view.columnSort.desc }] : []);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>(
     Object.entries(view.columnFilters ?? {}).map(([id, value]) => ({ id, value })),
@@ -415,21 +419,28 @@ function ViewsTable({ objects, view, statusOptions, priorityOptions, onOpenObjec
 
   const columns = useMemo<ColumnDef<PluginObject>[]>(() => [
     { id: "title", header: t("Title"), accessorFn: (o) => o.title || "", size: view.columnWidths?.title ?? 220,
-      cell: (ctx) => <button type="button" className="plugin-view-link" onClick={() => onOpenObject(ctx.row.original.id)}>{ctx.getValue<string>() || t("Untitled")}</button> },
+      cell: (ctx) => <button type="button" className="plugin-view-link" onClick={() => actions.current.onOpenObject(ctx.row.original.id)}>{ctx.getValue<string>() || t("Untitled")}</button> },
     { id: "type", header: t("Type"), accessorFn: (o) => labelOf(o.type), size: view.columnWidths?.type ?? 110 },
     { id: "status", header: t("Status"), accessorFn: (o) => textProp(o, "status"), size: view.columnWidths?.status ?? 130,
-      cell: (ctx) => <Select value={ctx.getValue<string>()} ariaLabel={t("Status")} onChange={(next) => onUpdateProp(ctx.row.original.id, "status", next)} options={statusChoices(statusOptions, ctx.getValue<string>()).map((v) => ({ value: v, label: t(labelOf(v)) }))} /> },
+      cell: (ctx) => {
+        const { id, type } = ctx.row.original;
+        const statuses = statusesByType.get(type);
+        const current = ctx.getValue<string>();
+        if (!statuses?.length) return statusLabel(current, t);
+        return <Select value={current} ariaLabel={t("Status")} placeholder={statusLabel(current, t) || t("No status")} onChange={(next) => actions.current.onUpdateProp(id, "status", next)} options={statuses.map((value) => ({ value, label: statusLabel(value, t) }))} />;
+      } },
     { id: "priority", header: t("Priority"), accessorFn: (o) => textProp(o, "priority"), size: view.columnWidths?.priority ?? 120,
-      cell: (ctx) => <Select value={ctx.getValue<string>()} ariaLabel={t("Priority")} onChange={(next) => onUpdateProp(ctx.row.original.id, "priority", next)} options={priorityOptions.map((v) => ({ value: v, label: t(labelOf(v)) }))} /> },
+      cell: (ctx) => <Select value={ctx.getValue<string>()} ariaLabel={t("Priority")} onChange={(next) => actions.current.onUpdateProp(ctx.row.original.id, "priority", next)} options={priorityOptions.map((v) => ({ value: v, label: t(labelOf(v)) }))} /> },
     { id: "due", header: t("Due"), accessorFn: (o) => dateOf(o).slice(0, 10), size: view.columnWidths?.due ?? 140,
       sortingFn: (a, b, id) => { const x = String(a.getValue(id) ?? ""); const y = String(b.getValue(id) ?? ""); return !x && !y ? 0 : !x ? 1 : !y ? -1 : x.localeCompare(y); },
       filterFn: (row, id, value) => dateLabel(String(row.getValue(id) ?? "")).toLowerCase().includes(String(value).toLowerCase()),
-      cell: (ctx) => <DatePicker value={ctx.getValue<string>()} ariaLabel={t("Due")} onChange={(next) => onUpdateProp(ctx.row.original.id, "due", next)} /> },
+      cell: (ctx) => <DatePicker value={ctx.getValue<string>()} ariaLabel={t("Due")} onChange={(next) => actions.current.onUpdateProp(ctx.row.original.id, "due", next)} /> },
     { id: "tags", header: t("Tags"), accessorFn: (o) => tagsOf(o).join(", "), size: view.columnWidths?.tags ?? 160 },
-  ], [statusOptions, priorityOptions, onOpenObject, onUpdateProp, view.columnWidths, t]);
+  ], [statusesByType, priorityOptions, view.columnWidths, t]);
 
   const table = useReactTable({
     data: objects,
+    getRowId: (object) => object.id,
     columns,
     state: { sorting, columnFilters, columnSizing, columnVisibility: { type: mixedTypes } },
     onSortingChange: setSorting,
@@ -464,7 +475,7 @@ function ViewsTable({ objects, view, statusOptions, priorityOptions, onOpenObjec
             const val = String(header.column.getFilterValue() ?? "");
             const opts = id === "status" ? statusOptions : id === "priority" ? priorityOptions : null;
             return <th key={id}>{opts
-              ? <Select value={val} ariaLabel={t("Filter column")} placeholder={t("Any")} onChange={(next) => header.column.setFilterValue(next || undefined)} options={[{ value: "", label: t("Any") }, ...opts.map((v) => ({ value: v, label: t(labelOf(v)) }))]} />
+              ? <Select value={val} ariaLabel={t("Filter column")} placeholder={t("Any")} onChange={(next) => header.column.setFilterValue(next || undefined)} options={[{ value: "", label: t("Any") }, ...opts.map((v) => ({ value: v, label: id === "status" ? statusLabel(v, t) : t(labelOf(v)) }))]} />
               : <input className="plugin-view-filter-input" value={val} placeholder={t("Filter…")} onChange={(e) => header.column.setFilterValue(e.target.value || undefined)} />}</th>;
           })}
         </tr>
@@ -605,7 +616,7 @@ const hasPriority = (value: string) => Boolean(value) && value.toLowerCase() !==
 function StatusDot({ value }: { value: string }) {
   const t = useT();
   if (!value) return null;
-  return <span className="plugin-view-status"><span className="plugin-view-status-dot" style={{ background: tagColor(value) }} aria-hidden="true" />{t(labelOf(value))}</span>;
+  return <span className="plugin-view-status"><span className="plugin-view-status-dot" style={{ background: tagColor(value) }} aria-hidden="true" />{statusLabel(value, t)}</span>;
 }
 
 function MetaRow({ object }: { object: PluginObject }) {
@@ -629,6 +640,7 @@ export function ViewContent({
   objects,
   view,
   statusOptions,
+  containerProps,
   types,
   priorityOptions,
   onOpenObject,
@@ -650,6 +662,7 @@ export function ViewContent({
   /** Required for the table layout (grid state persistence); other layouts ignore it. */
   view?: PluginViewDefinition;
   statusOptions: string[];
+  containerProps?: Record<string, unknown>;
   types: PluginType[];
   priorityOptions: string[];
   onOpenObject: (id: string) => void;
@@ -666,6 +679,9 @@ export function ViewContent({
   onQuickCreate?: (title: string, fields: Record<string, string>) => void;
 }) {
   const t = useT();
+  const statusesByType = useMemo(() => new Map(types.map(({ name }) => [
+    name, shownStatuses(selectOptions(types, name, "status"), containerProps, name),
+  ])), [types, containerProps]);
   const [renameStart, setRenameStart] = useState<PluginObject | null>(null);
   const renamingCard = renameStart?.id;
   // CCS/1 RULE: Keep the edited row in its original group until blur so a live status change preserves focus.
@@ -705,10 +721,10 @@ export function ViewContent({
     <div className={`plugin-view-menu${cardMenu.x > window.innerWidth - 420 ? " flips-left" : ""}`} role="menu" style={{ left: Math.min(cardMenu.x, window.innerWidth - 200), top: Math.min(cardMenu.y, window.innerHeight - 250) }}>
       <button type="button" role="menuitem" onMouseEnter={() => setCardSub(null)} onClick={() => { onOpenObject(menuObject.id); closeCardMenu(); }}>{t("Open")}</button>
       {onRename && <button type="button" role="menuitem" onMouseEnter={() => setCardSub(null)} onClick={() => { setRenameStart(menuObject); closeCardMenu(); }}>{t("Rename")}</button>}
-      {schemaField(types, menuObject.type, "status") && <div className="plugin-view-submenu" onMouseEnter={() => setCardSub("status")}>
+      {Boolean(statusesByType.get(menuObject.type)?.length) && <div className="plugin-view-submenu" onMouseEnter={() => setCardSub("status")}>
         <button type="button" className="plugin-view-submenu-trigger" aria-haspopup="true" aria-expanded={cardSub === "status"} onClick={() => setCardSub("status")}>{t("Status")}<span aria-hidden="true">›</span></button>
         {cardSub === "status" && <div className="plugin-view-submenu-panel" role="menu">
-          {statusOptions.filter((option) => statusForType(types, menuObject.type, option) !== undefined).map((value) => <button type="button" role="menuitemradio" aria-checked={value.toLowerCase() === textProp(menuObject, "status").toLowerCase()} key={`s-${value}`} onClick={() => { onUpdateProp(menuObject.id, "status", value); closeCardMenu(); }}>{t(labelOf(value))}</button>)}
+          {statusesByType.get(menuObject.type)?.map((value) => <button type="button" role="menuitemradio" aria-checked={value.toLowerCase() === textProp(menuObject, "status").toLowerCase()} key={`s-${value}`} onClick={() => { onUpdateProp(menuObject.id, "status", value); closeCardMenu(); }}>{statusLabel(value, t)}</button>)}
         </div>}
       </div>}
       <div className="plugin-view-submenu" onMouseEnter={() => setCardSub("priority")}>
@@ -760,11 +776,7 @@ export function ViewContent({
       dragArm.current = null;
       if (arm && didDrag.current && dropCol !== null) {
         if (dropCol.startsWith("day:")) onUpdateProp(arm.id, "due", dropCol.slice(4));
-        else {
-          const object = objects.find((candidate) => candidate.id === arm.id);
-          const status = object && statusForType(types, object.type, dropCol === "__none__" ? "" : dropCol);
-          if (status !== undefined) onUpdateProp(arm.id, "status", status);
-        }
+        else onUpdateProp(arm.id, "status", dropCol === "__none__" ? "" : dropCol);
       }
       setDragId(null);
       setDropCol(null);
@@ -777,7 +789,7 @@ export function ViewContent({
     // this the drag silently never commits and the arm ref stays stuck.
     window.addEventListener("pointercancel", onUp);
     return () => { window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); window.removeEventListener("pointercancel", onUp); };
-  }, [dropCol, objects, onUpdateProp, types]);
+  }, [dropCol, onUpdateProp]);
 
   // Calendar layout state — the month on screen and which day is expanded past
   // its 3-chip cap. Declared unconditionally (hooks can't sit inside the
@@ -880,7 +892,7 @@ export function ViewContent({
 
   if (layout === "table") {
     if (!view || !onPersistView) return null;
-    return <ViewsTable objects={objects} view={view} statusOptions={statusOptions} priorityOptions={priorityOptions} onOpenObject={onOpenObject} onUpdateProp={onUpdateProp} addRow={addRow} onPersistView={onPersistView} />;
+    return <ViewsTable objects={objects} view={view} statusOptions={statusOptions} statusesByType={statusesByType} priorityOptions={priorityOptions} onOpenObject={onOpenObject} onUpdateProp={onUpdateProp} addRow={addRow} onPersistView={onPersistView} />;
   }
 
   if (layout === "kanban") {
@@ -902,10 +914,10 @@ export function ViewContent({
       });
       return <section key={column} data-kanban-col={column} className={`plugin-view-kanban-col${isDropTarget ? " is-drop-target" : ""}${isCollapsed ? " is-collapsed" : ""}`}>
         <strong className="plugin-view-kanban-head">
-          <span title={column.toLowerCase() === "triage" ? t("New work nobody has sorted yet") : undefined}>{column === "__none__" ? t("No status") : t(labelOf(column))}</span>
+          <span title={column.toLowerCase() === "triage" ? t("New work nobody has sorted yet") : undefined}>{column === "__none__" ? t("No status") : statusLabel(column, t)}</span>
           <span className="plugin-view-kanban-count">{items.length}</span>
           <span className="plugin-view-kanban-head-actions">
-            {!isCollapsed && (addColumnItem?.(column, true) ?? <button type="button" className="plugin-view-kanban-head-btn" aria-label={t("Add to {column}", { column: column === "__none__" ? t("No status") : t(labelOf(column)) })} onClick={() => onCreate(undefined, undefined, column === "__none__" ? undefined : column)}>+</button>)}
+            {!isCollapsed && (addColumnItem?.(column, true) ?? <button type="button" className="plugin-view-kanban-head-btn" aria-label={t("Add to {column}", { column: column === "__none__" ? t("No status") : statusLabel(column, t) })} onClick={() => onCreate(undefined, undefined, column === "__none__" ? undefined : column)}>+</button>)}
             <span className="plugin-view-submenu" ref={kanbanColMenu === column ? kanbanMenuAnchor : undefined}>
               <button type="button" className="plugin-view-kanban-head-btn" aria-label={t("Column actions")} aria-haspopup="menu" aria-expanded={kanbanColMenu === column} onClick={() => setKanbanColMenu((current) => current === column ? null : column)}>…</button>
               {kanbanColMenu === column && <div className="plugin-view-submenu-panel" role="menu" style={{ left: "auto", right: 0, top: "100%", marginLeft: 0, marginTop: 3 }}>
@@ -1047,7 +1059,7 @@ export function ViewContent({
         </div>
         {excerptOf(object) && <small className="plugin-view-excerpt">{excerptOf(object)}</small>}
       </div>
-      {status ? <span className="plugin-view-list-status-pill" style={{ background: `color-mix(in srgb, ${tagColor(status)} 16%, transparent)` }}><span className="plugin-view-status-dot" style={{ background: tagColor(status) }} aria-hidden="true" />{t(labelOf(status))}</span> : <span />}
+      {status ? <span className="plugin-view-list-status-pill" style={{ background: `color-mix(in srgb, ${tagColor(status)} 16%, transparent)` }}><span className="plugin-view-status-dot" style={{ background: tagColor(status) }} aria-hidden="true" />{statusLabel(status, t)}</span> : <span />}
       {hasPriority(priority) ? <span className="plugin-view-list-priority"><PriorityIcon value={priority} />{t(labelOf(priority))}</span> : <span />}
       <span className="plugin-view-list-due">{due ? dateLabel(due) : ""}</span>
       <button type="button" className="plugin-view-list-row-menu" aria-label={t("Row actions")} onClick={(event) => { event.stopPropagation(); openCardMenu(object.id, event.clientX, event.clientY); }}>
@@ -1066,7 +1078,7 @@ export function ViewContent({
       return <section key={column} className="plugin-view-list-group">
         <button type="button" className="plugin-view-list-group-head" aria-expanded={!collapsed} onClick={() => toggleGroup(column)}>
           <span className="plugin-view-list-group-chevron" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
-          <span>{column === "__none__" ? t("No status") : t(labelOf(column))}</span>
+          <span>{column === "__none__" ? t("No status") : statusLabel(column, t)}</span>
           <span className="plugin-view-list-group-count">{items.length}</span>
         </button>
         {!collapsed && items.map(listRow)}
@@ -1292,7 +1304,7 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
     if (!object) return;
     if (key === "status") {
       const status = statusForType(types, object.type, value);
-      if (status === undefined) return;
+      if (status === undefined) { setError(t("This status is unavailable for this item type.")); return; }
       value = status;
     }
     setError("");
@@ -1540,7 +1552,7 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
           setNewStatus(defaultStatus(types, next, containerProps) ?? "");
           setNewPriority("");
         }} options={pickableTypes.map((type) => ({ value: type.name, label: t(labelOf(type.name)) }))} /></label>}
-        {statuses.length > 0 && <label>{t("Status")} <Select ariaLabel={t("Status")} value={newStatus} onChange={setNewStatus} options={[{ value: "", label: t("No status") }, ...statuses.map((value) => ({ value, label: t(labelOf(value)) }))]} /></label>}
+        {statuses.length > 0 && <label>{t("Status")} <Select ariaLabel={t("Status")} value={newStatus} onChange={setNewStatus} options={[{ value: "", label: t("No status") }, ...statuses.map((value) => ({ value, label: statusLabel(value, t) }))]} /></label>}
         {priorities.length > 0 && <label>{t("Priority")} <Select ariaLabel={t("Priority")} value={newPriority} onChange={setNewPriority} options={[{ value: "", label: t("None") }, ...priorities.map((value) => ({ value, label: t(labelOf(value)) }))]} /></label>}
         <label>{t("Due")} <DatePicker value={newDue} ariaLabel={t("Due")} placeholder={t("Choose a date")} onChange={setNewDue} /></label>
         <label className="plugin-view-create-content">{t("Notes")} <textarea value={newContent} onChange={(event) => setNewContent(event.target.value)} rows={2} /></label>
@@ -1552,7 +1564,7 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
     <button type="button" className="plugin-view-quick-add" onClick={() => openComposer({ kind: "row" }, defaults)}>+ {t("Add row")}</button>;
   const addColumnItem = (column: string, header = false) => !header && composer?.kind === "column" && composer.column === column ? createForm :
     <button type="button" className={header ? "plugin-view-kanban-head-btn" : "plugin-view-quick-add"}
-      aria-label={header ? t("Add to {column}", { column: column === "__none__" ? t("No status") : t(labelOf(column)) }) : undefined}
+      aria-label={header ? t("Add to {column}", { column: column === "__none__" ? t("No status") : statusLabel(column, t) }) : undefined}
       onClick={() => openComposer({ kind: "column", column }, { status: column === "__none__" ? "" : column })}>{header ? "+" : `+ ${t("Add")}`}</button>;
 
   return <article className="plugin-domain-view" data-plugin-view="notible.views">
@@ -1599,7 +1611,7 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
       {importOpen && container && <CsvImportPanel containerId={container.id} types={types} context={context} onClose={() => setImportOpen(false)} onImported={() => { setImportOpen(false); void refreshRecords(); host?.notifyChanged(); }} />}
       {deletedView && <div className="plugin-view-undo" role="status">{t("Deleted view {name}", { name: deletedView.view.name })}<button type="button" onClick={() => { const restored = views.filter((view) => view.id !== deletedView.view.id); restored.splice(Math.min(deletedView.index, restored.length), 0, deletedView.view); setDeletedView(null); setActiveId(deletedView.view.id); void persistViews(restored); }}>{t("Undo")}</button></div>}
       <div className="plugin-view-summary">{loading ? t("Loading…") : t("{count} items", { count: visibleObjects.length })}</div>
-      {active && <div key={active.layout} className="plugin-view-content-fade"><ViewContent layout={active.layout} objects={visibleObjects} view={active} types={types} typeIcons={typeIcons} statusOptions={boardStatuses} showEmptyKanbanColumns={showEmptyKanbanColumns} priorityOptions={priorityOptions.length > 0 ? priorityOptions : ["low", "medium", "high"]} onOpenObject={(id) => void host?.openObject(id)} onUpdateProp={(id, key, value) => void updateProp(id, key, value)} onCreate={() => openComposer({ kind: "toolbar" })} onPersistView={(patch) => { if (active) void persistViews(views.map((view) => view.id === active.id ? { ...view, ...patch } : view)); }} onRename={(id, title) => void renameRecord(id, title)} onTrash={(id) => void trashRecord(id)} addRow={addRow} addColumnItem={addColumnItem} onQuickCreate={(title, fields) => void quickCreate(title, fields)} /></div>}
+      {active && <div key={active.layout} className="plugin-view-content-fade"><ViewContent layout={active.layout} objects={visibleObjects} view={active} types={types} typeIcons={typeIcons} containerProps={containerProps} statusOptions={boardStatuses} showEmptyKanbanColumns={showEmptyKanbanColumns} priorityOptions={priorityOptions.length > 0 ? priorityOptions : ["low", "medium", "high"]} onOpenObject={(id) => void host?.openObject(id)} onUpdateProp={(id, key, value) => void updateProp(id, key, value)} onCreate={() => openComposer({ kind: "toolbar" })} onPersistView={(patch) => { if (active) void persistViews(views.map((view) => view.id === active.id ? { ...view, ...patch } : view)); }} onRename={(id, title) => void renameRecord(id, title)} onTrash={(id) => void trashRecord(id)} addRow={addRow} addColumnItem={addColumnItem} onQuickCreate={(title, fields) => void quickCreate(title, fields)} /></div>}
     </>}
   </article>;
 }

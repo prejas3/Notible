@@ -1,8 +1,10 @@
 import type { ContentIndexEntry, PluginObject, ViewMount } from "../../packages/plugin-api/src/index.ts";
 import "./surface.css";
 import "./workspace-dashboard-ui.css";
-import { defaultStatus, isClosedStatus, NEW_PROJECT_PROPS } from "./task-statuses.ts";
+import { defaultStatus, isClosedStatus, NEW_PROJECT_PROPS, statusLabel as formatStatusLabel } from "./task-statuses.ts";
 import { CONTAINER_TYPES, descendantsOf } from "./workspace-objects.ts";
+import { formatTimestamp } from "../../src/core/ui/logic.ts";
+import { appLocale } from "./app-locale.ts";
 
 /**
  * The workspace dashboard, written against the **public** plugin contract.
@@ -131,9 +133,8 @@ function textProp(object: PluginObject, key: string): string {
 function statusLabel(object: PluginObject, t: Translate): string {
   const status = normalizeStatus(textProp(object, "status"));
   if (!status) return t("No status");
-  if (status === "open") return t("Open (status)").replace(/ \(status\)$/, "");
   if (status === "active" && object.type === "cycle") return t("Active (cycle status)").replace(/ \(cycle status\)$/, "");
-  return t(readableLabel(status));
+  return formatStatusLabel(status, t);
 }
 
 /** The counts strip. The state of the workspace has to be legible before you
@@ -495,7 +496,7 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
       for (const object of recent) {
         recentSection.append(openRow(
           object.title || t("Untitled"),
-          new Date(object.updated_at).toLocaleDateString(),
+          formatTimestamp(new Date(object.updated_at), appLocale(), false),
           () => void openObject(object.id),
         ));
       }

@@ -1,4 +1,4 @@
-import { shownStatuses, statusChoices } from "./task-statuses.ts";
+import { shownStatuses, statusChoices, statusLabel } from "./task-statuses.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { GripVertical } from "lucide-react";
@@ -224,7 +224,7 @@ export async function saveTypeUiConfig(context: PluginContext, type: PluginType,
 function labelOf(value: string): string {
   if (!value) return value;
   const withoutTrailingId = value.replace(/Id$/, "");
-  const spaced = withoutTrailingId.replaceAll("-", " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
+  const spaced = withoutTrailingId.replaceAll("-", " ").replace(/([a-z0-9])([A-Z])/g, (_, before: string, capital: string) => `${before} ${capital.toLowerCase()}`);
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
@@ -295,26 +295,27 @@ export function PropertiesEditor({
 
   function renderField([name, spec]: [string, SchemaField]) {
     const value = values[name];
+    const label = t(labelOf(name));
     const set = (next: unknown) => onChange({ ...values, [name]: next });
     const refType = spec.type !== "select" && spec.type !== "date" && spec.type !== "number" && spec.type !== "bool" && spec.type !== "tags" && spec.type !== "deps" ? inferRefType(name, spec) : undefined;
     if (refType) {
-      return <RefField key={name} label={labelOf(name)} refType={refType} value={value} onChange={set} context={context} />;
+      return <RefField key={name} label={label} refType={refType} value={value} onChange={set} context={context} />;
     }
     if (spec.type === "deps") {
       return <DependencyList key={name} label={t("Dependencies")} value={value} onChange={set} context={context} objectId={objectId} />;
     }
     if (spec.type === "tags") {
-      return <TagsField key={name} label={labelOf(name)} value={value} onChange={set} context={context} objectId={objectId} />;
+      return <TagsField key={name} label={label} value={value} onChange={set} context={context} objectId={objectId} />;
     }
     if (spec.type === "select") {
       return (
         <label key={name} className="properties-editor-field">
-          {labelOf(name)}
+          {label}
           <Select
             value={String(value ?? "")}
             onChange={(next) => set(next || undefined)}
-            options={(name === "status" ? statusChoices(shownStatuses(spec.options ?? [], parentProps, type?.name ?? ""), String(value ?? "")) : spec.options ?? []).map((option) => ({ value: option, label: labelOf(option) }))}
-            ariaLabel={labelOf(name)}
+            options={(name === "status" ? statusChoices(shownStatuses(spec.options ?? [], parentProps, type?.name ?? ""), String(value ?? "")) : spec.options ?? []).map((option) => ({ value: option, label: name === "status" ? statusLabel(option, t) : t(labelOf(option)) }))}
+            ariaLabel={label}
           />
         </label>
       );
@@ -322,11 +323,11 @@ export function PropertiesEditor({
     if (spec.type === "date") {
       return (
         <label key={name} className="properties-editor-field">
-          {labelOf(name)}
+          {label}
           <DatePicker
             value={typeof value === "string" ? value.slice(0, 10) : ""}
             onChange={(next) => set(next || undefined)}
-            ariaLabel={labelOf(name)}
+            ariaLabel={label}
           />
         </label>
       );
@@ -334,7 +335,7 @@ export function PropertiesEditor({
     if (spec.type === "number") {
       return (
         <label key={name} className="properties-editor-field">
-          {labelOf(name)}
+          {label}
           <input type="number" value={value == null ? "" : String(value)} onChange={(event) => set(event.target.value === "" ? undefined : Number(event.target.value))} />
         </label>
       );
@@ -343,13 +344,13 @@ export function PropertiesEditor({
       return (
         <label key={name} className="properties-editor-field properties-editor-bool">
           <input type="checkbox" checked={Boolean(value)} onChange={(event) => set(event.target.checked)} />
-          {labelOf(name)}
+          {label}
         </label>
       );
     }
     return (
       <label key={name} className="properties-editor-field">
-        {labelOf(name)}
+        {label}
         <input type="text" value={typeof value === "string" ? value : value == null ? "" : String(value)} placeholder={PEOPLE_FIELDS.has(name) ? t("Who? Type a name") : name === "team" ? t("Which team?") : t("Empty")} onChange={(event) => set(event.target.value || undefined)} />
       </label>
     );
@@ -508,7 +509,7 @@ export function PropertyOrderEditor({
         </button>
         <label>
           <input type="checkbox" checked={!hidden.has(name)} onChange={() => toggle(name)} />
-          {labelOf(name)}
+          {t(labelOf(name))}
         </label>
       </li>)}
       {names.length === 0 && <li className="pp-order-empty" data-order-container={section}>{t("Drop a field here")}</li>}

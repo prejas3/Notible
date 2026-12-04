@@ -421,7 +421,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .core-editor-content .core-md-block:last-child, .core-editor-content pre:last-child { margin-bottom: 8px; }
 .core-editor-content .core-md-block strong { color: var(--core-accent); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
 .core-editor-content .core-md-task-list { list-style: none; padding-left: 4px; }
-.core-editor-content .core-md-task-list li { display: flex; align-items: flex-start; gap: 2px; }
+.core-editor-content .core-md-task-list li { display: flex; align-items: flex-start; gap: 8px; }
 .core-editor-content .core-md-task-box { flex: 0 0 auto; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-top: 3px; border: 1px solid var(--core-accent); border-radius: 4px; color: var(--core-on-accent); background: var(--core-accent); font-size: 11px; line-height: 1; }
 /* Unchecked reads as unchecked: outline only, filled once ticked (E4). */
 .core-editor-content li[data-checked="false"] > .core-md-task-box { border-color: var(--core-muted); background: transparent; cursor: pointer; }
@@ -1791,7 +1791,8 @@ kbd { border: 1px solid var(--core-line); border-bottom-width: 2px; border-radiu
    child that is not marked .core-focus-keep. The `editing rules · <plugin>`
    attribution carries .core-focus-keep and must stay visible even here — it
    is the spec's mitigation for a plugin pulling a note under its profile. */
-.core-focus-mode .core-editor-toolbar > div > :not(.core-focus-keep) { display: none; }
+.core-focus-mode .core-editor-toolbar > div:not(.core-container-heading) > :not(.core-focus-keep),
+.core-focus-mode .core-container-heading > .core-menu-toggle { display: none; }
 .core-focus-mode .core-editor-only .core-editor-panel,
 .core-focus-mode .core-editor-panel { width: min(100%, 58rem); max-width: 58rem; margin-inline: auto; }
 

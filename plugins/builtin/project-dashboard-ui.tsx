@@ -3,7 +3,7 @@ import type { CSSProperties, DragEvent as ReactDragEvent, PointerEvent as ReactP
 import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import type { PluginContext, PluginObject, PluginType } from "../../packages/plugin-api/src/index.ts";
 import { ViewContent, dateLabel } from "./views-ui.tsx";
-import { boardStatusesForTypes, defaultStatus, isClosedStatus, schemaField, selectOptions, shownStatuses, statusForType } from "./task-statuses.ts";
+import { boardStatusesForTypes, defaultStatus, isClosedStatus, schemaField, selectOptions, shownStatuses, statusForType, statusLabel } from "./task-statuses.ts";
 import { descendantsOf } from "./workspace-objects.ts";
 import { CalendarMonthView } from "./CalendarMonthView.tsx";
 import { financeSummary, financeCsv, financeRows, financeImportRow, formatFinanceAmount, FINANCE_HEADERS, xlsxBytes, bytesToBase64, type FinanceSummary, type FinanceAlert } from "./finance.ts";
@@ -106,7 +106,7 @@ function ganttTickLabel(time: number, zoom: GanttZoom): string {
   return date.toLocaleDateString(pdLocale(), { day: "numeric", month: "short" });
 }
 
-const ZOOM_UNIT_LABEL: Record<GanttZoom, string> = { day: "1 gridline = 1 day", week: "1 gridline = 1 week (Mon)", month: "1 gridline = 1 month" };
+const ZOOM_UNIT_LABEL: Record<GanttZoom, string> = { day: tr("1 gridline = 1 day"), week: tr("1 gridline = 1 week (Mon)"), month: tr("1 gridline = 1 month") };
 
 /** The toolbar's month navigation works on a fixed 2-month window (matches
  * the reference "September – October 2026" label) independent of the data's
@@ -524,7 +524,7 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
       <button type="button" onClick={jumpToToday}>{t("Today")}</button>
       <span className="pd-gantt-zoom-label">{t("Zoom")}</span>
       {(["day", "week", "month"] as GanttZoom[]).map((option) => <button type="button" key={option} className={zoom === option ? "active" : ""} onClick={() => setZoom(option)}>{t(labelOf(option))}</button>)}
-      <span className="pd-gantt-zoom-hint">{ZOOM_UNIT_LABEL[zoom]}</span>
+      <span className="pd-gantt-zoom-hint">{t(ZOOM_UNIT_LABEL[zoom])}</span>
       <Select
         ariaLabel={t("Dependencies")}
         value={depFilter}
@@ -574,7 +574,7 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
           onContextMenu={(event) => { event.preventDefault(); setMenuPos(null); setMenu({ itemId: item.id, x: event.clientX, y: event.clientY }); }}
         >
           <span className="pd-gantt-reorder-handle" aria-hidden="true" title={t("Drag to reorder")}>⠿</span>
-          <span className="pd-gantt-label" title={item.title || t("Untitled")}><strong>{item.title || t("Untitled")}</strong><em className={`pd-gantt-kind pd-gantt-kind-${item.type}`}>{t(labelOf(item.type))}</em>{status && <em className="pd-gantt-status">{t(labelOf(status))}</em>}</span>
+          <span className="pd-gantt-label" title={item.title || t("Untitled")}><strong>{item.title || t("Untitled")}</strong><em className={`pd-gantt-kind pd-gantt-kind-${item.type}`}>{t(labelOf(item.type))}</em>{status && <em className="pd-gantt-status">{statusLabel(status, t)}</em>}</span>
           <div className="pd-gantt-track">
             {/* Milestones are a point in time, not a duration — the industry-
                 standard shape for that is a diamond, not a bar. Cycles and
@@ -896,6 +896,13 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
   const boardStatuses = boardStatusesForTypes(types, boardWork.map((item) => item.type), projectProps, statusOptions);
 
   async function updateProp(id: string, key: string, value: string) {
+    if (key === "status") {
+      const item = work.find((candidate) => candidate.id === id);
+      if (!item) return;
+      const status = statusForType(types, item.type, value);
+      if (status === undefined) { setError(t("This status is unavailable for this item type.")); return; }
+      value = status;
+    }
     return updateProps(id, { [key]: value });
   }
 
@@ -1163,7 +1170,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
                   <input type="checkbox" checked={statusFilters.includes(option)} onChange={(event) => setStatusFilters((current) => event.target.checked ? [...current, option] : current.filter((value) => value !== option))} />
                   <Check size={12} aria-hidden="true" />
                 </span>
-                {t(labelOf(option))}
+                {statusLabel(option, t)}
               </label>)}
             </div>}
           </div>
@@ -1174,7 +1181,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
         {propertyFilterKey && <label className="pd-filter">{t("Value")}<Select value={propertyFilterValue} ariaLabel={t("Value")} placeholder={t("Any")} onChange={(next) => setPropertyFilterValue(next)} options={propertyValueOptions.map((value) => ({ value, label: value }))} /></label>}
       </div>
       <div className="pd-kanban-scroll">
-        <ViewContent layout="kanban" objects={boardWork} types={types} statusOptions={boardStatuses} priorityOptions={priorityOptions.length > 0 ? priorityOptions : ["low", "medium", "high"]} onOpenObject={(id) => void host?.openObject(id)} onUpdateProp={(id, key, value) => void updateProp(id, key, value)} onCreate={(_type, _date, status) => void createTask(status, status && statusForType(types, "task", status) === undefined ? "issue" : "task")} />
+        <ViewContent layout="kanban" objects={boardWork} types={types} containerProps={projectProps} statusOptions={boardStatuses} priorityOptions={priorityOptions.length > 0 ? priorityOptions : ["low", "medium", "high"]} onOpenObject={(id) => void host?.openObject(id)} onUpdateProp={(id, key, value) => void updateProp(id, key, value)} onCreate={(_type, _date, status) => void createTask(status, status && statusForType(types, "task", status) === undefined ? "issue" : "task")} />
       </div>
     </div>}
 
