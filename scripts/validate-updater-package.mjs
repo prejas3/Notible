@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import { UPDATE_NOTES_FILE, releaseNotesSection, shortNotes } from './release-notes.mjs';
+import { updaterVerifier } from './updater-signature.mjs';
 
 const root = process.cwd();
 const packageJson = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
@@ -24,6 +25,20 @@ const packageDir = dirFlag >= 0 && args[dirFlag + 1]
   : path.join(root, 'release', version, 'updater');
 
 const failures = [];
+let verifySignature;
+try {
+  verifySignature = updaterVerifier(tauriConfig.plugins?.updater?.pubkey);
+} catch (error) {
+  failures.push(`Invalid plugins.updater.pubkey in tauri.conf.json: ${error.message}`);
+}
+
+function checkSignature(label, content, signature) {
+  try {
+    verifySignature?.(content, signature);
+  } catch (error) {
+    failures.push(`${label}: ${error.message}`);
+  }
+}
 
 try {
   const actualFiles = (await readdir(packageDir)).sort();
@@ -49,6 +64,7 @@ for (const filename of expectedFiles) {
   }
 }
 
+let manifestSignature;
 try {
   const manifest = JSON.parse(await readFile(path.join(packageDir, 'latest.json'), 'utf8'));
   const installer = expectedFiles[0];
@@ -60,7 +76,10 @@ try {
   if (expectedUrl && windowsPlatform?.url !== expectedUrl) {
     failures.push(`latest.json URL is ${windowsPlatform?.url ?? '<missing>'}, expected ${expectedUrl}`);
   }
-  if (!windowsPlatform?.signature) failures.push('latest.json is missing the Windows signature');
+  manifestSignature = windowsPlatform?.signature;
+  if (typeof manifestSignature !== 'string' || !manifestSignature) {
+    failures.push('latest.json is missing the Windows signature');
+  }
   // The notes must be this release's own section (see release-notes.mjs), not an older changelog.
   try {
     const expectedNotes = shortNotes(releaseNotesSection(await readFile(path.join(root, UPDATE_NOTES_FILE), 'utf8'), version));
@@ -70,6 +89,20 @@ try {
   }
 } catch (error) {
   failures.push(`latest.json is not valid JSON: ${error.message}`);
+}
+
+for (const installer of [expectedFiles[0], expectedFiles[2]]) {
+  try {
+    const content = await readFile(path.join(packageDir, installer));
+    if (installer === expectedFiles[0] && typeof manifestSignature === 'string' && manifestSignature) {
+      checkSignature('latest.json Windows signature', content, manifestSignature);
+    }
+    const signatureFile = `${installer}.sig`;
+    const signature = await readFile(path.join(packageDir, signatureFile), 'utf8');
+    checkSignature(signatureFile, content, signature.trim());
+  } catch (error) {
+    failures.push(`${installer} signature could not be checked: ${error.message}`);
+  }
 }
 
 try {
