@@ -2,16 +2,19 @@
 
 ## 0.99.0
 
-Core 0.99.0 · plugin API 1.29.
+Core 0.99.0 · plugin API 1.29 · MCP server 1.4.0.
 
 - **New notes:** the project toolbar's **New note** button has been removed. Use `Ctrl+N` to create a note in the open folder or project, or beside the open note in its nearest container. With no container in context, it creates a top-level note. The sidebar **+** and **New inside…** menus also create notes.
 - **Safer imports:** imports match only active items of the same type. A match by title stays inside the destination, so an item with the same title elsewhere is safe.
 - **Closed statuses:** saved views, dashboards, and automations agree on what counts as closed, including **Merged**. Closed items stay out of overdue views, open-work counts, and deadline reminders.
 - **Recurring work and cycles:** archived, released, merged, canceled, and complete items stay out of the next cycle. Canceling or archiving a recurring task ends the series without creating another occurrence.
-- **Status boards:** notes stay off status boards. New tasks use the project's first open status, and changing an item's type clears fields the new type doesn't support.
+- **Status boards:** notes stay off status-grouped boards. New tasks use the first visible status when possible, and changing an item's type clears fields the new type doesn't support. Table and card menus offer each item's own statuses. An incompatible Kanban drop explains why it cannot be saved.
 - **Unfinished in notes:** the dashboard counts unchecked boxes from open items. **Show all** expands the list, and **Ignore** and **Restore ignored** control which sources appear.
-- **MCP edits:** Notible runs the edits through its backend so recurring tasks and automations respond. Edits queue while the app is closed, invalid statuses are rejected, and notes can be created inside folders and workspaces.
-- **Markdown and dashboards:** Markdown round trips keep checkbox state, status, due date, and priority. The Projects panel counts open work without due dates, project dashboards include work in subfolders, and **Recently changed** shows items in edit order.
+- **MCP edits:** Notible runs edits through its backend so recurring tasks and automations respond. Edits queue while the app is closed, invalid statuses are rejected, and notes can be created inside folders and workspaces. Open views refresh after edits, and a concurrent change prompts you to try the edit again on the refreshed view. Queued changes replay after plugin startup, even if a plugin fails to load. Restoring a backup records how many queued writes were discarded.
+- **Markdown and dashboards:** Markdown round trips keep checkbox state, status, due date, and priority. Notible offers to import again when a Markdown file opened from Explorer has changed. The Projects panel counts open work without due dates, project dashboards include work in subfolders, and **Recently changed** shows items in edit order. Automation rules use the same case-insensitive property comparisons in preview and when run.
+- **Project and note pages:** breadcrumbs, titles, and actions share one header. Saved views use a compact picker. Boards make horizontal overflow easier to see, and completed cards and list statuses are easier to read. Checkboxes have more space before their text.
+- **Search and language:** exact note titles rank first. Boards, Overview, and note metadata use the app language's date format. Polish status, Properties, and Timeline labels have been corrected.
+- **Updater packages:** the release validator verifies both installer signatures against the public key built into Notible. It also checks that the update manifest carries the verified NSIS signature.
 
 ## 0.98.2
 

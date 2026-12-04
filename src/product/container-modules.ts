@@ -46,7 +46,7 @@ type TabLike = {
 type SnapshotLike = { pluginId: string; objectTabs?: readonly TabLike[] };
 
 export function objectTabLabel(pluginId: string, tab: { id: string; label: string }, objectKind: string): string {
-  return objectKind === "folder" && moduleId(pluginId, tab.id) === "notible.views:tasks" ? tr("Items") : tab.label;
+  return objectKind === "folder" && moduleId(pluginId, tab.id) === "notible.views:tasks" ? tr("Folder items") : tab.label;
 }
 
 export interface ModuleRow {

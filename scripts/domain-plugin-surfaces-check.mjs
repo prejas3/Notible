@@ -56,7 +56,11 @@ for (const id of domainIds.filter((candidate) => candidate !== "notible.views"))
 const viewsUi = readFileSync(new URL("../plugins/builtin/views-ui.tsx", import.meta.url), "utf8");
 assert.match(viewsUi, /isFinished = .*=> isClosedStatus\(textProp\(object, "status"\)\)/);
 assert.match(viewsUi, /active\?\.layout !== "kanban" && active\?\.layout !== "list"\) \|\| schemaField\(types, object\.type, "status"\)/);
-assert.match(viewsUi, /const status = object && statusForType[\s\S]*?if \(status !== undefined\) onUpdateProp\(arm\.id, "status", status\)/);
+assert.match(viewsUi, /onUpdateProp\(arm\.id, "status", dropCol === "__none__" \? "" : dropCol\)/);
+const dashboardUi = readFileSync(new URL("../plugins/builtin/project-dashboard-ui.tsx", import.meta.url), "utf8");
+for (const surface of [viewsUi, dashboardUi]) {
+  assert.match(surface, /const status = statusForType\(types, (?:object|item)\.type, value\);\s*if \(status === undefined\) \{ setError\(t\("This status is unavailable for this item type\."\)\); return; \}\s*value = status;/);
+}
 assert.ok(viewsUi.length > 200, "Views plugin surface must contain a real renderer");
 
 // Whiteboard parity (2026-09-03): shape/section/image/table node kinds +

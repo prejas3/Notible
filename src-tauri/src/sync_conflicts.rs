@@ -389,7 +389,10 @@ mod tests {
         let (original_id, copy_id, token, oldest_token, rowid);
         {
             let c = db::open(path.to_str().unwrap()).unwrap();
-            c.execute_batch("DROP TABLE sync_conflict_undo;").unwrap();
+            // Version 32 predates the Markdown import table. Recreate it through
+            // migrations 34, 37 and 38 when the fixture is reopened.
+            c.execute_batch("DROP TABLE sync_conflict_undo; DROP TABLE markdown_open_imports;")
+                .unwrap();
             c.execute_batch(SCHEMA).unwrap(); // The previous version's copy FK.
             c.execute("UPDATE schema_version SET version=32", [])
                 .unwrap();

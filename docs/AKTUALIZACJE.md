@@ -1,5 +1,15 @@
 # System aktualizacji Notible
 
+## 0.99.0
+
+Core 0.99.0 · API pluginów 1.29 · serwer MCP 1.4.0.
+
+- Zapisy MCP przechodzą przez backend. Kolejka odtwarza zdarzenia po uruchomieniu, otwarte widoki odświeżają się, a konflikty mają przetłumaczony komunikat.
+- Tablice i listy uwzględniają schemat typu, a nieprawidłowe przeciągnięcie pokazuje powód. Widoki i automatyzacje spójnie traktują zamknięte statusy.
+- Import dopasowuje tytuły tylko w folderze docelowym. Po zmianie źródłowego pliku Markdown aplikacja proponuje ponowny import.
+- Krótsze nagłówki i pasek widoków, lepsza czytelność tablic, nowe zachowanie Ctrl+N, dokładniejsze wyszukiwanie i spójny format dat.
+- Walidator wydania sprawdza podpisy obu instalatorów kluczem publicznym wbudowanym w aplikację.
+
 ## 0.98.2
 
 Core 0.98.2 · API pluginów 1.28 · serwer MCP 1.4.0 · oficjalne pluginy: Tables 0.7.3 (parsowanie liczb). Karty NO-139, NO-140, NO-141 w jednym commicie „Notible 0.98.2”; 0.98.1 (ecd556f) zostaje osobnym commitem, bo tak poszło na R2.

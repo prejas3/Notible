@@ -1,14 +1,38 @@
-# Notible 0.98.2
+# Notible
 
+**A free, open-source Notion alternative for Windows that works offline.** Notes, projects, Kanban boards, a Gantt timeline and a calendar in one local-first desktop app: no account, no subscription, and your data stays in a local SQLite database on your computer.
+
+[![Latest release](https://img.shields.io/github/v/release/prejas3/Notible?label=release&color=2563eb)](https://github.com/prejas3/Notible/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/prejas3/Notible/total?color=2563eb)](https://github.com/prejas3/Notible/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-111827.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.98.2-2563eb.svg)](package.json)
-[![Platform](https://img.shields.io/badge/platform-Windows-0078d4.svg)](https://szymonjankiewicz.com/p/notible)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4.svg)](https://szymonjankiewicz.com/p/notible?lang=en)
 
-Notible is a local-first workspace for notes, projects, tasks, and structured knowledge. Its compact Core owns your data, navigation, search, and editing; a public plugin system adds boards, planning, automation, whiteboards, finance, calendars, themes, and more.
-
-## Screenshots
+**[⬇ Download for Windows](https://github.com/prejas3/Notible/releases/latest)** (installer, about 34 MB, updates itself) · [Website](https://szymonjankiewicz.com/p/notible?lang=en) · [Report a bug](../../issues)
 
 ![A project dashboard in Notible](docs/assets/readme/project-dashboard.png)
+
+## Why Notible
+
+- **Offline and private by default.** Everything works without a network connection or an account. Sign-in is only needed for optional extras such as syncing between computers through your own Google Drive.
+- **Starts as a notes app, grows when you need it.** A calm Markdown editor with `[[wiki links]]` and backlinks; turn on projects, tasks, boards, tables, a timeline, a calendar, automations or budgets only when you want them.
+- **Free and open source.** MIT licence, no paid tiers.
+- **Works with AI assistants on your terms.** A bundled MCP server lets tools such as Claude Code or Codex read and edit your notes; anything marked **Protect from AI** stays read-only.
+- **Extensible.** Built-in features are plugins on the same public API third-party authors use; themes and language packs install from the app.
+
+### How it compares
+
+| | Notible | Notion | Obsidian |
+| --- | --- | --- | --- |
+| Works fully offline, no account | Yes | No (account required; offline for selected pages) | Yes |
+| Price | Free | Free tier, paid plans | Free, paid Sync and Publish |
+| App source code | Open (MIT) | Closed | Closed |
+| Projects, Kanban, Gantt, calendar built in | Yes | Yes | Via community plugins |
+| Storage | Local SQLite database | Notion's cloud | Plain `.md` files in a folder |
+| Platforms | Windows | Web, desktop, mobile | Desktop and mobile |
+
+Honest limits: Notible runs on Windows only for now (no macOS, Linux, mobile or web), it is pre-1.0, and it is built by one person. Notes are stored in a database rather than as loose Markdown files; you can open `.md` files from Explorer and export notes and projects.
+
+## Screenshots
 
 | Writing and structure | Boards and tables |
 | --- | --- |
@@ -18,9 +42,9 @@ Notible is a local-first workspace for notes, projects, tasks, and structured kn
 
 ## Download
 
-Download the current Windows release from the **[official Notible page](https://szymonjankiewicz.com/p/notible)**, or see [GitHub Releases](../../releases).
+Get the latest Windows installer from [GitHub Releases](https://github.com/prejas3/Notible/releases/latest) or the [official Notible page](https://szymonjankiewicz.com/p/notible?lang=en).
 
-Notible ships as Windows x64 NSIS (`.exe`) and MSI installers (about 34 MB and 50 MB). Installed builds include an automatic updater which verifies a signed update manifest.
+Notible ships as Windows x64 NSIS (`.exe`) and MSI installers (about 34 MB and 50 MB). Installed builds include an automatic updater which verifies a signed update manifest. Each release lists SHA-256 checksums in `SHA256SUMS`.
 
 ## Core features
 
