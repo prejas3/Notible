@@ -1272,6 +1272,7 @@
       "This device": "This device",
       "This is not valid JSON, so nothing was changed.": "This is not valid JSON, so nothing was changed.",
       "This item changed somewhere else. Reopen it to see the current values.": "This item changed somewhere else. Reopen it to see the current values.",
+      "This item was changed elsewhere. The view has been refreshed. Try again.": "This item was changed elsewhere. The view has been refreshed. Try again.",
       "This item has changed. Open it again before moving it.": "This item has changed. Open it again before moving it.",
       "This JSON is too large to format here.": "This JSON is too large to format here.",
       "This note changed. Review it again.": "This note changed. Review it again.",

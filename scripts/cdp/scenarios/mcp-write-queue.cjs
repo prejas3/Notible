@@ -30,6 +30,45 @@ async function call(client, tool, args) {
   return response.isError ? { error: text } : JSON.parse(text);
 }
 
+async function checkLiveBoard(page, client, task) {
+  await page.locator(".core-object-row", { hasText: "MCP live board" }).click();
+  const board = page.getByRole("region", { name: "Board", exact: true });
+  const column = (status) => board.locator(`[data-kanban-col="${status}"]`);
+  const card = (status, title) => column(status).locator(".plugin-view-kanban-card", { hasText: title });
+  await card("todo", "Live task").waitFor();
+
+  const proposal = await call(client, "propose_object_update", {
+    id: task.id, title: "Renamed by MCP", propsPatch: { status: "in-progress" },
+  });
+  assert.ok(proposal.proposalId, JSON.stringify(proposal));
+  const updated = await call(client, "apply_object_update", { proposalId: proposal.proposalId });
+  assert.ok(updated.historyId > 0, JSON.stringify(updated));
+  const source = card("in-progress", "Renamed by MCP");
+  await source.waitFor({ timeout: 2000 });
+
+  const box = await source.boundingBox();
+  assert.ok(box);
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x + 12, y);
+    const target = column("todo").locator(".plugin-view-kanban-head");
+    await target.scrollIntoViewIfNeeded();
+    const targetBox = await target.boundingBox();
+    assert.ok(targetBox);
+    await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, { steps: 6 });
+    await board.locator('[data-kanban-col="todo"].is-drop-target').waitFor();
+  } finally {
+    await page.mouse.up();
+  }
+  await card("todo", "Renamed by MCP").waitFor({ timeout: 2000 });
+  assert.equal(await page.locator(".plugin-view-error").count(), 0);
+  if (process.env.MCP_BOARD_SHOT) await page.screenshot({ path: process.env.MCP_BOARD_SHOT });
+  console.log(`PASS ${name}: open board reflects a native MCP rename and status change within two seconds, then drag saves`);
+}
+
 function closeToTray(pid) {
   assert.ok(Number.isInteger(pid) && pid > 0);
   const command = `
@@ -55,6 +94,7 @@ async function run() {
     const page = browser.contexts()[0].pages()[0];
     const ready = page.getByRole("button", { name: /Create a note, folder or project|Utwórz notatkę, folder lub projekt/ }).first();
     await ready.waitFor();
+    await page.evaluate(() => localStorage.setItem("notible-language", "en"));
     // Simulate intensive throttling by disabling the webview heartbeat interval.
     await page.addInitScript(() => {
       const interval = window.setInterval.bind(window);
@@ -74,11 +114,16 @@ async function run() {
       const task = await invoke("create_object", { type: "task", title: "Weekly", parentId: project.id, props: JSON.stringify({
         status: "review", due: "2026-07-16", recurrence: "weekly",
       }) });
-      return { project, folder, task };
+      const board = await invoke("create_object", { type: "project", title: "MCP live board" });
+      const boardTask = await invoke("create_object", { type: "task", title: "Live task", parentId: board.id, props: '{"status":"todo"}' });
+      return { project, folder, task, boardTask };
     });
+    await page.reload();
+    await ready.waitFor();
+    client = await connectMcp(dbPath);
+    await checkLiveBoard(page, client, seed.boardTask);
     closeToTray(info.pid);
     await delay(26_000); // Longer than the old heartbeat's maximum age.
-    client = await connectMcp(dbPath);
     const proposal = await call(client, "propose_object_update", { id: seed.task.id, propsPatch: { status: " MERGED " } });
     const start = Date.now();
     const completed = await call(client, "apply_object_update", { proposalId: proposal.proposalId });

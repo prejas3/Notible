@@ -1365,6 +1365,7 @@
       "Tasks": "Zadania",
       "That link would create a circular dependency.": "To połączenie utworzyłoby zależność cykliczną.",
       "This item changed somewhere else. Reopen it to see the current values.": "Ten element zmienił się gdzie indziej. Otwórz go ponownie, aby zobaczyć bieżące wartości.",
+      "This item was changed elsewhere. The view has been refreshed. Try again.": "Ten element zmieniono w innym miejscu. Widok został odświeżony. Spróbuj ponownie.",
       "Time entry added.": "Dodano wpis czasu.",
       "Underline": "Podkreślenie",
       "Unknown": "Nieznany",

@@ -15,6 +15,7 @@ import "./surface.css";
 import "./project-dashboard-ui.css";
 import { PluginI18nProvider, tr, useT } from "./i18n.tsx";
 import { Select, DatePicker } from "../../src/core/ui/index.ts";
+import { isObjectConflict, useWorkspaceRefresh } from "./workspace-refresh.ts";
 
 interface Props {
   context: unknown;
@@ -717,6 +718,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
   const entryTitleRef = useRef<HTMLInputElement>(null);
   const [entryValues, setEntryValues] = useState<Record<string, unknown>>({});
   const [budgetDraft, setBudgetDraft] = useState({ baseCurrency: "", plannedBudget: "", approvedBudget: "", openingCash: "", budgetAlertThreshold: "80" });
+  const savedBudget = useRef(budgetDraft);
   const [timeDraft, setTimeDraft] = useState({ title: "", person: "", date: "", hours: "", billableRate: "", costRate: "", billable: true });
   const [scheduleDraft, setScheduleDraft] = useState({ person: "", week: "", hours: "" });
   const [importOpen, setImportOpen] = useState(false);
@@ -801,10 +803,11 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
     } catch (value) { setError(errorMessage(value)); }
   }
 
-  async function refresh() {
-    if (!containerId) return;
-    setLoading(true);
-    setError("");
+  const refreshRequest = useRef(0);
+  async function refresh(background = false, signal?: AbortSignal) {
+    if (!containerId) return false;
+    const request = ++refreshRequest.current;
+    if (!background) { setLoading(true); setError(""); }
     try {
       const [children, nextTypes, nextSummary, project] = await Promise.all([
         descendantsOf(context.data.objects, containerId),
@@ -812,6 +815,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
         financeSummary(context, { parentId: containerId }),
         context.data.objects.get(containerId),
       ]);
+      if (request !== refreshRequest.current || signal?.aborted) return true;
       setTypes(nextTypes);
       setSummary(nextSummary);
       setWork(children.filter((item) => WORK_TYPES.includes(item.type)));
@@ -819,16 +823,33 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
       setEntries(children.filter((item) => item.parent_id === containerId && (item.type === "financial_entry" || item.type === "time_entry")));
       const props = (() => { try { const parsed = JSON.parse(project?.props ?? "{}") as unknown; return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}; } catch { return {}; } })();
       setProjectProps(props);
-      setBudgetDraft({
+      const nextBudget = {
         baseCurrency: String(props.baseCurrency ?? ""),
         plannedBudget: props.plannedBudget == null ? "" : String(props.plannedBudget),
         approvedBudget: props.approvedBudget == null ? "" : String(props.approvedBudget),
         openingCash: props.openingCash == null ? "" : String(props.openingCash),
         budgetAlertThreshold: props.budgetAlertThreshold == null ? "80" : String(props.budgetAlertThreshold),
+      };
+      const previousBudget = savedBudget.current;
+      savedBudget.current = nextBudget;
+      setBudgetDraft((draft) => {
+        if (!background) return nextBudget;
+        const merged = { ...nextBudget };
+        for (const key of Object.keys(merged) as (keyof typeof merged)[]) {
+          if (draft[key] !== previousBudget[key]) merged[key] = draft[key];
+        }
+        return merged;
       });
-    } catch (value) { setError(errorMessage(value)); } finally { setLoading(false); }
+      return true;
+    } catch (value) {
+      if (request === refreshRequest.current && !signal?.aborted) setError(errorMessage(value));
+      return false;
+    } finally {
+      if (!background) setLoading(false);
+    }
   }
   useEffect(() => { void refresh(); }, [context, containerId]);
+  useWorkspaceRefresh(context.events, containerId, async (signal) => { await refresh(true, signal); });
   useEffect(() => { setEntryValues((current) => ({ status: "planned", currency: "USD", ...current })); }, [financeTypeDef]);
 
   const statusOptions = shownStatuses(selectOptions(types, "task", "status"), projectProps, "task");
@@ -885,6 +906,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
   async function updateProps(id: string, patch: Record<string, string>) {
     const object = work.find((candidate) => candidate.id === id) ?? planning.find((candidate) => candidate.id === id);
     if (!object) return;
+    setError("");
     const props = { ...propsOf(object) };
     for (const [key, value] of Object.entries(patch)) { if (value) props[key] = value; else delete props[key]; }
     try {
@@ -900,7 +922,15 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
       }
       await refresh();
       host?.notifyChanged();
-    } catch (value) { setError(errorMessage(value)); }
+    } catch (value) { await reportWorkEditError(value); }
+  }
+
+  async function reportWorkEditError(value: unknown) {
+    if (isObjectConflict(value)) {
+      if (await refresh(true)) setError(t("This item was changed elsewhere. The view has been refreshed. Try again."));
+    } else {
+      setError(errorMessage(value));
+    }
   }
 
   /** Push every item chained off `rootId` (whose fresh state is `rootObject`)
@@ -936,7 +966,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
       if (cascadeFromPredecessorId) await cascadeFrom(cascadeFromPredecessorId, updated);
       await refresh();
       host?.notifyChanged();
-    } catch (value) { setError(errorMessage(value)); }
+    } catch (value) { await reportWorkEditError(value); }
   }
 
   function addDep(itemId: string, predecessorId: string, kind: DependencyKind = "finish-start") {

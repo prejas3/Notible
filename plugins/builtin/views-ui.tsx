@@ -27,6 +27,7 @@ import { tagColor } from "./PropertiesEditor.tsx";
 import { boardStatusesForTypes, defaultStatus, emptyStatusColumns, isClosedStatus, isSimpleStatusSet, schemaField, selectOptions, shownStatuses, statusChoices, statusForType, visibleKanbanColumns } from "./task-statuses.ts";
 import { appLocale } from "./app-locale.ts";
 import { PluginI18nProvider, tr, useT, type Translate } from "./i18n.tsx";
+import { isObjectConflict, useWorkspaceRefresh } from "./workspace-refresh.ts";
 import { Select, DatePicker, formatDate, formatTimestamp } from "../../src/core/ui/index.ts";
 import { useReactTable, getCoreRowModel, getSortedRowModel, getFilteredRowModel, flexRender, type ColumnDef, type SortingState, type ColumnFiltersState, type ColumnSizingState } from "@tanstack/react-table";
 
@@ -665,13 +666,20 @@ export function ViewContent({
   onQuickCreate?: (title: string, fields: Record<string, string>) => void;
 }) {
   const t = useT();
-  const [renamingCard, setRenamingCard] = useState<string | null>(null);
+  const [renameStart, setRenameStart] = useState<PluginObject | null>(null);
+  const renamingCard = renameStart?.id;
+  // CCS/1 RULE: Keep the edited row in its original group until blur so a live status change preserves focus.
+  if (renameStart) {
+    objects = objects.some(({ id }) => id === renamingCard)
+      ? objects.map((object) => object.id === renamingCard ? renameStart : object)
+      : [...objects, renameStart];
+  }
   /** A card or row title, or the box that renames it. */
   const titleOf = (object: PluginObject, className: string) => renamingCard === object.id
     ? <input className="plugin-view-rename" autoFocus defaultValue={object.title} aria-label={t("Rename")}
         onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { event.currentTarget.value = object.title; event.currentTarget.blur(); } }}
-        onBlur={(event) => { const next = event.currentTarget.value.trim(); setRenamingCard(null); if (next && next !== object.title) onRename?.(object.id, next); }} />
+        onBlur={(event) => { const next = event.currentTarget.value.trim(); setRenameStart(null); if (next && next !== object.title) onRename?.(object.id, next); }} />
     : <strong className={className}>{object.title || t("Untitled")}</strong>;
   // Right-click menu for Kanban cards under a project — the same "act on this
   // item without opening it" affordance the sidebar rows have (Feedback
@@ -696,7 +704,7 @@ export function ViewContent({
     <div className="plugin-view-menu-backdrop" onClick={closeCardMenu} onContextMenu={(event) => { event.preventDefault(); closeCardMenu(); }} />
     <div className={`plugin-view-menu${cardMenu.x > window.innerWidth - 420 ? " flips-left" : ""}`} role="menu" style={{ left: Math.min(cardMenu.x, window.innerWidth - 200), top: Math.min(cardMenu.y, window.innerHeight - 250) }}>
       <button type="button" role="menuitem" onMouseEnter={() => setCardSub(null)} onClick={() => { onOpenObject(menuObject.id); closeCardMenu(); }}>{t("Open")}</button>
-      {onRename && <button type="button" role="menuitem" onMouseEnter={() => setCardSub(null)} onClick={() => { setRenamingCard(menuObject.id); closeCardMenu(); }}>{t("Rename")}</button>}
+      {onRename && <button type="button" role="menuitem" onMouseEnter={() => setCardSub(null)} onClick={() => { setRenameStart(menuObject); closeCardMenu(); }}>{t("Rename")}</button>}
       {schemaField(types, menuObject.type, "status") && <div className="plugin-view-submenu" onMouseEnter={() => setCardSub("status")}>
         <button type="button" className="plugin-view-submenu-trigger" aria-haspopup="true" aria-expanded={cardSub === "status"} onClick={() => setCardSub("status")}>{t("Status")}<span aria-hidden="true">›</span></button>
         {cardSub === "status" && <div className="plugin-view-submenu-panel" role="menu">
@@ -1194,15 +1202,28 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
     return usable.filter((type) => allowed.has(type.name));
   }, [types, objects, initialContainerId]);
 
-  async function refreshRecords(nextView = active, nextSources = dataSources, nextContainerId = container?.id) {
-    if (!nextContainerId) return;
-    setLoading(true);
+  const recordsRequest = useRef(0);
+  async function refreshRecords(nextView = active, nextSources = dataSources, nextContainerId = container?.id, signal?: AbortSignal) {
+    if (!nextContainerId) return false;
+    const request = ++recordsRequest.current;
     try {
-      setObjects(await recordsForView(context, nextContainerId, nextView, nextSources));
+      const records = await recordsForView(context, nextContainerId, nextView, nextSources);
+      if (request === recordsRequest.current && !signal?.aborted) setObjects(records);
+      return true;
     } catch (value) {
+      if (request === recordsRequest.current && !signal?.aborted) setError(value instanceof Error ? value.message : String(value));
+      return false;
+    }
+  }
+
+  useWorkspaceRefresh(context.events, container && active ? JSON.stringify([container.id, active]) : undefined,
+    async (signal) => { await refreshRecords(active, dataSources, container?.id, signal); });
+
+  async function reportEditError(value: unknown) {
+    if (isObjectConflict(value)) {
+      if (await refreshRecords()) setError(t("This item was changed elsewhere. The view has been refreshed. Try again."));
+    } else {
       setError(value instanceof Error ? value.message : String(value));
-    } finally {
-      setLoading(false);
     }
   }
 
@@ -1228,7 +1249,7 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
       }
       const nextActive = nextViews.find((view) => view.id === nextActiveId);
       setContainer(current); setTypes(nextTypes); setDataSources(nextSources); setViews(nextViews); setActiveId(nextActiveId);
-      setObjects(await recordsForView(context, current.id, nextActive, nextSources));
+      await refreshRecords(nextActive, nextSources, current.id);
     } catch (value) {
       setError(value instanceof Error ? value.message : String(value));
       setContainer(null); setObjects([]);
@@ -1274,6 +1295,7 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
       if (status === undefined) return;
       value = status;
     }
+    setError("");
     const props = { ...propsOf(object) };
     if (value) props[key] = value; else delete props[key];
     try {
@@ -1281,7 +1303,7 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
       setObjects((current) => current.map((candidate) => candidate.id === id ? updated : candidate));
       host?.notifyChanged();
     } catch (value) {
-      setError(value instanceof Error ? value.message : String(value));
+      await reportEditError(value);
     }
   }
 
@@ -1315,12 +1337,13 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
   async function renameRecord(id: string, title: string) {
     const object = objects.find((candidate) => candidate.id === id);
     if (!object) return;
+    setError("");
     try {
       const updated = await context.data.objects.update(id, { title }, object.updated_at);
       setObjects((current) => current.map((candidate) => candidate.id === id ? updated : candidate));
       host?.notifyChanged();
     } catch (value) {
-      setError(value instanceof Error ? value.message : String(value));
+      await reportEditError(value);
     }
   }
 
