@@ -165,7 +165,7 @@ if (!PROPOSE_ONLY) server.registerTool(
       const proposal = proposals.get(proposalId);
       if (!proposal || proposal.expiresAt < Date.now()) throw new Error('Proposal is missing or expired. Prepare it again.');
       proposals.delete(proposalId);
-      return json(applyObjectUpdate(db, proposal));
+      return json(await applyObjectUpdate(db, proposal));
     } catch (err) { return fail(`Update failed: ${err.message}`); }
   }
 );
@@ -173,7 +173,7 @@ if (!PROPOSE_ONLY) server.registerTool(
 if (!PROPOSE_ONLY) server.registerTool(
   'create_object',
   {
-    description: 'Create a task, issue or note, optionally in a project. Requires the literal confirmation CREATE because this writes to Notible.',
+    description: 'Create a task, issue or note in Notible, optionally in a project, folder, or space. Requires Notible to be running and the literal confirmation CREATE.',
     inputSchema: {
       type: z.enum(['task', 'issue', 'note']), title: z.string(), content: z.string().optional(),
       props: z.record(z.unknown()).optional(), parentId: z.string().optional(),
@@ -181,7 +181,7 @@ if (!PROPOSE_ONLY) server.registerTool(
     },
   },
   async (input) => {
-    try { return json(createObjectViaMcp(db, input)); }
+    try { return json(await createObjectViaMcp(db, input)); }
     catch (err) { return fail(`Create failed: ${err.message}`); }
   }
 );
@@ -193,7 +193,7 @@ if (!PROPOSE_ONLY) server.registerTool(
     inputSchema: { objectId: z.string(), historyId: z.number().int().positive(), expectedUpdatedAt: z.number().optional() },
   },
   async (input) => {
-    try { return json(restoreMcpChange(db, input)); }
+    try { return json(await restoreMcpChange(db, input)); }
     catch (err) { return fail(`Undo failed: ${err.message}`); }
   }
 );

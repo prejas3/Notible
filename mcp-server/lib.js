@@ -232,24 +232,9 @@ export function documentFromText(text) {
   return JSON.stringify({ type: 'doc', content });
 }
 
-const notWritable = (key) => key.startsWith('_') || FINANCE_PROP_KEYS.has(key);
-
 function propsObject(raw) {
   const value = parseJsonSafe(raw);
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-}
-
-/**
- * MCP-CLEANUP (Hive #22): `_` properties are app-owned (e.g. `_protected`).
- * Every MCP write keeps the row's current ones and drops any in `nextProps`,
- * so neither an edit nor an undo of one can remove a protection the user set.
- * NO-71: the same holds for a project's budget settings (FINANCE_PROP_KEYS),
- * which a proposal may not even show.
- */
-export function keepAppOwnedProps(currentProps, nextProps) {
-  const merged = Object.fromEntries(Object.entries(propsObject(nextProps)).filter(([key]) => !notWritable(key)));
-  for (const [key, value] of Object.entries(propsObject(currentProps))) if (notWritable(key)) merged[key] = value;
-  return JSON.stringify(merged);
 }
 
 /** NO-71: props as an MCP read may see them; budget settings only with finance on. */
@@ -292,73 +277,74 @@ export function proposeObjectUpdate(db, { id, title, content, propsPatch, expect
   if (!after.title) throw new Error('Title cannot be empty.');
   const changes = Object.keys(after).filter((key) => after[key] !== before[key]);
   if (changes.length === 0) throw new Error('The proposal does not change anything.');
-  // Hidden props are left out of what the client sees; applying keeps them (keepAppOwnedProps).
+  // The backend preserves app-owned properties, including hidden finance props.
   const shown = (side) => ({ ...side, props: readablePropsText(db, side.props) });
   return { objectId: row.id, objectType: row.type, expectedUpdatedAt: row.updated_at, before: shown(before), after: shown(after), changes };
 }
 
-/** Apply a previously returned proposal with optimistic locking and history. */
-export function applyObjectUpdate(db, proposal) {
-  assertEditsAllowed(db);
-  return db.transaction(() => {
-    const row = db.prepare('SELECT * FROM objects WHERE id = ?').get(proposal.objectId);
-    assertEditable(db, row);
-    if (String(row.updated_at) !== String(proposal.expectedUpdatedAt)) {
-      throw new Error('Conflict: the object changed after the proposal was prepared. Nothing was written.');
-    }
-    let historyId = null;
-    if (historyAvailable(db)) {
-      const result = db.prepare('INSERT INTO history (object_id, ts, patch) VALUES (?, ?, ?)')
-        .run(row.id, Date.now(), JSON.stringify(snapshot(row)));
-      historyId = Number(result.lastInsertRowid);
-    }
-    const updatedAt = Date.now();
-    db.prepare('UPDATE objects SET title = ?, content = ?, props = ?, updated_at = ? WHERE id = ?')
-      .run(proposal.after.title, proposal.after.content, keepAppOwnedProps(row.props, proposal.after.props), updatedAt, row.id);
-    return { ...getNote(db, row.id), historyId };
-  })();
+/** CCS/1 RULE: MCP enqueues writes; only Notible's backend changes objects. */
+async function submitWrite(db, request) {
+  const now = Date.now();
+  if (!liveSession(db, now)) throw new Error('app_not_running: Open Notible to apply MCP writes.');
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mcp_write_requests'").get()) {
+    throw new Error('Open an updated version of Notible to apply MCP writes.');
+  }
+  const id = randomUUID();
+  const expiresAt = now + 22_000;
+  db.prepare('INSERT INTO mcp_write_requests (id, expires_at, request) VALUES (?, ?, ?)').run(id, expiresAt, JSON.stringify(request));
+  const read = db.prepare('SELECT response FROM mcp_write_requests WHERE id = ?');
+  while (Date.now() < expiresAt && !read.get(id)?.response) {
+    await new Promise((resolve) => setTimeout(resolve, 125));
+  }
+  const response = db.transaction(() => {
+    const row = read.get(id);
+    db.prepare('DELETE FROM mcp_write_requests WHERE id = ?').run(id);
+    return row?.response ? JSON.parse(row.response) : null;
+  }).immediate();
+  if (!response) throw new Error('Notible did not process the write in time. Nothing was written.');
+  if (response.error) throw new Error(response.error);
+  return response;
 }
 
-export function createObjectViaMcp(db, { type, title, content = '', props = {}, parentId }) {
+export function applyObjectUpdate(db, proposal, submit = submitWrite) {
+  assertEditsAllowed(db);
+  const row = db.prepare('SELECT * FROM objects WHERE id = ?').get(proposal.objectId);
+  assertEditable(db, row);
+  if (String(row.updated_at) !== String(proposal.expectedUpdatedAt)) {
+    throw new Error('Conflict: the object changed after the proposal was prepared. Nothing was written.');
+  }
+  return Promise.resolve(submit(db, {
+    action: 'update', id: row.id, expectedUpdatedAt: Number(row.updated_at),
+    title: proposal.after.title, content: proposal.after.content, props: propsObject(proposal.after.props),
+  })).then(({ id, historyId }) => ({ ...getNote(db, id), historyId }));
+}
+
+export function createObjectViaMcp(db, { type, title, content = '', props = {}, parentId }, submit = submitWrite) {
   assertEditsAllowed(db);
   if (!MCP_CREATABLE_TYPES.has(type)) throw new Error(`Type "${type}" cannot be created through MCP.`);
   const cleanTitle = String(title ?? '').trim();
   if (!cleanTitle) throw new Error('Title cannot be empty.');
   cleanPropsPatch(props);
-  return db.transaction(() => {
-    if (parentId) {
-      // NO-71: a protected, archived or trashed project is refused exactly like a missing one.
-      const parent = db.prepare('SELECT * FROM objects WHERE id = ?').get(parentId);
-      if (!isReadable(db, parent) || parent.type !== 'project' || isProtected(parent)) throw new Error('parentId must reference an active project.');
+  if (parentId) {
+    const parent = db.prepare('SELECT * FROM objects WHERE id = ?').get(parentId);
+    if (!isReadable(db, parent) || !['project', 'folder', 'space'].includes(parent.type) || isProtected(parent)) {
+      throw new Error('parentId must reference an active project, folder, or space.');
     }
-    const id = randomUUID();
-    const now = Date.now();
-    db.prepare(`INSERT INTO objects (id,type,title,content,props,created_at,updated_at,archived_at,trashed_at)
-                VALUES (?,?,?,?,?,?,?,NULL,NULL)`)
-      .run(id, type, cleanTitle, documentFromText(content), JSON.stringify(props), now, now);
-    if (parentId) db.prepare('INSERT INTO relations (from_id,to_id,kind) VALUES (?,?,?)').run(id, parentId, 'in');
-    return getNote(db, id);
-  })();
+  }
+  return Promise.resolve(submit(db, { action: 'create', type, title: cleanTitle, content: documentFromText(content), props, parentId }))
+    .then(({ id }) => getNote(db, id));
 }
 
-export function restoreMcpChange(db, { objectId, historyId, expectedUpdatedAt }) {
+export function restoreMcpChange(db, { objectId, historyId, expectedUpdatedAt }, submit = submitWrite) {
   assertEditsAllowed(db);
-  return db.transaction(() => {
-    const row = db.prepare('SELECT * FROM objects WHERE id = ?').get(objectId);
-    assertEditable(db, row);
-    if (expectedUpdatedAt != null && String(row.updated_at) !== String(expectedUpdatedAt)) {
-      throw new Error('Conflict: the object changed after the MCP update. Nothing was restored.');
-    }
-    if (!historyAvailable(db)) throw new Error('History is not available in this database.');
-    const entry = db.prepare('SELECT patch FROM history WHERE id = ? AND object_id = ?').get(historyId, objectId);
-    if (!entry) throw new Error('History entry not found.');
-    const previous = JSON.parse(entry.patch);
-    db.prepare('INSERT INTO history (object_id, ts, patch) VALUES (?, ?, ?)')
-      .run(objectId, Date.now(), JSON.stringify(snapshot(row)));
-    db.prepare('UPDATE objects SET title=?, content=?, props=?, updated_at=? WHERE id=?')
-      .run(previous.title, previous.content, keepAppOwnedProps(row.props, previous.props), Date.now(), objectId);
-    return getNote(db, objectId);
-  })();
+  const row = db.prepare('SELECT * FROM objects WHERE id = ?').get(objectId);
+  assertEditable(db, row);
+  if (expectedUpdatedAt != null && String(row.updated_at) !== String(expectedUpdatedAt)) {
+    throw new Error('Conflict: the object changed after the MCP update. Nothing was restored.');
+  }
+  if (!historyAvailable(db)) throw new Error('History is not available in this database.');
+  return Promise.resolve(submit(db, { action: 'undo', id: objectId, historyId, expectedUpdatedAt: Number(row.updated_at) }))
+    .then(({ id }) => getNote(db, id));
 }
 
 // ---------------------------------------------------------------------------

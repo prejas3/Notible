@@ -11,6 +11,7 @@ mod cloud_auth;
 mod cloud_oauth;
 mod sandbox;
 mod mcp_cleanup;
+mod mcp_writes;
 mod media_import;
 mod markdown_open;
 mod sync_conflicts;

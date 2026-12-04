@@ -8,8 +8,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import {
   tiptapToText, documentFromText, openDb, searchNotes, listNotes, getNote, listTypes, listChanges,
-  proposeObjectUpdate, applyObjectUpdate, createObjectViaMcp, restoreMcpChange,
-  keepAppOwnedProps, fingerprintOf, noteFingerprint, previewTrashNotes, requestTrashNotes, trashRequestStatus,
+  proposeObjectUpdate, fingerprintOf, noteFingerprint, previewTrashNotes, requestTrashNotes, trashRequestStatus,
 } from './lib.js';
 import * as lib from './lib.js';
 
@@ -134,43 +133,71 @@ db.close();
 
 // --- safe mutation tests ----------------------------------------------------
 const rw = openDb(dbPath, { readonly: false });
+// Test the client boundary with a fixture transport. The real request consumer
+// and its mutation semantics are exercised in Rust's mcp_writes tests.
+function sendToFixtureBackend(conn, request) {
+  if (request.action === 'create') {
+    const id = 'fixture-child';
+    conn.prepare('INSERT INTO objects VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)')
+      .run(id, request.type, request.title, request.content, JSON.stringify(request.props), Date.now(), Date.now());
+    conn.prepare("INSERT INTO relations VALUES (?, ?, 'in')").run(id, request.parentId);
+    return { id };
+  }
+  const row = conn.prepare('SELECT * FROM objects WHERE id = ?').get(request.id);
+  const historyId = Number(conn.prepare('INSERT INTO history (object_id, ts, patch) VALUES (?, ?, ?)')
+    .run(row.id, Date.now(), JSON.stringify(row)).lastInsertRowid);
+  const next = request.action === 'undo'
+    ? JSON.parse(conn.prepare('SELECT patch FROM history WHERE id = ?').get(request.historyId).patch)
+    : request;
+  const props = typeof next.props === 'string' ? JSON.parse(next.props) : next.props ?? {};
+  for (const [key, value] of Object.entries(JSON.parse(row.props ?? '{}'))) {
+    if (key.startsWith('_') || key === 'approvedBudget') props[key] = value;
+  }
+  conn.prepare('UPDATE objects SET title = ?, content = ?, props = ?, updated_at = ? WHERE id = ?')
+    .run(next.title, next.content, JSON.stringify(props), Math.max(Date.now(), Number(row.updated_at) + 1 || 0), row.id);
+  return { id: row.id, historyId };
+}
+const applyObjectUpdate = (conn, input) => lib.applyObjectUpdate(conn, input, sendToFixtureBackend);
+const createObjectViaMcp = (conn, input) => lib.createObjectViaMcp(conn, input, sendToFixtureBackend);
+const restoreMcpChange = (conn, input) => lib.restoreMcpChange(conn, input, sendToFixtureBackend);
 const proposal = proposeObjectUpdate(rw, {
   id: 'n3', propsPatch: { status: 'closed', tags: ['reporting'] },
 });
 assert.equal(getNote(rw, 'n3').props, null, 'proposal has no side effects');
-const changed = applyObjectUpdate(rw, proposal);
+await assert.rejects(lib.applyObjectUpdate(rw, proposal), /app_not_running/);
+assert.equal(getNote(rw, 'n3').props, null, 'a closed app leaves the object unchanged');
+const changed = await applyObjectUpdate(rw, proposal);
 assert.equal(changed.props.status, 'closed');
 assert.ok(changed.historyId > 0);
 assert.throws(() => applyObjectUpdate(rw, proposal), /Conflict/, 'proposal cannot overwrite newer data');
 assert.throws(() => proposeObjectUpdate(rw, { id: 'n3', propsPatch: { _views: [] } }), /Protected/);
 assert.throws(() => proposeObjectUpdate(rw, { id: 'n6', title: 'Leak' }), /^Error: Object not found\.$/, 'finance off: a finance id reads as missing');
 
-const created = createObjectViaMcp(rw, { type: 'task', title: 'MCP task', parentId: 'p1', props: { status: 'triage' } });
+const created = await createObjectViaMcp(rw, { type: 'task', title: 'MCP task', parentId: 'p1', props: { status: 'triage' } });
 assert.equal(created.title, 'MCP task');
 assert.throws(() => createObjectViaMcp(rw, { type: 'project', title: 'Forbidden' }), /cannot be created/);
 assert.throws(() => createObjectViaMcp(rw, { type: 'note', title: 'Bad parent', parentId: 'n2' }), /active project/);
 
-const restored = restoreMcpChange(rw, { objectId: 'n3', historyId: changed.historyId, expectedUpdatedAt: changed.updated_at });
+const restored = await restoreMcpChange(rw, { objectId: 'n3', historyId: changed.historyId, expectedUpdatedAt: changed.updated_at });
 assert.deepEqual(restored.props, {}, 'undo restores the previous snapshot');
 
 // Hive #22: an undo keeps app-owned props set after the edit.
-const edited = applyObjectUpdate(rw, proposeObjectUpdate(rw, { id: 'n3', title: 'Renamed by MCP' }));
+const edited = await applyObjectUpdate(rw, proposeObjectUpdate(rw, { id: 'n3', title: 'Renamed by MCP' }));
 rw.prepare(`UPDATE objects SET props = '{"_views":[1],"status":"open"}' WHERE id = 'n3'`).run();
-const undoneEdit = restoreMcpChange(rw, { objectId: 'n3', historyId: edited.historyId });
+const undoneEdit = await restoreMcpChange(rw, { objectId: 'n3', historyId: edited.historyId });
 assert.equal(undoneEdit.title, 'Quarterly report', 'undo restored the title');
 assert.deepEqual(undoneEdit.props._views, [1], 'undo keeps the app-owned props set later');
 assert.equal(undoneEdit.props.status, undefined, 'and restores the ordinary props');
 // NO-71 1(a): once the user protects an item from AI, MCP cannot change it, not even with an
 // edit prepared earlier or an undo of its own edit. Nothing is written.
 const early = proposeObjectUpdate(rw, { id: 'n3', propsPatch: { status: 'done' } });
-const second = applyObjectUpdate(rw, proposeObjectUpdate(rw, { id: 'n3', title: 'Second MCP edit' }));
+const second = await applyObjectUpdate(rw, proposeObjectUpdate(rw, { id: 'n3', title: 'Second MCP edit' }));
 rw.prepare(`UPDATE objects SET props = '{"_protected":true}' WHERE id = 'n3'`).run();
 const lockedAt = getNote(rw, 'n3').updated_at;
 assert.throws(() => applyObjectUpdate(rw, { ...early, expectedUpdatedAt: lockedAt }), /protected from AI/, 'apply refused after protection');
 assert.throws(() => restoreMcpChange(rw, { objectId: 'n3', historyId: second.historyId }), /protected from AI/, 'undo refused after protection');
 assert.throws(() => proposeObjectUpdate(rw, { id: 'n3', title: 'x' }), /protected from AI/, 'propose refused');
 assert.equal(getNote(rw, 'n3').title, 'Second MCP edit', 'protected item is still readable and unchanged');
-assert.equal(keepAppOwnedProps('{"_protected":true,"a":1}', '{"_protected":false,"_x":1,"b":2}'), '{"b":2,"_protected":true}');
 
 // --- MCP-SETTINGS (Hive #29): the app's switches, env can only narrow ------
 const { mcpSettings } = lib;
@@ -255,7 +282,7 @@ insObject.run('budgetNote', 'note', 'Budget note', '{}', '{"approvedBudget":9,"t
 assert.deepEqual(getNote(rw, 'budgetNote').props, { tag: 'x' });
 const budgetProposal = proposeObjectUpdate(rw, { id: 'budgetNote', title: 'Renamed' });
 assert.ok(!JSON.stringify(budgetProposal).includes('approvedBudget'), 'a proposal does not reveal hidden props');
-applyObjectUpdate(rw, budgetProposal);
+await applyObjectUpdate(rw, budgetProposal);
 assert.deepEqual(JSON.parse(rw.prepare("SELECT props FROM objects WHERE id = 'budgetNote'").get().props), { tag: 'x', approvedBudget: 9 }, 'and applying it keeps them');
 assert.throws(() => proposeObjectUpdate(rw, { id: 'budgetNote', propsPatch: { approvedBudget: 1 } }), /finance/i, 'budget props are never written over MCP');
 setting('include_finance', '1');

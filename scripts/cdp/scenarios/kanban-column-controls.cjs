@@ -97,8 +97,8 @@ async function run() {
     await drag("todo", "in-progress");
 
     await more.click();
-    await page.getByRole("menuitemcheckbox", { name: "Show 9 empty statuses" }).click();
-    assert.equal(await columns.count(), 13, "all 11 configured statuses plus imported and unstatused columns appear");
+    await page.getByRole("menuitemcheckbox", { name: "Show 11 empty statuses" }).click();
+    assert.equal(await columns.count(), 15, "all configured statuses plus imported and unstatused columns appear");
     await action("todo").click();
     await collapse.waitFor();
     await column("todo").getByRole("button", { name: "Add to To do", exact: true }).click();
