@@ -5,6 +5,7 @@
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(T\d{2}:\d{2})?$/;
 const DOTTED = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/;
 const SLASH = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
+const isPolishLocale = (locale: string) => /^pl(?:-|$)/i.test(locale);
 
 function validYmd(y: number, m: number, d: number): boolean {
   if (m < 1 || m > 12 || d < 1 || d > 31) return false;
@@ -20,7 +21,7 @@ export function parseDate(text: string, locale: string): string | null {
   const dotted = DOTTED.exec(raw);
   const slash = SLASH.exec(raw);
   const tag = locale.toLowerCase();
-  const dayFirst = /^pl(?:-|$)/.test(tag) || tag === "en-gb";
+  const dayFirst = isPolishLocale(tag) || tag === "en-gb";
   const parts = iso ? iso.slice(1, 4)
     : dotted ? [dotted[3], dotted[2], dotted[1]]
     : slash ? [slash[3], slash[dayFirst ? 2 : 1], slash[dayFirst ? 1 : 2]]
@@ -36,7 +37,21 @@ export function formatDate(iso: string, locale: string): string {
   if (!iso) return "";
   const m = ISO.exec(iso);
   if (!m) return "";
-  return locale === "pl" ? `${m[3]}.${m[2]}.${m[1]}` : `${m[1]}-${m[2]}-${m[3]}`;
+  return isPolishLocale(locale) ? `${m[3]}.${m[2]}.${m[1]}` : `${m[1]}-${m[2]}-${m[3]}`;
+}
+
+export function dateFormatHint(locale: string): string {
+  return isPolishLocale(locale) ? "dd.mm.rrrr" : "yyyy-mm-dd";
+}
+
+/** Format timestamp dates by local calendar day, including around midnight. */
+export function formatTimestamp(date: Date, locale: string, includeTime = true): string {
+  if (!Number.isFinite(date.getTime())) return "";
+  const year = String(date.getFullYear()).padStart(4, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const formatted = formatDate(`${year}-${month}-${day}`, locale);
+  return includeTime ? `${formatted} ${date.toLocaleTimeString(locale, { timeStyle: "medium" })}` : formatted;
 }
 
 export function clampDate(iso: string, min?: string, max?: string): string {

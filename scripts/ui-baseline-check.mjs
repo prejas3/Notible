@@ -9,7 +9,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import {
-  parseDate, formatDate, clampDate, withTime, normaliseTime, monthGrid,
+  parseDate, formatDate, formatTimestamp, dateFormatHint, clampDate, withTime, normaliseTime, monthGrid,
   placePopover, filterOptions, nextOptionIndex, truncateOptions,
 } from "../src/core/ui/logic.ts";
 
@@ -28,6 +28,12 @@ assert.equal(parseDate("2026-12-24", "pl"), "2026-12-24", "ISO dates work in Pol
 assert.equal(parseDate("2/29/2025", "en"), null, "US dates must exist");
 assert.equal(parseDate("", "pl"), "", "empty -> empty");
 assert.equal(formatDate("2026-08-27", "pl"), "27.08.2026", "pl format");
+assert.equal(formatDate("2026-08-27", "en-GB"), "2026-08-27", "en format");
+assert.equal(dateFormatHint("en-GB"), "yyyy-mm-dd");
+assert.equal(dateFormatHint("pl-PL"), "dd.mm.rrrr");
+const localTimestamp = new Date(2026, 7, 27, 9, 30);
+assert.match(formatTimestamp(localTimestamp, "en-GB"), /^2026-08-27 09:30/);
+assert.match(formatTimestamp(localTimestamp, "pl-PL"), /^27\.08\.2026 09:30/);
 assert.equal(formatDate("2026-08-27T09:30", "pl"), "27.08.2026", "format strips time");
 assert.equal(formatDate("", "pl"), "", "format empty");
 assert.equal(parseDate(formatDate("2026-08-27", "pl"), "pl"), "2026-08-27", "pl round-trip");

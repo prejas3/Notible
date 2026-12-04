@@ -18,7 +18,16 @@ const MAX_BYTES: u64 = 5 * 1024 * 1024;
 const OPEN_EVENT: &str = "markdown-open-pending";
 
 #[derive(Default)]
-pub struct Pending(Mutex<Vec<PathBuf>>);
+pub struct Pending {
+    paths: Mutex<Vec<PathBuf>>,
+    reimports: Mutex<Vec<ReimportOffer>>,
+}
+
+struct ReimportOffer {
+    token: String,
+    path: PathBuf,
+    note_id: String,
+}
 
 fn is_markdown(path: &Path) -> bool {
     path.extension()
@@ -57,7 +66,7 @@ fn is_filesystem_path(path: &Path) -> bool {
 #[cfg(windows)]
 impl Pending {
     pub fn enqueue(&self, args: impl Iterator<Item = String>, cwd: &Path) {
-        self.0
+        self.paths
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .extend(args.filter_map(|arg| markdown_arg(&arg, cwd)));
@@ -244,7 +253,11 @@ fn parse_file(path: &Path, raw: &str) -> MarkdownImport {
     )
 }
 
-fn open_note(conn: &mut Connection, path: &Path) -> Result<(db::Object, SourceStatus), ReadError> {
+fn open_note(
+    conn: &mut Connection,
+    path: &Path,
+    reimport_of: Option<&str>,
+) -> Result<(db::Object, SourceStatus), ReadError> {
     let resolved = path.canonicalize().map_err(crate::err_to_string)?;
     #[cfg(windows)]
     if !is_filesystem_path(&resolved) {
@@ -261,21 +274,34 @@ fn open_note(conn: &mut Connection, path: &Path) -> Result<(db::Object, SourceSt
         <sha2::Sha256 as sha2::Digest>::digest(resolved.as_os_str().as_encoded_bytes())
     );
     let tx = conn.transaction().map_err(crate::err_to_string)?;
-    let existing: Option<(String, Option<String>)> = tx
+    let existing: Option<(String, Option<String>, bool)> = tx
         .query_row(
-            "SELECT note_id, source_hash FROM markdown_open_imports WHERE path_key = ?1",
+            "SELECT note_id, source_hash, legacy_notice_seen FROM markdown_open_imports WHERE path_key = ?1",
             [&path_key],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()
         .map_err(crate::err_to_string)?;
-    if let Some((id, previous_hash)) = existing {
+    if let Some(expected_id) = reimport_of {
+        if existing.as_ref().map(|(id, _, _)| id.as_str()) != Some(expected_id) {
+            return Err(ReadError::Other("Markdown import has changed. Open the file again.".into()));
+        }
+    } else if let Some((id, previous_hash, legacy_notice_seen)) = existing {
         if let Some(note) = db::get_object(&tx, &id).map_err(crate::err_to_string)? {
             if note.trashed_at.is_none() && note.archived_at.is_none() {
                 let source = match previous_hash {
-                    Some(hash) if hash == source_hash => SourceStatus::Current,
+                    Some(hash) if hash == source_hash => SourceStatus::NoNotice,
                     Some(_) => SourceStatus::Changed,
-                    None => SourceStatus::Unknown,
+                    None if legacy_notice_seen => SourceStatus::NoNotice,
+                    None => {
+                        tx.execute(
+                            "UPDATE markdown_open_imports SET legacy_notice_seen = 1 WHERE path_key = ?1",
+                            [&path_key],
+                        )
+                        .map_err(crate::err_to_string)?;
+                        tx.commit().map_err(crate::err_to_string)?;
+                        SourceStatus::Unknown
+                    }
                 };
                 return Ok((note, source));
             }
@@ -300,13 +326,13 @@ fn open_note(conn: &mut Connection, path: &Path) -> Result<(db::Object, SourceSt
     )
     .map_err(crate::err_to_string)?;
     tx.commit().map_err(crate::err_to_string)?;
-    Ok((note, SourceStatus::Current))
+    Ok((note, SourceStatus::NoNotice))
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceStatus {
-    Current,
+    NoNotice,
     Changed,
     Unknown,
 }
@@ -322,7 +348,11 @@ pub enum FailureReason {
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum OpenResult {
-    Opened { note: db::Object, source: SourceStatus },
+    Opened {
+        note: db::Object,
+        source: SourceStatus,
+        reimport_token: Option<String>,
+    },
     Failed { name: String, reason: FailureReason },
 }
 
@@ -338,7 +368,7 @@ pub fn drain_markdown_opens(
     }
     let paths = std::mem::take(
         &mut *pending
-            .0
+            .paths
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
     );
@@ -348,8 +378,30 @@ pub fn drain_markdown_opens(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     paths
         .into_iter()
-        .map(|path| match open_note(&mut conn, &path) {
-            Ok((note, source)) => OpenResult::Opened { note, source },
+        .map(|path| match open_note(&mut conn, &path, None) {
+            Ok((note, source)) => {
+                let reimport_token = (source != SourceStatus::NoNotice).then(|| {
+                    let token = uuid::Uuid::new_v4().to_string();
+                    let mut offers = pending
+                        .reimports
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if offers.len() >= 64 {
+                        offers.remove(0);
+                    }
+                    offers.push(ReimportOffer {
+                        token: token.clone(),
+                        path: path.clone(),
+                        note_id: note.id.clone(),
+                    });
+                    token
+                });
+                OpenResult::Opened {
+                    note,
+                    source,
+                    reimport_token,
+                }
+            }
             Err(error) => OpenResult::Failed {
                 name: path
                     .file_name()
@@ -364,6 +416,37 @@ pub fn drain_markdown_opens(
             },
         })
         .collect()
+}
+
+// CCS/1 SEC: Accept only a one-use token for an OS-supplied path. The current mapping must match the offer.
+#[tauri::command]
+pub fn reimport_markdown_open(
+    window: tauri::WebviewWindow,
+    pending: tauri::State<Pending>,
+    state: tauri::State<AppState>,
+    token: String,
+) -> Result<db::Object, String> {
+    if window.label() != "main" {
+        return Err("Markdown reimport is only available in the main window.".into());
+    }
+    let offer = {
+        let mut offers = pending
+            .reimports
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let index = offers
+            .iter()
+            .position(|offer| offer.token == token)
+            .ok_or("Markdown reimport offer expired. Open the file again.")?;
+        offers.remove(index)
+    };
+    let mut conn = state
+        .conn
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    open_note(&mut conn, &offer.path, Some(&offer.note_id))
+        .map(|(note, _)| note)
+        .map_err(crate::err_to_string)
 }
 
 #[cfg(test)]
@@ -458,7 +541,7 @@ mod tests {
             .unwrap()
             .set_len(MAX_BYTES + 1)
             .unwrap();
-        let result = open_note(&mut db::open_in_memory().unwrap(), &path);
+        let result = open_note(&mut db::open_in_memory().unwrap(), &path, None);
         std::fs::remove_file(path).unwrap();
         assert!(matches!(result, Err(ReadError::TooLarge)));
     }
@@ -470,29 +553,39 @@ mod tests {
         let file = dir.join("Notatka Ł.MARKDOWN");
         std::fs::write(&file, "# Original\n\nBody").unwrap();
         let mut conn = db::open_in_memory().unwrap();
-        let (note, source) = open_note(&mut conn, &file).unwrap();
-        assert_eq!(source, SourceStatus::Current);
-        assert_eq!(open_note(&mut conn, &file).unwrap().1, SourceStatus::Current);
+        let (note, source) = open_note(&mut conn, &file, None).unwrap();
+        assert_eq!(source, SourceStatus::NoNotice);
+        assert_eq!(open_note(&mut conn, &file, None).unwrap().1, SourceStatus::NoNotice);
         assert_eq!(note.title, "Original");
         assert!(note.content.contains("Body"));
         let alias = dir.join(".").join(file.file_name().unwrap());
         std::fs::write(&file, "# Changed").unwrap();
-        let (reopened, source) = open_note(&mut conn, &alias).unwrap();
+        let (reopened, source) = open_note(&mut conn, &alias, None).unwrap();
         assert_eq!(source, SourceStatus::Changed);
         assert_eq!(note.id, reopened.id);
         assert_eq!(reopened.title, "Original");
         conn.execute("UPDATE markdown_open_imports SET source_hash = NULL", []).unwrap();
-        assert_eq!(open_note(&mut conn, &file).unwrap().1, SourceStatus::Unknown);
+        assert_eq!(open_note(&mut conn, &file, None).unwrap().1, SourceStatus::Unknown);
+        assert_eq!(open_note(&mut conn, &file, None).unwrap().1, SourceStatus::NoNotice);
+        let (reimported, source) = open_note(&mut conn, &file, Some(&note.id)).unwrap();
+        assert_eq!(source, SourceStatus::NoNotice);
+        assert_eq!(reimported.title, "Changed");
+        assert_ne!(reimported.id, note.id);
+        assert_eq!(db::get_object(&conn, &note.id).unwrap().unwrap().title, "Original");
+        let (reopened, source) = open_note(&mut conn, &alias, None).unwrap();
+        assert_eq!(reopened.id, reimported.id);
+        assert_eq!(source, SourceStatus::NoNotice);
+        assert!(open_note(&mut conn, &file, Some(&note.id)).is_err(), "a stale offer cannot replace the new mapping");
         let unsupported = dir.join("other.txt");
         std::fs::write(&unsupported, "not Markdown").unwrap();
-        assert!(open_note(&mut conn, &unsupported).is_err());
+        assert!(open_note(&mut conn, &unsupported, None).is_err());
         std::fs::write(&file, [0xff]).unwrap();
         assert!(matches!(
-            open_note(&mut conn, &file),
+            open_note(&mut conn, &file, None),
             Err(ReadError::InvalidUtf8)
         ));
         std::fs::remove_file(&file).unwrap();
-        assert!(open_note(&mut conn, &file).is_err());
+        assert!(open_note(&mut conn, &file, None).is_err());
         std::fs::remove_file(unsupported).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }

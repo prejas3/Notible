@@ -1,9 +1,6 @@
-/**
- * The locale for dates, from the app's language (Core mirrors it onto
- * <html lang>), not from Windows: on a Polish Windows the English app showed
- * Polish month names (R4 T9). Same mapping as CalendarMonthView's calLocale.
- */
+import { currentLocaleTag } from "../../src/core/app/core-i18n.ts";
+
+/** Read the UI's locale during render, including before <html lang> is updated. */
 export function appLocale(): string {
-  const lang = typeof document !== "undefined" ? document.documentElement.lang?.toLowerCase() ?? "" : "";
-  return lang.startsWith("pl") ? "pl-PL" : "en-GB";
+  return typeof localStorage === "undefined" ? "en-GB" : currentLocaleTag();
 }

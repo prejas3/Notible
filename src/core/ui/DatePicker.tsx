@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { tCore } from "../app/core-i18n.ts";
+import { readCoreLanguage, tCore } from "../app/core-i18n.ts";
 import { usePopover, PopoverLayer } from "./anchorPopover.ts";
-import { clampDate, formatDate, monthGrid, normaliseTime, parseDate, withTime } from "./logic.ts";
+import { clampDate, dateFormatHint, formatDate, monthGrid, normaliseTime, parseDate, withTime } from "./logic.ts";
 import "./core-ui.css";
 
 export interface DatePickerProps {
@@ -19,7 +19,7 @@ export interface DatePickerProps {
   ariaLabel?: string;
   id?: string;
   className?: string;
-  /** `"pl"` → `dd.mm.rrrr`; anything else → ISO. Defaults from the browser. */
+  /** Polish locales use `dd.mm.rrrr`; other locales use ISO. Defaults from the app language. */
   locale?: string;
   /** Overrides the default `yyyy-mm-dd` / `dd.mm.rrrr` placeholder — for a
    * cramped trigger (a compact chip) where the full date-format hint would
@@ -37,17 +37,9 @@ const DOW: Record<string, string[]> = {
 // to a locale table if the picker ever needs localised screen-reader text.
 const A11Y = { prev: "Previous month", next: "Next month", time: "Time", timeHint: "--:--" };
 
-function defaultLocale(): string {
-  // The app's chosen language is mirrored onto <html lang> by applyTheme.
-  // navigator.language is the OS locale, which is a different thing — a
-  // Polish Windows running the English UI was getting Polish month names.
-  const lang = typeof document !== "undefined" ? document.documentElement.lang?.toLowerCase() : "";
-  return lang?.startsWith("pl") ? "pl" : lang || "en";
-}
-
 function monthLabel(year: number, month: number, locale: string): string {
   try {
-    return new Intl.DateTimeFormat(locale === "pl" ? "pl-PL" : "en-US", { month: "long", year: "numeric" })
+    return new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" })
       .format(new Date(Date.UTC(year, month - 1, 1)));
   } catch {
     return `${year}-${String(month).padStart(2, "0")}`;
@@ -63,7 +55,7 @@ const todayIso = () => {
 
 export function DatePicker({
   value, onChange, range, rangeValue, onRangeChange, time,
-  min, max, disabled, ariaLabel, id, className, locale = defaultLocale(), placeholder,
+  min, max, disabled, ariaLabel, id, className, locale = readCoreLanguage(), placeholder,
 }: DatePickerProps) {
   const [open, setOpen] = useState(false);
   const model = value ?? "";
@@ -168,7 +160,7 @@ export function DatePicker({
         aria-label={ariaLabel}
         aria-invalid={invalid || undefined}
         aria-describedby={invalid ? errorId : undefined}
-        placeholder={placeholder ?? (locale === "pl" ? "dd.mm.rrrr" : "yyyy-mm-dd")}
+        placeholder={placeholder ?? dateFormatHint(locale)}
         onChange={(e) => {
           setText(e.target.value);
           setInvalid(false);
@@ -199,7 +191,7 @@ export function DatePicker({
             </div>
             <div className="nb-dp-body">
             <div className="nb-dp-grid">
-              {(DOW[locale] ?? DOW.en).map((d) => (
+              {(DOW[locale.toLowerCase().split("-")[0]] ?? DOW.en).map((d) => (
                 <span key={d} className="nb-dp-dow">{d}</span>
               ))}
               {cells.map((iso, i) =>

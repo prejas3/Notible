@@ -573,7 +573,7 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
           onContextMenu={(event) => { event.preventDefault(); setMenuPos(null); setMenu({ itemId: item.id, x: event.clientX, y: event.clientY }); }}
         >
           <span className="pd-gantt-reorder-handle" aria-hidden="true" title={t("Drag to reorder")}>⠿</span>
-          <span className="pd-gantt-label" title={item.title || t("Untitled")}><strong>{item.title || "Untitled"}</strong><em className={`pd-gantt-kind pd-gantt-kind-${item.type}`}>{t(labelOf(item.type))}</em>{status && <em className="pd-gantt-status">{t(labelOf(status))}</em>}</span>
+          <span className="pd-gantt-label" title={item.title || t("Untitled")}><strong>{item.title || t("Untitled")}</strong><em className={`pd-gantt-kind pd-gantt-kind-${item.type}`}>{t(labelOf(item.type))}</em>{status && <em className="pd-gantt-status">{t(labelOf(status))}</em>}</span>
           <div className="pd-gantt-track">
             {/* Milestones are a point in time, not a duration — the industry-
                 standard shape for that is a diamond, not a bar. Cycles and
@@ -641,7 +641,7 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
       const successorCount = sorted.filter((entry) => depsOf(entry.item).some((dep) => dep.on === item.id)).length;
       return <div className="pd-gantt-detail">
         <div className="pd-gantt-detail-main">
-          <strong>{item.title || "Untitled"}</strong>
+          <strong>{item.title || t("Untitled")}</strong>
           <span className="pd-gantt-detail-meta">
             {dateLabel(new Date(range.start).toISOString())} – {dateLabel(new Date(range.end).toISOString())} · {t("{count} days", { count: days })}
             {" · "}{t("{count} predecessor", { count: predecessorCount })} · {t("{count} successor", { count: successorCount })}
@@ -1215,7 +1215,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
                       onClick={() => openPlanningEdit(item)}
                       onContextMenu={(event) => { event.preventDefault(); setPlanningMenu({ id: item.id, x: event.clientX, y: event.clientY }); }}
                     >
-                      <strong>{item.title || "Untitled"}</strong>
+                      <strong>{item.title || t("Untitled")}</strong>
                       <small>{dateLabel(dateOf(item)) || "No date"}</small>
                     </button>)}
               </section>;

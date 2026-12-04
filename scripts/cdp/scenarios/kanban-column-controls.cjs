@@ -53,6 +53,23 @@ async function run() {
     await card("in-progress", "Move me").waitFor();
     assert.equal(await columns.count(), 4, "only occupied columns appear on load");
 
+    const newTask = page.getByRole("button", { name: "New task", exact: true });
+    const toolbarForm = page.locator(".plugin-view-create-form");
+    const checkToolbarDefault = async () => {
+      await newTask.click();
+      await toolbarForm.getByRole("button", { name: "More fields" }).click();
+      assert.match(await toolbarForm.getByRole("combobox", { name: "Status" }).innerText(), /In progress/i);
+      await page.keyboard.press("Escape");
+      await toolbarForm.waitFor({ state: "hidden" });
+    };
+    await checkToolbarDefault();
+    const layout = (name) => page.locator(".plugin-view-layouts").getByRole("button", { name, exact: true });
+    await layout("List").click();
+    await page.locator(".plugin-view-list-row").first().waitFor();
+    await checkToolbarDefault();
+    await layout("Kanban").click();
+    await card("in-progress", "Move me").waitFor();
+
     await action("in-progress").click();
     await collapse.waitFor();
     await search.click();

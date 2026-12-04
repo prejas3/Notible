@@ -1,7 +1,7 @@
 // R5 F1: every word must match; a text hit shows its surroundings.
 //   node --experimental-strip-types scripts/search-results-check.mjs
 import assert from "node:assert/strict";
-import { matchesAllWords, snippetFor } from "../src/core/app/search-results.ts";
+import { exactTitlesFirst, matchesAllWords, snippetFor } from "../src/core/app/search-results.ts";
 import { matchesMoveTitle, moveGroups } from "../src/core/app/move-targets.ts";
 
 assert.ok(matchesAllWords(["Shopping", "milk, bread and eggs"], "eggs milk"), "every word, any order");
@@ -9,6 +9,8 @@ assert.ok(matchesAllWords(["Shopping", "milk"], "shop mil"), "parts of words");
 assert.ok(!matchesAllWords(["Shopping", "milk"], "milk tea"), "a missing word misses");
 assert.ok(matchesAllWords(["anything"], "  "), "an empty query matches");
 assert.ok(matchesAllWords(["ŁÓDŹ plan"], "łódź"), "Polish case folding");
+const hits = [{ title: "Demo project checklist" }, { title: "Other result" }, { title: "DEMO PROJECT" }];
+assert.deepEqual(exactTitlesFirst(hits, " demo project "), [hits[2], hits[0], hits[1]]);
 
 const long = "We moved the office on Monday. The movers arrived late, but the server rack went first and the kitchen was packed last of all, after the plants, the coffee machine and every box of old files.";
 const snippet = snippetFor(long, "rack");

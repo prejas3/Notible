@@ -14,6 +14,12 @@ export function matchesAllWords(parts: readonly string[], query: string): boolea
   return words.every((word) => haystack.includes(word));
 }
 
+export function exactTitlesFirst<T extends { title: string }>(items: readonly T[], query: string): T[] {
+  const needle = query.trim().toLowerCase();
+  return [...items].sort((a, b) =>
+    Number(b.title.trim().toLowerCase() === needle) - Number(a.title.trim().toLowerCase() === needle));
+}
+
 /** The text around the first word found, on one line, with "…" where it was cut. Empty when no word is in the text. */
 export function snippetFor(text: string, query: string, before = 32, after = 72): string {
   const flat = text.replace(/\s+/gu, " ").trim();

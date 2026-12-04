@@ -1,4 +1,5 @@
 import { appLocale } from "./app-locale.ts";
+import { formatTimestamp } from "../../src/core/ui/index.ts";
 import { useState, type ReactNode } from "react";
 import { Select } from "../../src/core/ui/index.ts";
 import type { PluginAutomationLog, PluginAutomationSource, PluginAutomationStep } from "./automations.ts";
@@ -48,7 +49,7 @@ function LogEntry({ entry, nested = false }: { entry: PluginAutomationLog; neste
       <span className="automation-log-rule">{entry.ruleName}</span>
       <span className="automation-log-item">{entry.objectTitle || t("Untitled")}</span>
       <span className="automation-log-status">{t(STATUS_LABELS[entry.status] ?? entry.status)}</span>
-      <span className="automation-log-time">{new Date(entry.occurredAt).toLocaleString(appLocale())}</span>
+      <span className="automation-log-time">{formatTimestamp(new Date(entry.occurredAt), appLocale())}</span>
     </button>
     {open && <div className="automation-log-body core-view-in">
       <p className="automation-log-message">{entry.message}</p>
@@ -56,7 +57,7 @@ function LogEntry({ entry, nested = false }: { entry: PluginAutomationLog; neste
         {entry.source && <Row label={t("Source")}>{t(SOURCE_LABELS[entry.source] ?? entry.source)}</Row>}
         <Row label={t("Trigger")}>{t(EVENT_LABELS[entry.event] ?? entry.event)}</Row>
         <Row label={t("Item")}>{[entry.objectTitle || t("Untitled"), entry.objectType, entry.objectId].filter(Boolean).join(" · ")}</Row>
-        {entry.startedAt !== undefined && <Row label={t("Started")}>{new Date(entry.startedAt).toLocaleString(appLocale())}</Row>}
+        {entry.startedAt !== undefined && <Row label={t("Started")}>{formatTimestamp(new Date(entry.startedAt), appLocale())}</Row>}
         {entry.durationMs !== undefined && <Row label={t("Duration")}>{ms(entry.durationMs)}</Row>}
         {entry.runId && <Row label={t("Run")}>{entry.runId}</Row>}
         <Row label={t("Rule")}>{entry.ruleId}</Row>
@@ -88,7 +89,7 @@ function LogGroup({ entries }: { entries: PluginAutomationLog[] }) {
       <span className={`automation-dot ${failed ? "error" : "success"}`} aria-hidden="true" />
       <span className="automation-log-rule">{first.ruleName}</span>
       <span className="automation-log-item">{t("{source} — {n} items · {ok} ok · {failed} failed", { source: t(SOURCE_LABELS[first.source ?? "run-now"]), n: entries.length, ok: entries.filter((entry) => entry.status === "success").length, failed })}</span>
-      <span className="automation-log-time">{new Date(first.occurredAt).toLocaleString(appLocale())}</span>
+      <span className="automation-log-time">{formatTimestamp(new Date(first.occurredAt), appLocale())}</span>
     </button>
     {open && <div className="automation-log-children core-view-in">{entries.map((entry) => <LogEntry key={entry.id} entry={entry} nested />)}</div>}
   </section>;

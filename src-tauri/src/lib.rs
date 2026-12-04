@@ -3617,6 +3617,7 @@ pub fn run() {
             write_xlsx,
             import_markdown,
             markdown_open::drain_markdown_opens,
+            markdown_open::reimport_markdown_open,
             import_delimited,
             preview_tabular,
             import_mapped_tabular,

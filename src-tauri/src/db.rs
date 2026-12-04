@@ -1340,6 +1340,8 @@ const MIGRATIONS: &[Migration] = &[
     "#),
     // 037 - remember which source bytes produced a shell import.
     Migration::Sql("ALTER TABLE markdown_open_imports ADD COLUMN source_hash TEXT;"),
+    // 038 - show the notice for a legacy shell import once per source mapping.
+    Migration::Sql("ALTER TABLE markdown_open_imports ADD COLUMN legacy_notice_seen INTEGER NOT NULL DEFAULT 0;"),
 ];
 
 /// Migration 029, idempotent (see its entry in MIGRATIONS).
@@ -3484,10 +3486,10 @@ pub fn search_objects(conn: &Connection, query: &str, limit: i64) -> Result<Vec<
 /// props, like the sidebar always did in JS, but without shipping every
 /// object's content across IPC on each keystroke. Substring (not the FTS
 /// prefix match of `search_objects`): users search for fragments of IDs such
-/// as `CAPSSFR` inside `SEU_CHN_MA_SET_CAPSSFR_COMPLETE`. Newest first.
+/// as `CAPSSFR` inside `SEU_CHN_MA_SET_CAPSSFR_COMPLETE`. Exact titles first, then newest first.
 pub fn search_objects_text(conn: &Connection, query: &str, limit: i64) -> Result<Vec<Object>> {
     let needle = query.trim().to_lowercase();
-    if needle.is_empty() {
+    if needle.is_empty() || limit <= 0 {
         return Ok(Vec::new());
     }
     let mut stmt = conn.prepare(&format!(
@@ -3498,19 +3500,24 @@ pub fn search_objects_text(conn: &Connection, query: &str, limit: i64) -> Result
     let rows = stmt.query_map([], map_object)?;
     // Every word, in any order and any field: "milk eggs" finds a note with both (R5 F1).
     let words: Vec<&str> = needle.split_whitespace().collect();
-    let mut objects = Vec::new();
+    let mut exact = Vec::new();
+    let mut other = Vec::new();
     for r in rows {
         let object = r?;
-        let haystack = format!("{}\n{}\n{}", object.title, object.content, object.props).to_lowercase();
-        let hit = words.iter().all(|word| haystack.contains(word));
-        if hit {
-            objects.push(object);
-            if objects.len() as i64 >= limit {
+        if object.title.trim().to_lowercase() == needle {
+            exact.push(object);
+            if exact.len() as i64 >= limit {
                 break;
+            }
+        } else if (other.len() as i64) < limit {
+            let haystack = format!("{}\n{}\n{}", object.title, object.content, object.props).to_lowercase();
+            if words.iter().all(|word| haystack.contains(word)) {
+                other.push(object);
             }
         }
     }
-    Ok(objects)
+    exact.extend(other.into_iter().take((limit - exact.len() as i64) as usize));
+    Ok(exact)
 }
 
 /// Title-only lookup for the plugin API's `objects.findByTitle` (API 1.18).
@@ -5422,6 +5429,16 @@ mod tests {
         assert_eq!(search_objects_text(&conn, "shopping eggs", 50).unwrap().len(), 1, "title and text together");
         assert!(search_objects_text(&conn, "milk tea", 50).unwrap().is_empty(), "a missing word misses");
         assert_eq!(search_objects_text(&conn, "mil", 50).unwrap().len(), 1, "part of a word");
+    }
+
+    #[test]
+    fn text_search_prioritizes_an_older_exact_title_before_the_limit() {
+        let conn = open_in_memory().unwrap();
+        let exact = create_object(&conn, "project", "ŁÓDŹ project", None, None, None).unwrap();
+        let partial = create_object(&conn, "note", "Łódź project checklist", None, None, None).unwrap();
+        conn.execute("UPDATE objects SET updated_at = 1 WHERE id = ?1", [&exact.id]).unwrap();
+        conn.execute("UPDATE objects SET updated_at = 2 WHERE id = ?1", [&partial.id]).unwrap();
+        assert_eq!(search_objects_text(&conn, "łódź PROJECT", 1).unwrap()[0].id, exact.id);
     }
 
     #[test]

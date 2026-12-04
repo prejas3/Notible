@@ -51,7 +51,7 @@ import {
 } from "lucide-react";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { ExtensionHost } from "../extensions/host.ts";
-import { Select, DatePicker } from "../ui/index.ts";
+import { Select, DatePicker, formatTimestamp } from "../ui/index.ts";
 import { LocalPluginManager } from "../extensions/manager.ts";
 import { loadLocalPluginDirectory } from "../extensions/loader.ts";
 import { hydrateActiveLocalPlugins } from "../extensions/hydrate.ts";
@@ -108,7 +108,7 @@ import { VersionHistoryPanel } from "./VersionHistoryPanel.tsx";
 import { applyZoom, readZoom, stepZoom, ZOOM_STEPS } from "./zoom.ts";
 import { applyCodeLook, CODE_LINE_HEIGHTS, CODE_LOOK_DEFAULT, CODE_SIZES, CODE_TAB_SIZES, readCodeLook, type CodeLook } from "./codeLook.ts";
 import { NOTICE_SOUNDS, playNoticeSound, readNoticeSound, SOUND_KEY, type NoticeSound } from "./sounds.ts";
-import { matchesAllWords, snippetFor } from "./search-results.ts";
+import { exactTitlesFirst, matchesAllWords, snippetFor } from "./search-results.ts";
 import { CoreMovePicker } from "./CoreMovePicker.tsx";
 import { moveGroups } from "./move-targets.ts";
 import { expandSidebarTree, readSidebarTreeMode, saveSidebarTreeMode, type SidebarTreeMode } from "./sidebar-tree.ts";
@@ -160,7 +160,7 @@ import "./midnight-theme.css";
  */
 type CorePluginViewSection = `plugin-view:${string}`;
 type MarkdownOpenResult =
-  | { status: "opened"; note: PluginObject; source: "current" | "changed" | "unknown" }
+  | { status: "opened"; note: PluginObject; source: "no_notice" | "changed" | "unknown"; reimport_token: string | null }
   | { status: "failed"; name: string; reason: "too_large" | "invalid_utf8" | "other" };
 type CoreSection = "notes" | "settings" | "help" | "sync-conflicts" | CorePluginViewSection;
 
@@ -1280,7 +1280,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       }
       const fromMs = dayStartMs(filters.from);
       const toMs = dayStartMs(filters.to);
-      return sortedObjects
+      return (query.trim() ? exactTitlesFirst(sortedObjects, query) : sortedObjects)
         .filter((object) => !orphanTypes.has(object.type))
         .filter((object) => {
           if (filters.kind && object.type !== filters.kind) return false;
@@ -1298,7 +1298,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         .map((object) => ({ object, depth: 0 }));
     }
     return [];
-  }, [searching, filters, filtersActive, allObjects, sortedObjects, orphanTypes]);
+  }, [searching, filters, filtersActive, allObjects, sortedObjects, orphanTypes, query]);
   const treeObjects = useMemo(() => {
     const byParent = new Map<string | null, PluginObject[]>();
     for (const object of treeOrderObjects) {
@@ -2172,10 +2172,21 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       }
       const { note } = result;
       triedFavouriteRef.current = true;
-      if (result.source === "changed") {
-        showNotice(tCore("This Markdown file changed since it was imported. Use Import Markdown to bring in the latest version."));
-      } else if (result.source === "unknown") {
-        showNotice(tCore("This Markdown file was imported earlier. Use Import Markdown if you need the latest version."));
+      const token = result.reimport_token;
+      if (token) {
+        showNotice(
+          result.source === "changed"
+            ? tCore("This Markdown file changed since it was imported.")
+            : tCore("This Markdown file was imported earlier."),
+          {
+            label: tCore("Import again"),
+            run: () => {
+              void invoke<PluginObject>("reimport_markdown_open", { token })
+                .then((imported) => acceptMarkdownOpen.current([{ status: "opened", note: imported, source: "no_notice", reimport_token: null }]))
+                .catch(() => showError(tCore("Could not import Markdown again.")));
+            },
+          },
+        );
       }
       if (selectedIdRef.current !== note.id) {
         setObjects((current) => [note, ...current.filter((item) => item.id !== note.id)]);
@@ -3627,7 +3638,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
             {!selected ? <div className="core-editor-empty"><div className="core-empty-icon"><FileText size={21} /></div><h2>{allObjects.length ? t("Pick something on the left") : t("Start with a note")}</h2><p>{t("Use + to create a note, project or whiteboard. Inside a note, type / for headings, lists, checklists and more.")}</p></div> : <>
               {syncConflicts.some(d=>d.copyId===selected.id || d.originalId===selected.id) && <div className="core-conflict-banner"><span>{t("A saved version needs review.")}</span><button type="button" className="core-button" onClick={()=>void openSyncConflictsRef.current(conflictCopyFor(selected.id)).catch(showError)}>{t("Resolve conflict")}</button></div>}
               <header className={`core-editor-toolbar${containerHeading ? " core-container-header" : ""}`}>
-                {containerHeading && <div className="core-container-heading">{sidebarToggle}<div>{breadcrumb}<h1 aria-label={title || t("Untitled")}>{titleField}</h1></div></div>}
+                {containerHeading && <div className="core-container-heading">{sidebarToggle}<div>{breadcrumb}<h1>{titleField}</h1></div></div>}
                 <div className="core-editor-status-group"><span className={`core-dirty${dirty || saving || justSaved ? " is-visible" : ""}${justSaved && !dirty && !saving ? " is-saved" : ""}`} role="status">{saving ? t("Saving…") : dirty ? t("Saving shortly…") : t("Saved")}</span>{proseProfile && !focusModeAvailable && <span className="core-editor-rules core-focus-keep">{t("editing rules")} · {proseProfile.pluginName}</span>}</div><div
                 className="core-editor-actions"
                 onPointerOver={(event) => {
@@ -3769,7 +3780,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                 )}
               </div>
               {statsEnabled && <>
-                <footer className="core-editor-stats"><span>{t("{count} backlinks", { count: noteStats.backlinks })}</span><span>{t("{count} words", { count: noteStats.words })}</span><span>{t("{count} characters", { count: noteStats.characters })}</span><PluginSlot name="editor.footer" objectId={selected?.id} inline />{selected && <span className="core-editor-created">{t("Created {when}", { when: new Date(selected.created_at).toLocaleString() })}</span>}{selected && <button type="button" className="core-editor-edited" onClick={() => setHistoryFor(selected)} title={t("Version history")}>{t("Edited {when}", { when: new Date(selected.updated_at).toLocaleString() })}</button>}</footer>
+                <footer className="core-editor-stats"><span>{t("{count} backlinks", { count: noteStats.backlinks })}</span><span>{t("{count} words", { count: noteStats.words })}</span><span>{t("{count} characters", { count: noteStats.characters })}</span><PluginSlot name="editor.footer" objectId={selected?.id} inline />{selected && <span className="core-editor-created">{t("Created {when}", { when: formatTimestamp(new Date(selected.created_at), currentLocaleTag()) })}</span>}{selected && <button type="button" className="core-editor-edited" onClick={() => setHistoryFor(selected)} title={t("Version history")}>{t("Edited {when}", { when: formatTimestamp(new Date(selected.updated_at), currentLocaleTag()) })}</button>}</footer>
                 <section className="core-backlinks" aria-label={t("Backlinks")}>
                   <div className="core-backlinks-heading"><strong>{t("Backlinks")}</strong><span>{backlinks.length}</span></div>
                   {backlinks.length === 0
