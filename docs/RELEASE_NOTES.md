@@ -1,5 +1,9 @@
 # Notible release notes
 
+## 0.99.0
+
+- **New notes in projects:** the project toolbar's **New note** button has been removed. Use `Ctrl+N` in the open project or its folder, the sidebar **+** menu, or **New inside…** in the sidebar row menu.
+
 ## 0.98.2
 
 Core 0.98.2 · plugin API 1.28 · MCP server 1.4.0 · official plugins: Tables 0.7.3.

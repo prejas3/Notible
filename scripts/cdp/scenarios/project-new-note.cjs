@@ -132,12 +132,26 @@ async function run() {
     assert.ok((await projectNotes()).some((note) => note.id === edited.id), "A cleared title still counts as edited");
 
     const invoke = (command, args) => page.evaluate(([command, args]) => window.__TAURI_INTERNALS__.invoke(command, args), [command, args]);
-    const beforeShortcut = new Set((await invoke("list_objects", {})).map((object) => object.id));
-    await page.keyboard.press("Control+n");
-    await title.and(page.locator(":focus")).waitFor();
-    assert.ok((await invoke("list_objects", {})).some((object) =>
-      !beforeShortcut.has(object.id) && object.type === "note" && !object.parent_id && object.title === ""));
-    await title.press("Escape");
+    const shortcutNote = async (parentId) => {
+      const beforeShortcut = new Set((await invoke("list_objects", {})).map((object) => object.id));
+      await page.keyboard.press("Control+n");
+      await title.and(page.locator(":focus")).waitFor();
+      const note = (await invoke("list_objects", {})).find((object) =>
+        !beforeShortcut.has(object.id) && object.type === "note" && object.title === "");
+      assert.equal(note?.parent_id ?? null, parentId);
+      assert.ok(note, "Ctrl+N created a blank note");
+      await title.press("Escape");
+    };
+    await shortcutNote(project.id);
+    const folder = await create({ page, invoke }, { type: "folder", title: "Shortcut folder", parentId: project.id });
+    await openObject({ page }, folder.title);
+    await shortcutNote(folder.id);
+    const nestedItem = await create({ page, invoke }, { type: "note", title: "Shortcut source note", parentId: folder.id });
+    await openObject({ page }, nestedItem.title);
+    await shortcutNote(project.id);
+    await button("All notes").click();
+    await title.waitFor({ state: "hidden" });
+    await shortcutNote(null);
 
     for (const [type, action] of [["note", "New note"], ["project", "New project"]]) {
       const workspace = await create({ page, invoke }, { type: "space", title: `Empty workspace for ${type} ${Date.now()}` });
@@ -151,7 +165,7 @@ async function run() {
 
     console.log("PASS Project notes open blank and focused under their project, including with sidebar search open");
     console.log("PASS Project toolbar actions are ordered and aligned in light and dark modes");
-    console.log("PASS Ctrl+N still creates a top-level note");
+    console.log("PASS Ctrl+N creates under the open project or its open folder, and at top level with no selection");
     console.log("PASS Back and Escape trash untouched notes and preserve edited notes");
     console.log("PASS Filtered views label and preselect Task and Issue");
     console.log("PASS Empty workspace actions open and focus new blank notes and projects");

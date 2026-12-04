@@ -25,7 +25,7 @@ Inside a note, `/` inserts blocks — see [Writing notes](help:writing-notes#blo
 
 | Keys | Does |
 |---|---|
-| `Ctrl+N` | New note |
+| `Ctrl+N` | Create a note in the open project, or in the open folder within that project. With no project open, create it at the top level. |
 | `Ctrl+K` or `Alt+Space` | Search |
 | `F1` | Help |
 | `Ctrl+,` | Settings |

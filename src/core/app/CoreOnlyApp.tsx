@@ -832,6 +832,8 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   navigateToSettingsSectionRef.current = navigateToSettingsSection;
   const openObjectRef = useRef(openObject);
   openObjectRef.current = openObject;
+  const addNoteRef = useRef(addNote);
+  addNoteRef.current = addNote;
   // A plugin view can have its own internal sub-states (ReportIt's builder vs.
   // generated-preview screen) that never touch `section`, so the history stack
   // above knows nothing about them. Without this, Back skips straight past
@@ -1207,6 +1209,11 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     }
     return path;
   }, [allObjects, objects, selected]);
+  const shortcutNoteParent = useRef<string | undefined>(undefined);
+  const openProject = selected?.type === "project" ? selected : selectedPath.filter((item) => item.type === "project").pop();
+  shortcutNoteParent.current = section === "notes" && openProject
+    ? (selected?.type === "folder" ? selected.id : openProject.id)
+    : undefined;
   // Auto mode reveals the open item (N11); Manual keeps the user's tree.
   useEffect(() => {
     if (selectedPath.length === 0) return;
@@ -1648,7 +1655,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       // typing too (E12: Ctrl+N in a note did nothing).
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "n") {
         event.preventDefault();
-        void addNote();
+        void addNoteRef.current(shortcutNoteParent.current);
         return;
       }
       if ((event.ctrlKey || event.metaKey) && event.key === ",") {
