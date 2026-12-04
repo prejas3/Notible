@@ -21,8 +21,33 @@ async function run() {
     const projectTab = (label) => page.locator(".core-object-tabs button").filter({ hasText: new RegExp(`^${label}$`) });
     const main = page.locator(".core-main");
     const title = main.getByRole("textbox", { name: "Note title", exact: true });
-    const newNote = main.locator(".core-editor-toolbar").getByRole("button", { name: "New note", exact: true });
-    await openObject({ page }, "Demo project");
+    const toolbar = main.locator(".core-editor-toolbar");
+    const createInProject = async () => {
+      await button("Create a note, folder or project").click();
+      const menu = page.getByRole("menu").filter({ hasText: "Inside Demo project" });
+      await menu.getByRole("button", { name: /^New note/ }).click();
+    };
+    for (const [theme, mode] of [["paper", "light"], ["night", "dark"]]) {
+      await page.evaluate((choice) => localStorage.setItem("notible-core-theme", choice), theme);
+      await page.reload();
+      await page.locator(`html[data-notible-mode="${mode}"]`).waitFor();
+      await openObject({ page }, "Demo project");
+      await button("Back to parent").waitFor();
+      const actions = toolbar.getByRole("button");
+      const labels = await actions.evaluateAll((buttons) =>
+        buttons.map((action) => action.getAttribute("aria-label")));
+      assert.deepEqual(labels, ["Back to parent", "Move to…", "Download as Markdown (.md)", "Move to trash"]);
+      const boxes = await Promise.all((await actions.all()).map((action) => action.boundingBox()));
+      for (let index = 1; index < boxes.length; index += 1) {
+        const previous = boxes[index - 1];
+        const current = boxes[index];
+        assert.ok(current.x > previous.x + previous.width, `Toolbar actions overlap in ${mode} mode`);
+        assert.ok(Math.abs(current.y + current.height / 2 - previous.y - previous.height / 2) < 1,
+          `Toolbar actions are misaligned in ${mode} mode`);
+      }
+      if (process.env.SHOTS) await toolbar.screenshot({ path: join(process.env.SHOTS, `project-toolbar-${mode}.png`) });
+      await page.getByRole("textbox", { name: "Search notes and settings", exact: true }).press("Escape");
+    }
     const project = await page.evaluate(async () => {
       const objects = await window.__TAURI_INTERNALS__.invoke("list_objects", {});
       return objects.find((object) => object.type === "project" && object.title === "Demo project");
@@ -36,16 +61,22 @@ async function run() {
     await projectTab("Tasks").click();
     await button("+ New view").waitFor();
     await button("+ New task").click();
-    assert.equal(await page.getByRole("combobox", { name: "Type", exact: true }).innerText(), "Task");
-    await page.getByRole("textbox", { name: "Title", exact: true }).and(page.locator(":focus")).waitFor();
-    await button("Cancel").click();
+    const composer = page.locator(".plugin-view-create-form");
+    const composerType = composer.getByRole("combobox", { name: "Type", exact: true });
+    const moreFields = composer.getByRole("button", { name: "More fields", exact: true });
+    const closeComposer = composer.getByRole("button", { name: "Close", exact: true });
+    await composer.getByRole("textbox", { name: "Title", exact: true }).and(page.locator(":focus")).waitFor();
+    await moreFields.click();
+    assert.equal(await composerType.innerText(), "Task");
+    await closeComposer.click();
 
     const showing = page.getByRole("combobox", { name: "Showing", exact: true });
     await showing.click();
     await page.getByRole("option", { name: "Issue", exact: true }).click();
     await button("+ New issue").click();
-    assert.equal(await page.getByRole("combobox", { name: "Type", exact: true }).innerText(), "Issue");
-    await button("Cancel").click();
+    await moreFields.click();
+    assert.equal(await composerType.innerText(), "Issue");
+    await closeComposer.click();
     await showing.click();
     await page.getByRole("option", { name: "Task", exact: true }).click();
 
@@ -55,8 +86,13 @@ async function run() {
       if (tab === "Planning") {
         await button("Search notes and settings").click();
         await page.getByRole("textbox", { name: "Search notes and settings", exact: true }).fill("Demo project");
+        await createInProject();
+      } else {
+        await page.locator(".core-sidebar .core-object-row").filter({ hasText: /^Demo project$/ }).click({ button: "right" });
+        const rowMenu = page.getByRole("menu");
+        await rowMenu.getByRole("button", { name: "New inside…", exact: true }).click();
+        await rowMenu.getByRole("button", { name: "New note", exact: true }).click();
       }
-      await newNote.click();
       await title.and(page.locator(":focus")).waitFor();
       assert.equal(await title.inputValue(), "");
       await page.keyboard.type(noteTitle);
@@ -65,19 +101,18 @@ async function run() {
         const objects = await window.__TAURI_INTERNALS__.invoke("list_objects", {});
         return objects.some((object) => object.title === name && object.type === "note" && object.parent_id === parentId);
       }, { name: noteTitle, parentId: project.id });
-      assert.equal(await main.getByRole("button", { name: "New note", exact: true }).count(), 0);
       await button("Back to parent").click();
       await projectTab(tab).waitFor();
     }
 
     for (const leave of [() => button("Back to parent").click(), () => title.press("Escape")]) {
       const before = new Set((await projectNotes()).map((note) => note.id));
-      await newNote.click();
+      await createInProject();
       await title.and(page.locator(":focus")).waitFor();
       const blank = (await projectNotes()).find((note) => !before.has(note.id));
       assert.equal(blank?.title, "");
       await leave();
-      await newNote.waitFor();
+      await projectTab("Planning").waitFor();
       await page.waitForFunction(async (id) => {
         const trash = await window.__TAURI_INTERNALS__.invoke("list_trash");
         return trash.some((object) => object.id === id);
@@ -85,7 +120,7 @@ async function run() {
     }
 
     const before = new Set((await projectNotes()).map((note) => note.id));
-    await newNote.click();
+    await createInProject();
     await title.and(page.locator(":focus")).waitFor();
     const edited = (await projectNotes()).find((note) => !before.has(note.id));
     await title.fill("Edited");
@@ -93,10 +128,17 @@ async function run() {
     await title.press("Escape");
     await title.and(page.locator(":focus")).waitFor();
     await button("Back to parent").click();
-    await newNote.waitFor();
+    await projectTab("Planning").waitFor();
     assert.ok((await projectNotes()).some((note) => note.id === edited.id), "A cleared title still counts as edited");
 
     const invoke = (command, args) => page.evaluate(([command, args]) => window.__TAURI_INTERNALS__.invoke(command, args), [command, args]);
+    const beforeShortcut = new Set((await invoke("list_objects", {})).map((object) => object.id));
+    await page.keyboard.press("Control+n");
+    await title.and(page.locator(":focus")).waitFor();
+    assert.ok((await invoke("list_objects", {})).some((object) =>
+      !beforeShortcut.has(object.id) && object.type === "note" && !object.parent_id && object.title === ""));
+    await title.press("Escape");
+
     for (const [type, action] of [["note", "New note"], ["project", "New project"]]) {
       const workspace = await create({ page, invoke }, { type: "space", title: `Empty workspace for ${type} ${Date.now()}` });
       await openObject({ page }, workspace.title);
@@ -108,6 +150,8 @@ async function run() {
     }
 
     console.log("PASS Project notes open blank and focused under their project, including with sidebar search open");
+    console.log("PASS Project toolbar actions are ordered and aligned in light and dark modes");
+    console.log("PASS Ctrl+N still creates a top-level note");
     console.log("PASS Back and Escape trash untouched notes and preserve edited notes");
     console.log("PASS Filtered views label and preselect Task and Issue");
     console.log("PASS Empty workspace actions open and focus new blank notes and projects");

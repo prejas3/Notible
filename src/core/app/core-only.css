@@ -1135,7 +1135,6 @@ body { min-width: 0; }
 }
 .core-editor-toolbar { margin-bottom: 26px; }
 .core-editor-toolbar > div { display: flex; gap: 6px; }
-.core-editor-toolbar .core-project-new-note,
 .core-editor-toolbar .core-note-action { padding: 4px 9px; font-size: 13px; }
 .core-editor-toolbar { container-type: inline-size; }
 .core-editor-toolbar > .core-editor-actions { align-items: center; flex-wrap: wrap; justify-content: flex-end; }
