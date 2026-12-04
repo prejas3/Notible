@@ -272,6 +272,89 @@ function historyAvailable(db) {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='history'").get());
 }
 
+const QUEUE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const LIVE_WRITE_WAIT_MS = 5_000;
+const hasTable = (db, name) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+
+function writeMode(db, now = Date.now()) {
+  if (!hasTable(db, 'mcp_write_session')) return 'legacy';
+  const capable = db.prepare('SELECT session_id, heartbeat_at FROM mcp_write_session WHERE id = 1').get();
+  if (!capable) return 'legacy';
+  const current = db.prepare('SELECT session_id, heartbeat_at FROM mcp_cleanup_session WHERE id = 1').get();
+  if (current && current.session_id !== capable.session_id && current.heartbeat_at >= capable.heartbeat_at) return 'legacy';
+  return now - capable.heartbeat_at <= CLEANUP_HEARTBEAT_STALE_MS ? 'live' : 'queued';
+}
+
+/** CCS/1 RULE: claims, responses, and timeouts serialize with the app worker. */
+export async function submitWrite(db, request, mode, {
+  now = Date.now, pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+} = {}) {
+  const id = randomUUID();
+  const durable = mode === 'queued';
+  const expiresAt = now() + (durable ? QUEUE_RETENTION_MS : LIVE_WRITE_WAIT_MS);
+  db.prepare('INSERT INTO mcp_write_requests (id, expires_at, durable, request) VALUES (?, ?, ?, ?)')
+    .run(id, expiresAt, Number(durable), JSON.stringify(request));
+  if (durable) return { queued: true, id: request.id, requestId: id };
+
+  const read = db.prepare('SELECT response FROM mcp_write_requests WHERE id = ?');
+  while (now() < expiresAt && !read.get(id)?.response) await pause(125);
+  const response = db.transaction(() => {
+    const row = read.get(id);
+    if (!row?.response && writeMode(db, now()) !== 'legacy') {
+      const { heartbeat_at: heartbeat } = db.prepare('SELECT heartbeat_at FROM mcp_write_session WHERE id = 1').get();
+      if (now() - heartbeat >= LIVE_WRITE_WAIT_MS) {
+        db.prepare(`INSERT INTO mcp_write_requests (id, expires_at, durable, request) VALUES (?, ?, 1, ?)
+          ON CONFLICT(id) DO UPDATE SET expires_at = excluded.expires_at, durable = 1`)
+          .run(id, now() + QUEUE_RETENTION_MS, JSON.stringify(request));
+        return { queued: true, id: request.id, requestId: id };
+      }
+    }
+    db.prepare('DELETE FROM mcp_write_requests WHERE id = ?').run(id);
+    return row?.response ? JSON.parse(row.response) : null;
+  }).immediate();
+  if (!response) throw new Error('Notible did not process the write in time. Nothing was written. Reopen Notible or retry after it responds.');
+  if (response.error) throw new Error(response.error);
+  return response;
+}
+
+export function getWriteStatus(db, requestId) {
+  if (!hasTable(db, 'mcp_write_requests')) throw new Error('This Notible installation does not support queued write status.');
+  const row = db.prepare('SELECT expires_at, request, response FROM mcp_write_requests WHERE id = ? AND durable = 1').get(requestId);
+  if (!row) throw new Error('Queued write not found. It may have expired.');
+  const { id } = JSON.parse(row.request);
+  const result = row.response ? JSON.parse(row.response) : null;
+  if (result?.error) return { requestId, id, status: 'failed', error: result.error };
+  if (result) return { requestId, id, status: 'applied', ...result };
+  return { requestId, id, status: row.expires_at <= Date.now() ? 'expired' : 'queued' };
+}
+
+// Old installations need the existing direct write path until their app updates.
+function normalizeLegacyStatus(db, type, props) {
+  if (!('status' in props)) return props;
+  const { status, ...other } = props;
+  if (status == null || (typeof status === 'string' && !status.trim())) return other;
+  const schema = db.prepare('SELECT schema FROM types WHERE name = ?').get(type)?.schema;
+  const field = parseJsonSafe(schema)?.fields?.status;
+  if (!field) throw new Error(`Type "${type}" has no status field.`);
+  if (typeof status !== 'string') throw new Error('Status must be text.');
+  const trimmed = status.trim();
+  if (!Array.isArray(field.options)) return { ...other, status: trimmed };
+  const allowed = field.options.filter((option) => typeof option === 'string');
+  if (type === 'task') {
+    for (const option of ['review', 'merged']) if (!allowed.some((value) => value.toLowerCase() === option)) allowed.push(option);
+  }
+  const normalized = trimmed.toLowerCase();
+  const aliases = new Map([
+    ['in review', 'review'], ['in-review', 'review'], ['in_review', 'review'],
+    ['in progress', 'in-progress'], ['in_progress', 'in-progress'],
+    ['to do', 'todo'], ['to-do', 'todo'], ['to_do', 'todo'],
+  ]);
+  const found = allowed.find((option) => option.toLowerCase() === normalized)
+    ?? allowed.find((option) => option.toLowerCase() === aliases.get(normalized));
+  if (!found) throw new Error(`Invalid status "${trimmed}" for ${type}. Allowed statuses: ${allowed.join(', ')}.`);
+  return { ...other, status: found };
+}
+
 /** Build a side-effect-free update proposal. The caller must explicitly apply it. */
 export function proposeObjectUpdate(db, { id, title, content, propsPatch, expectedUpdatedAt }) {
   const row = db.prepare('SELECT * FROM objects WHERE id = ?').get(id);
@@ -300,12 +383,26 @@ export function proposeObjectUpdate(db, { id, title, content, propsPatch, expect
 /** Apply a previously returned proposal with optimistic locking and history. */
 export function applyObjectUpdate(db, proposal) {
   assertEditsAllowed(db);
-  return db.transaction(() => {
+  const readCurrent = () => {
     const row = db.prepare('SELECT * FROM objects WHERE id = ?').get(proposal.objectId);
     assertEditable(db, row);
     if (String(row.updated_at) !== String(proposal.expectedUpdatedAt)) {
       throw new Error('Conflict: the object changed after the proposal was prepared. Nothing was written.');
     }
+    return row;
+  };
+  const mode = writeMode(db);
+  if (mode !== 'legacy') {
+    const row = readCurrent();
+    return submitWrite(db, {
+      action: 'update', id: row.id, expectedUpdatedAt: Number(row.updated_at),
+      title: proposal.after.title, content: proposal.after.content, props: propsObject(proposal.after.props),
+    }, mode).then((response) => response.queued ? response : { ...getNote(db, response.id), historyId: response.historyId });
+  }
+  return db.transaction(() => {
+    const row = readCurrent();
+    const next = propsObject(proposal.after.props);
+    const nextProps = next.status === propsObject(row.props).status ? next : normalizeLegacyStatus(db, row.type, next);
     let historyId = null;
     if (historyAvailable(db)) {
       const result = db.prepare('INSERT INTO history (object_id, ts, patch) VALUES (?, ?, ?)')
@@ -314,7 +411,7 @@ export function applyObjectUpdate(db, proposal) {
     }
     const updatedAt = Date.now();
     db.prepare('UPDATE objects SET title = ?, content = ?, props = ?, updated_at = ? WHERE id = ?')
-      .run(proposal.after.title, proposal.after.content, keepAppOwnedProps(row.props, proposal.after.props), updatedAt, row.id);
+      .run(proposal.after.title, proposal.after.content, keepAppOwnedProps(row.props, JSON.stringify(nextProps)), updatedAt, row.id);
     return { ...getNote(db, row.id), historyId };
   })();
 }
@@ -325,17 +422,28 @@ export function createObjectViaMcp(db, { type, title, content = '', props = {}, 
   const cleanTitle = String(title ?? '').trim();
   if (!cleanTitle) throw new Error('Title cannot be empty.');
   cleanPropsPatch(props);
-  return db.transaction(() => {
+  const validateParent = () => {
     if (parentId) {
-      // NO-71: a protected, archived or trashed project is refused exactly like a missing one.
       const parent = db.prepare('SELECT * FROM objects WHERE id = ?').get(parentId);
-      if (!isReadable(db, parent) || parent.type !== 'project' || isProtected(parent)) throw new Error('parentId must reference an active project.');
+      if (!isReadable(db, parent) || !['project', 'folder', 'space'].includes(parent.type) || isProtected(parent)) {
+        throw new Error('parentId must reference an active project, folder, or space.');
+      }
     }
-    const id = randomUUID();
+  };
+  const id = randomUUID();
+  const mode = writeMode(db);
+  if (mode !== 'legacy') {
+    validateParent();
+    return submitWrite(db, { action: 'create', id, type, title: cleanTitle, content: documentFromText(content), props, parentId }, mode)
+      .then((response) => response.queued ? response : getNote(db, response.id));
+  }
+  return db.transaction(() => {
+    validateParent();
+    const nextProps = normalizeLegacyStatus(db, type, props);
     const now = Date.now();
     db.prepare(`INSERT INTO objects (id,type,title,content,props,created_at,updated_at,archived_at,trashed_at)
                 VALUES (?,?,?,?,?,?,?,NULL,NULL)`)
-      .run(id, type, cleanTitle, documentFromText(content), JSON.stringify(props), now, now);
+      .run(id, type, cleanTitle, documentFromText(content), JSON.stringify(nextProps), now, now);
     if (parentId) db.prepare('INSERT INTO relations (from_id,to_id,kind) VALUES (?,?,?)').run(id, parentId, 'in');
     return getNote(db, id);
   })();
@@ -343,12 +451,22 @@ export function createObjectViaMcp(db, { type, title, content = '', props = {}, 
 
 export function restoreMcpChange(db, { objectId, historyId, expectedUpdatedAt }) {
   assertEditsAllowed(db);
-  return db.transaction(() => {
+  const readCurrent = () => {
     const row = db.prepare('SELECT * FROM objects WHERE id = ?').get(objectId);
     assertEditable(db, row);
     if (expectedUpdatedAt != null && String(row.updated_at) !== String(expectedUpdatedAt)) {
       throw new Error('Conflict: the object changed after the MCP update. Nothing was restored.');
     }
+    return row;
+  };
+  const mode = writeMode(db);
+  if (mode !== 'legacy') {
+    const row = readCurrent();
+    return submitWrite(db, { action: 'undo', id: objectId, historyId, expectedUpdatedAt: Number(row.updated_at) }, mode)
+      .then((response) => response.queued ? response : getNote(db, response.id));
+  }
+  return db.transaction(() => {
+    const row = readCurrent();
     if (!historyAvailable(db)) throw new Error('History is not available in this database.');
     const entry = db.prepare('SELECT patch FROM history WHERE id = ? AND object_id = ?').get(historyId, objectId);
     if (!entry) throw new Error('History entry not found.');

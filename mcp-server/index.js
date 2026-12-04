@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import {
   openDb, searchNotes, listNotes, getNote, listTypes, listChanges,
   proposeObjectUpdate, applyObjectUpdate, createObjectViaMcp, restoreMcpChange,
+  getWriteStatus,
   previewTrashNotes, requestTrashNotes, trashRequestStatus, mcpSettings,
 } from './lib.js';
 
@@ -165,7 +166,7 @@ if (!PROPOSE_ONLY) server.registerTool(
       const proposal = proposals.get(proposalId);
       if (!proposal || proposal.expiresAt < Date.now()) throw new Error('Proposal is missing or expired. Prepare it again.');
       proposals.delete(proposalId);
-      return json(applyObjectUpdate(db, proposal));
+      return json(await applyObjectUpdate(db, proposal));
     } catch (err) { return fail(`Update failed: ${err.message}`); }
   }
 );
@@ -173,7 +174,7 @@ if (!PROPOSE_ONLY) server.registerTool(
 if (!PROPOSE_ONLY) server.registerTool(
   'create_object',
   {
-    description: 'Create a task, issue or note, optionally in a project. Requires the literal confirmation CREATE because this writes to Notible.',
+    description: 'Create a task, issue or note, optionally in a project, folder, or space. Requires the literal confirmation CREATE. An offline request on a queue-capable installation returns queued: true and a requestId.',
     inputSchema: {
       type: z.enum(['task', 'issue', 'note']), title: z.string(), content: z.string().optional(),
       props: z.record(z.unknown()).optional(), parentId: z.string().optional(),
@@ -181,7 +182,7 @@ if (!PROPOSE_ONLY) server.registerTool(
     },
   },
   async (input) => {
-    try { return json(createObjectViaMcp(db, input)); }
+    try { return json(await createObjectViaMcp(db, input)); }
     catch (err) { return fail(`Create failed: ${err.message}`); }
   }
 );
@@ -193,10 +194,18 @@ if (!PROPOSE_ONLY) server.registerTool(
     inputSchema: { objectId: z.string(), historyId: z.number().int().positive(), expectedUpdatedAt: z.number().optional() },
   },
   async (input) => {
-    try { return json(restoreMcpChange(db, input)); }
+    try { return json(await restoreMcpChange(db, input)); }
     catch (err) { return fail(`Undo failed: ${err.message}`); }
   }
 );
+
+server.registerTool('get_write_status', {
+  description: 'Check whether an offline MCP write is queued, applied, expired, or failed. Use the requestId returned by the write.',
+  inputSchema: { requestId: z.string().uuid() },
+}, async ({ requestId }) => {
+  try { return json(getWriteStatus(db, requestId)); }
+  catch (err) { return fail(`Write status failed: ${err.message}`); }
+});
 
 // MCP-CLEANUP (Hive #13): preview and submit only. The user approves or
 // rejects each note in Notible; there is no tool to approve, apply or delete.

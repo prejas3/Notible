@@ -17,6 +17,8 @@ import * as lib from './lib.js';
 const dbPath = path.join(os.tmpdir(), `notible-test-${Date.now()}.db`);
 const w = new Database(dbPath);
 w.exec(`
+  CREATE TABLE types (name TEXT PRIMARY KEY, schema TEXT NOT NULL);
+  INSERT INTO types VALUES ('task','{"fields":{"status":{"options":["triage","open","done","closed"]}}}');
   CREATE TABLE objects (
     id TEXT PRIMARY KEY, type TEXT, title TEXT, content TEXT, props TEXT,
     created_at TEXT, updated_at TEXT, archived_at TEXT, trashed_at TEXT
@@ -426,6 +428,45 @@ const late = requestTrashNotes(rw, { preview: previewTrashNotes(rw, { ids: ['c2'
 beat(T + 3_700_000 + 16 * 60_000, 's2');
 assert.equal(trashRequestStatus(rw, { requestId: late.requestId }, T + 3_700_000 + 16 * 60_000).status, 'expired');
 assert.equal(trashedCount(), trashedBefore, 'nothing in this server ever trashes');
+
+// Device capability selects legacy or durable writes. An old app that was
+// opened more recently must continue to be able to write directly.
+rw.exec(`CREATE TABLE mcp_write_session (id INTEGER PRIMARY KEY, session_id TEXT, heartbeat_at INTEGER);
+  CREATE TABLE mcp_write_requests (id TEXT PRIMARY KEY, expires_at INTEGER, durable INTEGER, request TEXT, response TEXT);`);
+const stale = Date.now() - 60_000;
+rw.prepare('INSERT INTO mcp_write_session VALUES (1, ?, ?)').run('capable', stale);
+beat(stale + 1000, 'old-app');
+const legacyAlias = createObjectViaMcp(rw, { type: 'task', title: 'Compatible', props: { status: ' In Review ' } });
+assert.equal(legacyAlias.props.status, 'review');
+assert.throws(() => createObjectViaMcp(rw, { type: 'task', title: 'Bad status', props: { status: 'alien' } }), /Allowed statuses:.*review.*merged/);
+beat(stale, 'capable');
+const queued = await createObjectViaMcp(rw, { type: 'note', title: 'Deferred' });
+assert.equal(queued.queued, true);
+assert.equal(getNote(rw, queued.id), null, 'the reserved ID is invisible until the app writes it');
+assert.equal(lib.getWriteStatus(rw, queued.requestId).status, 'queued');
+rw.prepare('UPDATE mcp_write_requests SET response = ? WHERE id = ?').run('{"error":"Conflict"}', queued.requestId);
+assert.equal(lib.getWriteStatus(rw, queued.requestId).status, 'failed');
+
+for (const timing of ['before', 'at', 'never']) {
+  let time = Date.now();
+  const liveWrite = lib.submitWrite(rw, { action: 'update', id: 'existing' }, 'live', {
+    now: () => time,
+    pause: async () => {
+      time += timing === 'before' ? 100 : 5000;
+      rw.prepare("UPDATE mcp_write_session SET heartbeat_at = ? WHERE session_id = 'capable'").run(time);
+      if (timing !== 'never') rw.prepare('UPDATE mcp_write_requests SET response = ? WHERE durable = 0').run('{"id":"existing"}');
+    },
+  });
+  if (timing === 'never') await assert.rejects(liveWrite, /Nothing was written/);
+  else assert.deepEqual(await liveWrite, { id: 'existing' });
+  assert.equal(rw.prepare('SELECT COUNT(*) AS n FROM mcp_write_requests WHERE durable = 0').get().n, 0);
+}
+let stoppedAt = Date.now();
+rw.prepare("UPDATE mcp_write_session SET heartbeat_at = ? WHERE session_id = 'capable'").run(stoppedAt);
+const disconnected = await lib.submitWrite(rw, { action: 'update', id: 'existing' }, 'live', {
+  now: () => stoppedAt, pause: async () => { stoppedAt += 5000; },
+});
+assert.equal(disconnected.queued, true, 'an app that stopped responding leaves a durable request');
 rw.close();
 fs.unlinkSync(dbPath);
 console.log('\nAll tests passed.');

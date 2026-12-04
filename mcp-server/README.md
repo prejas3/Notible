@@ -63,7 +63,7 @@ paths, edits and parents:
   made earlier or by hand) and `undo_mcp_update` refuse it, and an item whose
   properties cannot be read is treated as protected. Archived items are not
   editable either.
-- `create_object` refuses a protected, archived or trashed parent project with
+- `create_object` refuses a protected, archived or trashed parent container with
   the same message as a missing one.
 
 In Hive the server is defined in `../.hive/mcp/notible.json` (using the bundled
@@ -77,12 +77,24 @@ In Hive the server is defined in `../.hive/mcp/notible.json` (using the bundled
 
 Read: `search_notes`, `list_notes`, `get_note`, `list_types`, `list_changes`.
 
-Controlled writes:
+Notible 0.99 applies writes through its backend while running, including in
+the tray. The backend handles history, recurring work, and automation events.
+On an installation that has run a queue-capable version, closing the app
+queues writes for up to seven days. A queued write returns `queued: true`,
+the target or reserved object `id`, and `requestId`. Reads will see the change
+only after it is applied. Use `get_write_status(requestId)` to check it, and
+look in the MCP log for queued failures. Older installations continue to
+apply writes directly. Reads and update previews work in either case.
 
 - `propose_object_update` prepares a `before/after` preview without writing;
 - `apply_object_update` applies an unexpired proposal and returns a `historyId`;
 - `undo_mcp_update` restores the previous version, as long as the object has not changed since;
-- `create_object` creates a task, issue or note after the `CREATE` confirmation.
+- `create_object` creates a task, issue or note after the `CREATE` confirmation,
+  optionally under a project, folder, or space.
+
+Status writes are checked against the object's type. Select statuses match
+case-insensitively. Task statuses include `review` (also `in review`) and
+`merged`. Invalid values list the allowed statuses for the type.
 
 Cleanup (move to Trash, approved by the user in Notible):
 

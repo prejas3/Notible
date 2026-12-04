@@ -12,10 +12,11 @@ for (const status of ["review", "in review", "in progress", "undone", "", undefi
 }
 
 const all = WORK_MODEL_DEFINITIONS.find((model) => model.name === "task").fields.status.options;
-assert.equal(all.length, 11, "the Task type keeps all 11 statuses (no data change)");
+assert.equal(all.length, 13, "the Task type includes review and merged");
+assert.ok(all.includes("review") && all.includes("merged"));
 for (const status of SIMPLE_TASK_STATUSES) assert.ok(all.includes(status), `${status} is a real task status`);
 
-// A new project shows four; one made before (no mark) or switched to "all" shows eleven.
+// Simple projects show four; other projects show all configured statuses.
 assert.deepEqual(shownStatuses(all, { ...NEW_PROJECT_PROPS }, "task"), ["todo", "in-progress", "blocked", "done"]);
 assert.deepEqual(shownStatuses(all, {}, "task"), all);
 assert.deepEqual(shownStatuses(all, undefined, "task"), all);

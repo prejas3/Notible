@@ -208,7 +208,7 @@ const HISTORY_KEEP: i64 = 50;
 /// own versions out.
 const HISTORY_KEEP_SYNC: i64 = 10;
 /// A version larger than this gets no history row at all.
-const HISTORY_SNAPSHOT_MAX: usize = 2 * 1024 * 1024;
+pub(crate) const HISTORY_SNAPSHOT_MAX: usize = 2 * 1024 * 1024;
 /// Total `length(patch)` across the history table; see enforce_history_budget.
 pub const HISTORY_BUDGET: i64 = 256 * 1024 * 1024;
 /// Editor saves closer together than this belong to one session row…
@@ -1317,6 +1317,27 @@ const MIGRATIONS: &[Migration] = &[
         DELETE FROM content_index_sources WHERE object_id = NEW.id;
     END;
     "#),
+    // 036 - device-local MCP requests and workflow status aliases.
+    Migration::Sql(r#"
+    CREATE TABLE IF NOT EXISTS mcp_write_requests (
+        id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, durable INTEGER NOT NULL DEFAULT 0,
+        request TEXT NOT NULL, response TEXT
+    );
+    CREATE TABLE IF NOT EXISTS mcp_write_session (
+        id INTEGER PRIMARY KEY CHECK (id = 1), session_id TEXT NOT NULL, heartbeat_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mcp_write_events (payload TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS mcp_write_undo (
+        history_id INTEGER PRIMARY KEY REFERENCES history(id) ON DELETE CASCADE,
+        updated_at INTEGER NOT NULL, patch TEXT NOT NULL
+    );
+    UPDATE types SET schema = json_insert(schema, '$.fields.status.options[#]', 'review')
+      WHERE name = 'task' AND json_valid(schema)
+        AND NOT EXISTS (SELECT 1 FROM json_each(schema, '$.fields.status.options') WHERE lower(value) = 'review');
+    UPDATE types SET schema = json_insert(schema, '$.fields.status.options[#]', 'merged')
+      WHERE name = 'task' AND json_valid(schema)
+        AND NOT EXISTS (SELECT 1 FROM json_each(schema, '$.fields.status.options') WHERE lower(value) = 'merged');
+    "#),
 ];
 
 /// Migration 029, idempotent (see its entry in MIGRATIONS).
@@ -1728,7 +1749,13 @@ pub fn create_object(
     props: Option<&str>,
     parent_id: Option<&str>,
 ) -> Result<Object> {
-    let id = new_id();
+    create_object_with_id(conn, &new_id(), r#type, title, content, props, parent_id)
+}
+
+pub(crate) fn create_object_with_id(
+    conn: &Connection, id: &str, r#type: &str, title: &str,
+    content: Option<&str>, props: Option<&str>, parent_id: Option<&str>,
+) -> Result<Object> {
     let ts = now();
     let content = content.unwrap_or("{}");
     let props = props.unwrap_or("{}");
@@ -1738,9 +1765,9 @@ pub fn create_object(
         params![id, r#type, title, content, props, ts],
     )?;
     if let Some(pid) = parent_id {
-        create_relation(conn, &id, pid, "in")?;
+        create_relation(conn, id, pid, "in")?;
     }
-    get_object(conn, &id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)
+    get_object(conn, id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)
 }
 
 /// One thing found inside a note's body.
@@ -2172,7 +2199,31 @@ pub fn update_object_as(
     source: HistorySource,
 ) -> std::result::Result<Object, UpdateError> {
     conn.execute_batch("BEGIN IMMEDIATE")?;
-    let result = (|| -> std::result::Result<Object, UpdateError> {
+    let result = update_object_in_transaction(conn, id, title, content, props, expected_updated_at, writer, source);
+    match result {
+        Ok(value) => {
+            conn.execute_batch("COMMIT")?;
+            Ok(value)
+        }
+        Err(error) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(error)
+        }
+    }
+}
+
+/// Shared mutation path for local updates and an already-transactional MCP request.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn update_object_in_transaction(
+    conn: &Connection,
+    id: &str,
+    title: Option<&str>,
+    content: Option<&str>,
+    props: Option<&str>,
+    expected_updated_at: Option<i64>,
+    writer: Option<&str>,
+    source: HistorySource,
+) -> std::result::Result<Object, UpdateError> {
         let previous = get_object(conn, id)?.ok_or(UpdateError::NotFound)?;
         // Monotonic: a local write is always newer than the version it
         // replaces, even when that version came from a peer whose clock runs
@@ -2214,17 +2265,6 @@ pub fn update_object_as(
         spawn_next_recurrence(conn, &previous, &updated)?;
         rollover_completed_cycle(conn, &previous, &updated)?;
         Ok(updated)
-    })();
-    match result {
-        Ok(value) => {
-            conn.execute_batch("COMMIT")?;
-            Ok(value)
-        }
-        Err(error) => {
-            let _ = conn.execute_batch("ROLLBACK");
-            Err(error)
-        }
-    }
 }
 
 /// Change an object's `type` in place, keeping its title/content/props/relations.
@@ -2263,7 +2303,11 @@ pub fn set_object_type(
                 let new_field = new_schema["fields"].get(key);
                 if key == "status" {
                     return new_field.is_some_and(|field| {
-                        field["options"].as_array().is_none_or(|options| options.contains(value))
+                        field["options"].as_array().is_none_or(|options| {
+                            value.as_str().is_some_and(|status| options.iter().any(|option| {
+                                option.as_str().is_some_and(|option| option.eq_ignore_ascii_case(status.trim()))
+                            }))
+                        })
                     });
                 }
                 new_field.is_some() || old_schema["fields"].get(key).is_none()

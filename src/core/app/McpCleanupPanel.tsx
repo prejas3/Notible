@@ -13,6 +13,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Bot, Copy } from "lucide-react";
 import type { PluginObject } from "../../../packages/plugin-api/src/index.ts";
 import { getMcpInfo, type McpInfo } from "../../lib/api.ts";
@@ -59,6 +60,22 @@ export function useMcpCleanupHeartbeat(favouriteId: string | null, onNew: () => 
   onNewRef.current = onNew;
   useEffect(() => {
     let stopped = false;
+    let unlistenWrites: (() => void) | undefined;
+    const readWrites = async () => {
+      try {
+        const writes = await invoke<Array<{ id: string; type: string; event: string; previousProps?: string }>>("mcp_take_write_events");
+        for (const { event, ...payload } of writes) {
+          window.dispatchEvent(new CustomEvent("notible:object-event", { detail: { event, payload } }));
+        }
+        if (writes.length) window.dispatchEvent(new Event("notible:workspace-changed"));
+      } catch {
+        // The worker is only available in the desktop app.
+      }
+    };
+    void listen("notible-mcp-writes", () => void readWrites()).then((unlisten) => {
+      if (stopped) unlisten();
+      else { unlistenWrites = unlisten; void readWrites(); }
+    }).catch(() => {});
     const tick = async () => {
       try {
         await invoke("mcp_cleanup_heartbeat", { favouriteId });
@@ -78,7 +95,7 @@ export function useMcpCleanupHeartbeat(favouriteId: string | null, onNew: () => 
     const timer = window.setInterval(() => void tick(), HEARTBEAT_MS);
     const onChanged = () => void tick();
     window.addEventListener(CHANGED_EVENT, onChanged);
-    return () => { stopped = true; window.clearInterval(timer); window.removeEventListener(CHANGED_EVENT, onChanged); };
+    return () => { stopped = true; unlistenWrites?.(); window.clearInterval(timer); window.removeEventListener(CHANGED_EVENT, onChanged); };
   }, [favouriteId]);
   return pending;
 }
@@ -114,6 +131,7 @@ export function McpCleanupPanel({ projects, flush, onTrashed, onError, onNotice 
   };
   const eventText: Record<string, string> = {
     applied: t("Moved to Trash"), rejected: t("Rejected"), expired: t("Expired"), conflict: t("Stopped: notes changed"), undone: t("Undone"),
+    write_failed: t("Queued MCP edit failed"),
   };
 
   async function refresh() {
@@ -212,7 +230,7 @@ export function McpCleanupPanel({ projects, flush, onTrashed, onError, onNotice 
     <div className="core-settings-section-heading"><div><p className="core-eyebrow">{t("MCP server")}</p><h2>{t("AI assistants")}</h2><p>{t("Connect an AI assistant such as Claude Code or Codex through MCP, choose what it may do, and review what it asks to remove.")}</p></div><span className="core-settings-mark"><Bot size={21} /></span></div>
 
     <div className="core-settings-group-heading"><h3>{t("Connection")}</h3><p>{t("The AI assistant starts the server itself. Add this to its settings, then restart it.")}</p></div>
-    <div className="core-setting-row"><div><label>{t("Notible is open for AI")}</label><small>{t("Cleanup requests need the app open. Reading and editing work while it is closed.")}</small></div><span className="core-setting-value core-mcp-status">{appLive ? <><span className="core-mcp-dot is-live" aria-hidden="true" />{t("Running")}</> : <><span className="core-mcp-dot" aria-hidden="true" />{t("Not seen yet")}</>}</span></div>
+    <div className="core-setting-row"><div><label>{t("Notible is open for AI")}</label><small>{t("Cleanup requests need the app open. Queued edits apply the next time Notible opens.")}</small></div><span className="core-setting-value core-mcp-status">{appLive ? <><span className="core-mcp-dot is-live" aria-hidden="true" />{t("Running")}</> : <><span className="core-mcp-dot" aria-hidden="true" />{t("Not seen yet")}</>}</span></div>
     <div className="core-setting-row"><div><label>{t("Server")}</label><small className="core-mcp-path">{info?.serverScript ?? "…"}</small>{info && !info.bundled && <small>{t("This build has no bundled server.")}</small>}</div></div>
     <div className="core-mcp-config">
       <div className="core-mcp-tabs" role="tablist" aria-label={t("Client")}>

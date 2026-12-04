@@ -11,6 +11,7 @@ mod cloud_auth;
 mod cloud_oauth;
 mod sandbox;
 mod mcp_cleanup;
+mod mcp_writes;
 mod media_import;
 mod markdown_open;
 mod sync_conflicts;
@@ -1556,6 +1557,8 @@ fn restore_database(
     let mut guard = locked(&state.conn);
     let old = std::mem::replace(&mut *guard, reopened);
     drop(old);
+    guard.execute_batch("DELETE FROM mcp_write_requests; DELETE FROM mcp_write_events; DELETE FROM mcp_write_session;")
+        .map_err(err_to_string)?;
     // STORE-API (Hive #5): the store described the database just replaced.
     // Main DB lock is held first, then the store lock, for the whole wipe.
     let mut store_guard = locked(&store.conn);
@@ -3501,6 +3504,7 @@ pub fn run() {
             app.manage(PendingUpdate(Mutex::new(None)));
             app.manage(OfficialInstalls::default());
             app.manage(mcp_cleanup::McpCleanupState::new());
+            mcp_writes::start_worker(app.handle().clone());
 
             if let Some((width, height)) = sandbox::window_size() {
                 if let Some(window) = app.get_webview_window("main") {
@@ -3586,6 +3590,7 @@ pub fn run() {
             list_trash,
             delete_object,
             mcp_cleanup::mcp_cleanup_heartbeat,
+            mcp_writes::mcp_take_write_events,
             mcp_cleanup::mcp_cleanup_list,
             mcp_cleanup::mcp_cleanup_reject,
             mcp_cleanup::mcp_cleanup_apply,

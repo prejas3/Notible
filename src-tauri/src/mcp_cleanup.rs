@@ -42,7 +42,7 @@ impl McpCleanupState {
     }
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -233,7 +233,7 @@ pub fn heartbeat(conn: &Connection, session_id: &str, favourite_id: Option<&str>
     Ok(())
 }
 
-fn favourite(conn: &Connection, session_id: &str) -> rusqlite::Result<Option<String>> {
+pub(crate) fn favourite(conn: &Connection, session_id: &str) -> rusqlite::Result<Option<String>> {
     Ok(conn
         .query_row(
             "SELECT favourite_id FROM mcp_cleanup_session WHERE id = 1 AND session_id = ?1",
