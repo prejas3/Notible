@@ -1,0 +1,142 @@
+name: Windows release installers
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2022
+    environment: windows-release
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VITE_NOTIBLE_UPDATER_ENABLED: 'true'
+      SIGNPATH_ENABLED: ${{ vars.SIGNPATH_ENABLED }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.16.0'
+
+      - name: Validate release tag and configuration
+        id: release
+        env:
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tauri = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          if ($version -notmatch '^\d+\.\d+\.\d+$' -or
+              $env:GITHUB_REF_NAME -cne "v$version" -or $version -ne $tauri.version) {
+            throw 'Tag, package.json and Tauri config must share the same vX.Y.Z release version.'
+          }
+          if ($env:SIGNPATH_ENABLED -and $env:SIGNPATH_ENABLED -cnotin @('true', 'false')) {
+            throw 'SIGNPATH_ENABLED must be true, false or unset.'
+          }
+          if ($env:SIGNPATH_ENABLED -ceq 'true' -and
+              (!$env:SIGNPATH_ORGANIZATION_ID -or !$env:SIGNPATH_PROJECT_SLUG -or !$env:SIGNPATH_SIGNING_POLICY_SLUG)) {
+            throw 'Complete the SignPath environment configuration before enabling signing.'
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Install release toolchain and dependencies
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup default 1.97.1
+          npm ci
+          npm ci --omit=dev --prefix mcp-server
+          npm run setup:node-runtime
+
+      - name: Build Windows installers
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm run tauri:build -- --config src-tauri/tauri.release-ci.conf.json --no-sign --bundles nsis,msi -- --locked
+          node scripts/debug-build-marker.cjs --release src-tauri/target/release/NotibleApp.exe
+
+          $version = $env:RELEASE_VERSION
+          New-Item -ItemType Directory -Path signing-input | Out-Null
+          Copy-Item -LiteralPath "src-tauri/target/release/bundle/nsis/Notible_${version}_x64-setup.exe" -Destination signing-input
+          Copy-Item -LiteralPath "src-tauri/target/release/bundle/msi/Notible_${version}_x64_en-US.msi" -Destination signing-input
+
+      - name: Upload installers for signing or CI preview
+        id: unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-${{ steps.release.outputs.version }}-unsigned
+          path: signing-input/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Request Authenticode signatures and download signed installers
+        if: vars.SIGNPATH_ENABLED == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: windows-installers
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signing-output
+          parameters: |
+            version: ${{ toJSON(steps.release.outputs.version) }}
+
+      - name: Verify Authenticode signatures
+        if: vars.SIGNPATH_ENABLED == 'true'
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          $version = $env:RELEASE_VERSION
+          foreach ($name in @("Notible_${version}_x64-setup.exe", "Notible_${version}_x64_en-US.msi")) {
+            $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path signing-output $name)
+            if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate) {
+              throw "Expected a valid timestamped Authenticode signature for $name. Status: $($signature.Status)"
+            }
+            Write-Host "$name signed by $($signature.SignerCertificate.Subject)"
+          }
+
+      - name: Sign updater files and validate release package
+        if: vars.SIGNPATH_ENABLED == 'true'
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$env:TAURI_SIGNING_PRIVATE_KEY) {
+            throw 'Configure the existing Tauri updater private key in the windows-release environment.'
+          }
+          $version = $env:RELEASE_VERSION
+          $exe = "signing-output/Notible_${version}_x64-setup.exe"
+          $msi = "signing-output/Notible_${version}_x64_en-US.msi"
+          npm run tauri -- signer sign $exe
+          npm run tauri -- signer sign $msi
+          npm run release:updater-package -- --artifact $exe --url "https://updates.szymonjankiewicz.com/Notible_${version}_x64-setup.exe" --extra-artifact $msi
+          npm run release:validate-package
+
+      - name: Upload signed release package
+        if: vars.SIGNPATH_ENABLED == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-${{ steps.release.outputs.version }}-signed
+          path: release/${{ steps.release.outputs.version }}/updater/
+          if-no-files-found: error

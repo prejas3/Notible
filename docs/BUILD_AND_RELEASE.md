@@ -134,6 +134,125 @@ running window, and that uninstalling removes the entry.
 przypięte do konkretnej wersji i konkretnej ścieżki `CARGO_TARGET_DIR`).
 Jeden uniwersalny skrypt czyta wersję z `package.json` za każdym razem.
 
+### Windows Authenticode (NO-142)
+
+**Wybór: SignPath Foundation.** To bezpłatna ścieżka dla publicznego projektu
+MIT, która pasuje do istniejących instalatorów NSIS i MSI. Fundacja jest
+wydawcą na certyfikacie. Projekt musi być aktywny, wydany w formatach
+zgłoszonych do podpisu i spełnić warunki dotyczące licencji komponentów,
+prywatności, MFA, audytowalnego CI i ręcznej akceptacji każdego wydania.
+Fundacja ocenia zgłoszenie indywidualnie. Publiczny formularz nie podaje SLA
+ani zamkniętej listy dokumentów tożsamości. Ewentualną weryfikację uzgodnij
+bezpośrednio z Fundacją. [Warunki](https://signpath.org/terms)
+· [Formularz](https://signpath.org/apply.html).
+
+**Microsoft Store / MSIX.** Konto indywidualne jest bezpłatne przez nowy
+portal rejestracji. Szymon potrzebuje konta Microsoft, weryfikacji tożsamości,
+pakietu MSIX i zgłoszenia w Partner Center. Certyfikacja pakietu po złożeniu
+zgłoszenia zwykle trwa do trzech dni roboczych. Microsoft podpisuje pakiet
+MSIX dystrybuowany przez Store. EXE i MSI wymagają podpisu wydawcy przed
+zgłoszeniem, więc ta opcja nie podpisze obecnych plików do pobrania.
+[Rejestracja i weryfikacja](https://learn.microsoft.com/en-us/windows/apps/publish/prepare-developer-account)
+· [Zasady podpisywania](https://learn.microsoft.com/en-us/windows/apps/publish/faq/get-started-with-the-microsoft-store)
+· [Czas certyfikacji](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-certification-process).
+
+**Certum.** Open Source Code Signing in the Cloud od 49 EUR.
+[Cennik Certum](https://shop.certum.eu/buy-a-code-signing-certyficate).
+
+Poprawny Authenticode pozwala Windows zweryfikować wydawcę. SmartScreen
+ocenia też reputację wydawcy i pliku, więc ostrzeżenie może nadal pojawić
+się przy nowym pliku pobranym poza Store.
+[Microsoft SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation).
+
+#### Gotowy tekst zgłoszenia
+
+> I am the solo maintainer of Notible, an MIT-licensed Windows desktop app
+> for organizing notes and projects. The public source repository is
+> https://github.com/prejas3/Notible and the existing NSIS and MSI downloads
+> are at https://github.com/prejas3/Notible/releases.
+>
+> I am applying for a SignPath Foundation code-signing certificate for
+> Notible's x64 NSIS and MSI installers. The GitHub Actions workflow
+> `.github/workflows/windows-release.yml` builds both from a version tag on a
+> GitHub-hosted Windows runner, using the checked-in dependency lockfiles.
+> It submits the resulting workflow artifact through the SignPath GitHub
+> integration. I will review the tag and approve each release signing
+> request manually. The detached Tauri updater signatures will be made
+> with the existing updater key after Authenticode signing.
+>
+> I will use MFA on GitHub and SignPath, review external contributions and
+> publish the code signing policy and privacy information on the project
+> and download pages. The installers include an upstream Node.js runtime
+> for the local MCP server. The request covers the two Notible installer
+> files. Please confirm the approved signing scope and any onboarding or
+> policy requirements for a solo maintainer.
+
+#### Włączenie podpisywania po stronie Szymona
+
+1. Włącz MFA w GitHub i SignPath. Sprawdź warunki licencji, instalatora i
+   prywatności, w tym opcjonalne integracje sieciowe. Wyślij powyższy tekst
+   przez [formularz Fundacji](https://signpath.org/apply.html) i odpowiedz na
+   prośby weryfikacyjne. Na stronie projektu i stronach pobierania lub
+   release dodaj nagłówek lub link „Code signing policy” z wymaganym
+   przypisaniem „Free code signing provided by SignPath.io, certificate by
+   SignPath Foundation”, rolami i linkiem do polityki prywatności.
+   Uzgodnij z Fundacją, czy jedna osoba może pełnić wszystkie trzy role.
+   [Wymogi publikacji i ról](https://signpath.org/terms).
+2. Po akceptacji połącz `prejas3/Notible` jako zaufane źródło GitHub,
+   ustaw reguły pochodzenia dla workflow i tagów wydania oraz politykę
+   release z ręczną akceptacją. Ogranicz token API do składania wniosków
+   w tym projekcie. Utwórz konfigurację artefaktu `windows-installers`
+   z ZIP-em GitHub jako korzeniem. Zacznij od poniższego XML i potwierdź
+   metadane oraz zakres na artefakcie testowym z CI. Konfiguracja podpisuje
+   pliki instalatorów. Podpisywanie elementów wewnątrz instalatora wymaga
+   osobnego uzgodnienia z Fundacją. [Integracja GitHub](https://docs.signpath.io/trusted-build-systems/github)
+   · [Konfiguracja projektu](https://docs.signpath.io/projects)
+   · [Ograniczenia metadanych](https://docs.signpath.io/artifact-configuration/reference#file-metadata-restrictions).
+
+   ```xml
+   <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+     <parameters>
+       <parameter name="version" required="true" />
+     </parameters>
+     <zip-file>
+       <pe-file path="Notible_${version}_x64-setup.exe"
+                product-name="Notible" product-version="${version}">
+         <authenticode-sign />
+       </pe-file>
+       <msi-file path="Notible_${version}_x64_en-US.msi" subject="Notible">
+         <authenticode-sign />
+       </msi-file>
+     </zip-file>
+   </artifact-configuration>
+   ```
+
+3. Przed wypchnięciem workflow [utwórz środowisko GitHub `windows-release`](https://github.com/prejas3/Notible/settings/environments)
+   i ogranicz wdrożenia do tagów `v*`. Ogranicz tworzenie i zmianę tagów
+   wydania do zaufanych maintainerów. W zmiennych środowiska ustaw
+   `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG` i
+   `SIGNPATH_SIGNING_POLICY_SLUG`. W sekretach środowiska ustaw
+   `SIGNPATH_API_TOKEN`, `TAURI_SIGNING_PRIVATE_KEY` (zawartość istniejącego
+   `notible.key`) i `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Użyj klucza
+   odpowiadającego obecnemu `plugins.updater.pubkey`. Po konfiguracji ustaw
+   zmienną `SIGNPATH_ENABLED` na `true`.
+4. Zatwierdź zmiany w publicznym repo i wypchnij nowy tag `vX.Y.Z` z
+   commitu wydania zawierającego workflow. Sprawdź pochodzenie artefaktu
+   w SignPath i zatwierdź wniosek w ciągu godziny, gdy krok CI na niego czeka.
+   Przy wygaśnięciu sprawdź stan poprzedniego wniosku przed ponowieniem joba.
+   Po zakończeniu pobierz artefakt `windows-X.Y.Z-signed`, potwierdź
+   wydawcę i przetestuj instalację oraz aktualizację w środowisku testowym
+   przed ręczną publikacją do R2 i GitHub Release według kroków 5–6 powyżej.
+
+GitHub Actions buduje z taga przy użyciu przypiętych wersji Node i Rust,
+`npm ci`, Cargo `--locked` i istniejącego pobierania runtime'u z kontrolą
+SHA-256. Obraz runnera i znaczniki czasu mogą zmieniać bajty między
+uruchomieniami. Nakładka `tauri.release-ci.conf.json` wyłącza podpisywanie
+w bundlerze i generowanie podpisów updatera podczas budowania. SignPath
+podpisuje gotowe instalatory, a CI sprawdza Authenticode i znacznik czasu
+przed utworzeniem `.sig`, manifestu i sum kontrolnych. Przy wyłączonym
+`SIGNPATH_ENABLED` workflow kończy się artefaktem `windows-X.Y.Z-unsigned`
+do podglądu CI. Publikacja pozostaje ręczna.
+
 ## 4. Klucze i sekrety
 
 - Klucz podpisujący aktualizacje (minisign/Tauri updater):
@@ -141,9 +260,9 @@ Jeden uniwersalny skrypt czyta wersję z `package.json` za każdym razem.
   (publiczny, jego skrót jest już wpisany jako `pubkey` w `tauri.conf.json`).
   Hasło do klucza zna tylko właściciel klucza — żaden skrypt go nie zapisuje, żaden
   dokument go nie zawiera.
-- To repo, żaden skrypt AI ani ja nie mamy dostępu do tego katalogu poza
-  odczytem przy buildzie — nie kopiuj klucza nigdzie indziej, nie wklejaj go
-  do czatu ani do commitów.
+- Klucz prywatny przechowuj lokalnie i, po aktywacji podpisywania w CI,
+  w chronionym sekrecie środowiska `windows-release`. Nie wklejaj go do
+  czatu, logów, artefaktów ani commitów.
 
 ## 5. Legacy — skasowane 2026-09-03
 
