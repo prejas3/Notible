@@ -1,9 +1,10 @@
 type WriteEvent = { id: string; type: string; event: string; previousProps?: string };
 
 export async function startMcpWriteEvents({
-  pluginsLoaded, signal, ready, subscribe, take, emit, changed,
+  pluginsLoaded, onPluginError, signal, ready, subscribe, take, emit, changed,
 }: {
   pluginsLoaded: Promise<void>;
+  onPluginError: (error: unknown) => void;
   signal: AbortSignal;
   ready: () => void;
   subscribe: (wake: () => void) => Promise<() => void>;
@@ -11,7 +12,9 @@ export async function startMcpWriteEvents({
   emit: (event: string, payload: Omit<WriteEvent, "event">) => void;
   changed: () => void;
 }): Promise<void> {
-  await pluginsLoaded;
+  await pluginsLoaded.catch((error) => {
+    if (!signal.aborted) onPluginError(error);
+  });
   if (signal.aborted) return;
   ready();
 

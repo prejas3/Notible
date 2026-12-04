@@ -1878,6 +1878,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     startupPlugins.current ??= refreshPlugins();
     void startMcpWriteEvents({
       pluginsLoaded: startupPlugins.current,
+      onPluginError: showError,
       signal: lifetime.signal,
       ready: () => coreHost.emit("app.ready", {}),
       subscribe: (wake) => isTauri() ? listen("notible-mcp-writes", wake) : Promise.resolve(() => {}),

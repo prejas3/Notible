@@ -124,6 +124,7 @@ const readyOrder = [];
 const queuedWrites = [];
 const startup = startMcpWriteEvents({
   pluginsLoaded,
+  onPluginError: assert.fail,
   signal: startupLifetime.signal,
   ready: () => { readyOrder.push("app.ready"); startupHost.emit("app.ready", {}); },
   subscribe: async () => () => {},
@@ -145,6 +146,24 @@ assert.ok(startupLog.some((entry) => entry.ruleId === "rule-status" && entry.obj
   "a queued startup status change must fire the property_changed automation");
 startupLifetime.abort();
 await startupHost.disable(automationsPlugin.manifest.id);
+
+const failedStartupLifetime = new AbortController();
+const hydrationError = new Error("Plugin registry unavailable");
+const failedStartupOrder = [];
+await startMcpWriteEvents({
+  pluginsLoaded: Promise.reject(hydrationError),
+  onPluginError: (error) => { assert.equal(error, hydrationError); failedStartupOrder.push("error"); },
+  signal: failedStartupLifetime.signal,
+  ready: () => failedStartupOrder.push("app.ready"),
+  subscribe: async () => { failedStartupOrder.push("subscribe"); return () => {}; },
+  take: async () => [{ id: startupTask.id, type: "task", event: "object.updated", previousProps: startupTask.props }],
+  emit: (event) => failedStartupOrder.push(event),
+  changed: () => failedStartupOrder.push("workspace.changed"),
+});
+await flush();
+assert.deepEqual(failedStartupOrder, ["error", "app.ready", "subscribe", "object.updated", "workspace.changed"],
+  "MCP must still replay writes when plugin hydration fails");
+failedStartupLifetime.abort();
 
 await state.data.relations.create(bgTask.id, "some-other-id", "blocks");
 host.emit("relation.created", { fromId: bgTask.id, toId: "some-other-id", kind: "blocks" });
