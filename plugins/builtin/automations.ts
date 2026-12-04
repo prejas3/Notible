@@ -1,5 +1,6 @@
 import type { PluginContext, PluginObject } from "../../packages/plugin-api/src/index.ts";
 import { createBuiltinSurface } from "./scaffold.ts";
+import { isClosedStatus } from "./task-statuses.ts";
 
 export type PluginAutomationTrigger =
   | { type: "record_created" }
@@ -140,7 +141,7 @@ function queryConditionMatches(object: PluginObject, condition: PluginAutomation
     case "not_contains": return !left.includes(right);
     case "empty": return left.length === 0;
     case "not_empty": return left.length > 0;
-    case "overdue": return left.length > 0 && left.slice(0, 10) < localISODate();
+    case "overdue": return !isClosedStatus(pluginValue(object, "status")) && left.length > 0 && left.slice(0, 10) < localISODate();
     case "today": return left.slice(0, 10) === localISODate();
     case "gt": case "after": { const c = compareValues(actual, String(condition.value ?? "")); return c !== null && c > 0; }
     case "gte": { const c = compareValues(actual, String(condition.value ?? "")); return c !== null && c >= 0; }
@@ -262,6 +263,7 @@ export function pluginAutomationMatches(rule: PluginAutomationRule, object: Plug
   if (!rule.enabled || rule.trigger.type !== event) return false;
   if (rule.trigger.type === "property_changed" && (!(rule.trigger.field in (changedValues ?? {})) || (rule.trigger.value && changedValues?.[rule.trigger.field] !== rule.trigger.value))) return false;
   if (rule.trigger.type === "date_reached") {
+    if (isClosedStatus(pluginValue(object, "status"))) return false;
     const raw = pluginDate(pluginValue(object, rule.trigger.field));
     if (raw === "") return false;
     // "skip" doesn't move the field's own date — it holds the automation

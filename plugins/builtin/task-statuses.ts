@@ -10,6 +10,15 @@ export const SIMPLE_TASK_STATUSES = ["todo", "in-progress", "blocked", "done"];
 /** Props every new project starts with. */
 export const NEW_PROJECT_PROPS = { statusSet: "simple" } as const;
 
+// CCS/1 RULE: Keep in sync with is_closed_status in src-tauri/src/db.rs.
+const CLOSED_STATUSES = new Set([
+  "done", "completed", "complete", "closed", "resolved", "cancelled", "canceled", "archived", "released", "merged",
+]);
+
+export function isClosedStatus(status: unknown): boolean {
+  return typeof status === "string" && CLOSED_STATUSES.has(status.trim().toLowerCase());
+}
+
 export function isSimpleStatusSet(containerProps: Record<string, unknown> | undefined): boolean {
   return containerProps?.statusSet === "simple";
 }

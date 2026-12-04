@@ -2294,7 +2294,7 @@ fn rollover_completed_cycle(
             let (id, props): (String, String) = row?;
             let mut value: serde_json::Value = serde_json::from_str(&props).unwrap_or_default();
             let status = value.get("status").and_then(|v| v.as_str()).unwrap_or("");
-            if is_completed_status(status) {
+            if is_closed_status(status) {
                 continue;
             }
             if let Some(object) = value.as_object_mut() {
@@ -2321,17 +2321,17 @@ fn rollover_completed_cycle(
     Ok(())
 }
 
-fn is_completed_status(status: &str) -> bool {
+// CCS/1 RULE: Keep in sync with isClosedStatus in plugins/builtin/task-statuses.ts.
+fn is_closed_status(status: &str) -> bool {
     matches!(
-        status,
-        "done" | "completed" | "resolved" | "closed" | "cancelled"
+        status.trim().to_ascii_lowercase().as_str(),
+        "done" | "completed" | "complete" | "closed" | "resolved"
+            | "cancelled" | "canceled" | "archived" | "released" | "merged"
     )
 }
 
 /// When a recurring work item crosses into a completed state, create its next
-/// occurrence in Triage and keep the same parent container. This happens in
-/// the backend so completion from tables, boards, the editor, or MCP behaves
-/// consistently.
+/// occurrence in Triage and keep the same parent container.
 fn spawn_next_recurrence(
     conn: &Connection,
     previous: &Object,
@@ -2343,8 +2343,16 @@ fn spawn_next_recurrence(
     let before: serde_json::Value = serde_json::from_str(&previous.props).unwrap_or_default();
     let mut after: serde_json::Value = serde_json::from_str(&updated.props).unwrap_or_default();
     let before_status = before.get("status").and_then(|v| v.as_str()).unwrap_or("");
-    let after_status = after.get("status").and_then(|v| v.as_str()).unwrap_or("");
-    if is_completed_status(before_status) || !is_completed_status(after_status) {
+    let after_status = after
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if is_closed_status(before_status)
+        || !is_closed_status(&after_status)
+        || matches!(after_status.as_str(), "cancelled" | "canceled" | "archived")
+    {
         return Ok(());
     }
     let recurrence = after
@@ -5416,6 +5424,33 @@ mod tests {
                 "{name} has no triage status"
             );
         }
+    }
+
+    #[test]
+    fn closed_status_is_trimmed_and_case_insensitive() {
+        for status in [
+            "done", "completed", "complete", "closed", "resolved", "cancelled", "canceled",
+            "archived", "released", "merged",
+        ] {
+            assert!(is_closed_status(&format!(" {} ", status.to_ascii_uppercase())));
+        }
+        for status in ["review", "in review", "in progress", "undone", ""] {
+            assert!(!is_closed_status(status));
+        }
+    }
+
+    #[test]
+    fn closing_recurring_task_without_completion_does_not_create_occurrence() {
+        let conn = open_in_memory().unwrap();
+        let project = create_object(&conn, "project", "P", None, None, None).unwrap();
+        for status in [" Cancelled ", "canceled", "archived"] {
+            let props = r#"{"status":"in-progress","due":"2026-07-16","recurrence":"weekly"}"#;
+            let task = create_object(&conn, "task", status, None, Some(props), Some(&project.id)).unwrap();
+            let closed = serde_json::json!({"status": status, "due": "2026-07-16", "recurrence": "weekly"}).to_string();
+            update_object(&conn, &task.id, None, None, Some(&closed), None).unwrap();
+        }
+        let children = query_objects(&conn, Some(&project.id), Some("task"), None, false, 100).unwrap();
+        assert_eq!(children.len(), 3);
     }
 
     #[test]

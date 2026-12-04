@@ -61,6 +61,7 @@ await calendar.host.disable(calendarPlugin.manifest.id);
 const ai = await run(aiPlugin);
 await ai.state.data.objects.create({ type: "task", title: "Urgent", props: JSON.stringify({ status: "open", priority: "urgent" }) });
 await ai.state.data.objects.create({ type: "task", title: "Done", props: JSON.stringify({ status: "done", priority: "urgent" }) });
+await ai.state.data.objects.create({ type: "task", title: "Merged", props: JSON.stringify({ status: " Merged ", priority: "urgent" }) });
 assert.equal((await ai.command.execute()).suggestions.length, 1);
 await ai.host.disable(aiPlugin.manifest.id);
 

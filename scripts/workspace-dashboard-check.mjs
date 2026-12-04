@@ -5,16 +5,16 @@
 // cannot be imported from node.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 
 const view = readFileSync("plugins/builtin/workspace-dashboard-ui.ts", "utf8");
-const listed = view.match(/const DONE_STATUSES = new Set\(\[([\s\S]*?)\]\)/);
-assert.ok(listed, "DONE_STATUSES literal not found");
-const closed = new Set([...listed[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]));
+const require = createRequire(import.meta.url);
+const taskStatuses = require("../plugins/builtin/task-statuses.ts");
 
 // Every status option any builtin type offers that means "no longer open".
-const MEANS_CLOSED = /^(done|completed?|closed|resolved|cancell?ed|archived|released)$/;
+const MEANS_CLOSED = /^(done|completed?|closed|resolved|cancell?ed|archived|released|merged)$/;
 const schemas = ["work-models.ts", "planning.ts", "finance.ts"]
   .map((file) => readFileSync(`plugins/builtin/${file}`, "utf8"))
   .join("\n");
@@ -24,11 +24,8 @@ assert.ok(options.length > 0, "no status option lists found in the builtin schem
 
 for (const option of options) {
   if (!MEANS_CLOSED.test(option)) continue;
-  assert.ok(closed.has(option), `status "${option}" is shipped by a builtin type but the workspace dashboard still counts it as open`);
+  assert.ok(taskStatuses.isClosedStatus(option), `status "${option}" is shipped by a builtin type but the workspace dashboard still counts it as open`);
 }
-
-// isDone normalises before the lookup, so the set itself must stay normalised.
-for (const status of closed) assert.equal(status, status.trim().toLowerCase().replace(/[\s_]+/g, "-"));
 
 // CONFLICT-COPY-HIDE (Hive #1): the title pattern must match what Sync and
 // Teams actually write, and the filter must be applied to `everything`.
@@ -66,7 +63,7 @@ class Element {
 
 const exports = {};
 const { outputText } = ts.transpileModule(view, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
-runInNewContext(outputText, { exports, document: { createElement: () => new Element() }, require: () => ({}) });
+runInNewContext(outputText, { exports, document: { createElement: () => new Element() }, require: (path) => path === "./task-statuses.ts" ? taskStatuses : {} });
 
 const root = new Element();
 const objects = [];
@@ -98,6 +95,7 @@ add("Open invoice", "financial_entry", { status: "pending", due: offsetDate(-10)
 add("Time log", "time_entry", { date: offsetDate(-10), targetDate: offsetDate(-10) });
 add("Dated note", "note", { due: offsetDate(-10) });
 add("Finished task", "task", { status: " DONE ", due: offsetDate(-10) });
+add("Merged task", "task", { status: " Merged " });
 add("Shipped release", "release", { status: "released", targetDate: offsetDate(-10) });
 
 exports.mountWorkspaceDashboard({
@@ -179,4 +177,4 @@ assert.deepEqual(creates.map(({ type, title, parentId }) => [type, title, parent
 ]);
 assert.deepEqual(opened, ["project"]);
 
-console.log(`workspace-dashboard check ok (${closed.size} closed statuses, ${options.length} schema options)`);
+console.log(`workspace-dashboard check ok (${options.length} schema options)`);

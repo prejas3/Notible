@@ -78,6 +78,8 @@ assert.ok(ui.includes("context.data.objects.create") || ui.includes("createPlann
 
 // Gantt parity (2026-09-03): a bar can be moved AND resized from either edge.
 const dashboard = readFileSync(new URL("../plugins/builtin/project-dashboard-ui.tsx", import.meta.url), "utf8");
+assert.match(dashboard, /const isDone = isClosedStatus\(statusKey\)/);
+assert.match(dashboard, /dueFilter === "overdue" && \(isClosedStatus\(props\.status\) \|\|/);
 for (const marker of ["pd-gantt-resize-start", "pd-gantt-resize-end", 'beginBarEdit(event, item, range, "start")', 'beginBarEdit(event, item, range, "end")']) {
   assert.ok(dashboard.includes(marker), `project-dashboard-ui Gantt must support edge-resize: missing ${marker}`);
 }

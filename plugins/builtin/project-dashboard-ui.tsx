@@ -3,7 +3,7 @@ import type { CSSProperties, DragEvent as ReactDragEvent, PointerEvent as ReactP
 import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import type { PluginContext, PluginObject, PluginType } from "../../packages/plugin-api/src/index.ts";
 import { ViewContent, dateLabel, selectOptions } from "./views-ui.tsx";
-import { shownStatuses } from "./task-statuses.ts";
+import { isClosedStatus, shownStatuses } from "./task-statuses.ts";
 import { CalendarMonthView } from "./CalendarMonthView.tsx";
 import { financeSummary, financeCsv, financeRows, financeImportRow, formatFinanceAmount, FINANCE_HEADERS, xlsxBytes, bytesToBase64, type FinanceSummary, type FinanceAlert } from "./finance.ts";
 import { parseDelimited } from "./views.ts";
@@ -553,7 +553,7 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
         const width = Math.max(pct(shown.end) - left, 1.2);
         const status = textPropOf(item, "status");
         const statusKey = status.toLowerCase();
-        const isDone = statusKey.includes("done");
+        const isDone = isClosedStatus(statusKey);
         const isInProgress = statusKey.includes("progress") || statusKey.includes("doing");
         const isBlocked = statusKey.includes("blocked") || statusKey.includes("waiting");
         const isReview = /^(?:in[ -])?review$/u.test(statusKey);
@@ -858,7 +858,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
         if (!due) return false;
         const today = new Date(); today.setHours(0, 0, 0, 0);
         const dueDate = new Date(`${due.slice(0, 10)}T00:00:00`);
-        if (dueFilter === "overdue" && !(dueDate < today)) return false;
+        if (dueFilter === "overdue" && (isClosedStatus(props.status) || !(dueDate < today))) return false;
         if (dueFilter === "today" && dueDate.getTime() !== today.getTime()) return false;
         if (dueFilter === "this_week") {
           const weekStart = new Date(today); weekStart.setDate(today.getDate() - ((today.getDay() + 6) % 7));

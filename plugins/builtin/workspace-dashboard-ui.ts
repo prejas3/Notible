@@ -1,7 +1,7 @@
 import type { PluginObject, ViewMount } from "../../packages/plugin-api/src/index.ts";
 import "./surface.css";
 import "./workspace-dashboard-ui.css";
-import { NEW_PROJECT_PROPS } from "./task-statuses.ts";
+import { isClosedStatus, NEW_PROJECT_PROPS } from "./task-statuses.ts";
 
 /**
  * The workspace dashboard, written against the **public** plugin contract.
@@ -25,17 +25,6 @@ const CONTAINER_TYPES = new Set(["project", "folder", "space", "whiteboard"]);
 /** Titles Sync ("(conflict copy — device, date)") and Teams ("(conflict copy,
  * name)") give the losing version. No `$` anchor: Sync may truncate the title. */
 export const isConflictCopy = (title: string | null | undefined) => /\(conflict copy\b/.test(title ?? "");
-/**
- * When an item stops being counted as "po terminie": the moment its status
- * reads as closed. The old list was hand-written and had drifted away from the
- * statuses the type schemas actually offer (`work-models.ts` ships "closed",
- * `ai.ts` also counts "resolved"), so a task closed as "closed" stayed overdue
- * for ever. Compared normalised, because a status is user-editable text.
- */
-const DONE_STATUSES = new Set([
-  "done", "completed", "complete", "closed", "resolved", "cancelled", "canceled", "archived", "released",
-]);
-
 function normalizeStatus(value: string): string {
   return value.trim().toLowerCase().replace(/[\s_]+/g, "-");
 }
@@ -62,11 +51,6 @@ function dueOf(object: PluginObject): number | null {
     if (Number.isFinite(time)) return time;
   }
   return null;
-}
-
-function isDone(object: PluginObject): boolean {
-  const status = propsOf(object).status;
-  return typeof status === "string" && DONE_STATUSES.has(normalizeStatus(status));
 }
 
 function dayDiff(time: number, today: number): number {
@@ -264,7 +248,7 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
     // What a row needs to be worth reading: which project it belongs to, how
     // urgent it is, and where it stands. The old view showed a bare title and
     // a date, which is why it read as a report rather than a place to start.
-    const open = leaves.filter((object) => WORK_TYPES.has(object.type) && !isDone(object))
+    const open = leaves.filter((object) => WORK_TYPES.has(object.type) && !isClosedStatus(propsOf(object).status))
       .map((object) => ({ object, due: dueOf(object) }));
     const dated = open
       .filter((entry): entry is { object: PluginObject; due: number } => entry.due !== null)

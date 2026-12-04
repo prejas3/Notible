@@ -1,8 +1,15 @@
 // R4 T2 (repair plan D2): which task statuses a project shows.
 //   node --experimental-strip-types scripts/task-statuses-check.mjs
 import assert from "node:assert/strict";
-import { emptyStatusColumns, NEW_PROJECT_PROPS, SIMPLE_TASK_STATUSES, shownStatuses, statusChoices, visibleKanbanColumns } from "../plugins/builtin/task-statuses.ts";
+import { emptyStatusColumns, isClosedStatus, NEW_PROJECT_PROPS, SIMPLE_TASK_STATUSES, shownStatuses, statusChoices, visibleKanbanColumns } from "../plugins/builtin/task-statuses.ts";
 import { WORK_MODEL_DEFINITIONS } from "../plugins/builtin/work-models.ts";
+
+for (const status of ["done", "completed", "complete", "closed", "resolved", "cancelled", "canceled", "archived", "released", "merged"]) {
+  assert.equal(isClosedStatus(`  ${status.toUpperCase()}  `), true, status);
+}
+for (const status of ["review", "in review", "in progress", "undone", "", undefined, ["done"]]) {
+  assert.equal(isClosedStatus(status), false, String(status));
+}
 
 const all = WORK_MODEL_DEFINITIONS.find((model) => model.name === "task").fields.status.options;
 assert.equal(all.length, 11, "the Task type keeps all 11 statuses (no data change)");

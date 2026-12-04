@@ -49,6 +49,13 @@ assert.equal(pluginAutomationMatches(parsed, target, "manual"), true);
 assert.ok(pluginAutomationExecutionKey(parsed, target, "manual").startsWith("rule-status:automation-"));
 assert.equal(pluginAutomationMatches(parsed, target, "record_created"), false);
 assert.equal(parsed.actions.length, 1);
+const overdueRule = { ...rule, conditions: { kind: "group", combinator: "and", children: [{ kind: "condition", field: "due", operator: "overdue" }] } };
+const dateRule = { ...rule, trigger: { type: "date_reached", field: "due" }, conditions: undefined };
+for (const [status, expected] of [["in review", true], [" Merged ", false], ["Canceled", false]]) {
+  const record = { ...target, props: JSON.stringify({ status, due: "2000-01-01" }) };
+  assert.equal(pluginAutomationMatches(overdueRule, record, "manual"), expected, status);
+  assert.equal(pluginAutomationMatches(dateRule, record, "date_reached"), expected, status);
+}
 // Since 0.55.0 automations live on the project as a tab, not as a panel in
 // Settings that first asks which project you meant. The lazy plugin-owned
 // surface is still the thing being asserted — only where it mounts changed.

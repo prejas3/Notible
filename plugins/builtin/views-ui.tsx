@@ -24,7 +24,7 @@ import {
   type ViewLayout,
 } from "./views.ts";
 import { tagColor } from "./PropertiesEditor.tsx";
-import { emptyStatusColumns, isSimpleStatusSet, shownStatuses, statusChoices, visibleKanbanColumns } from "./task-statuses.ts";
+import { emptyStatusColumns, isClosedStatus, isSimpleStatusSet, shownStatuses, statusChoices, visibleKanbanColumns } from "./task-statuses.ts";
 import { appLocale } from "./app-locale.ts";
 import { PluginI18nProvider, tr, useT, type Translate } from "./i18n.tsx";
 import { Select, DatePicker, formatDate } from "../../src/core/ui/index.ts";
@@ -580,8 +580,7 @@ function CsvImportPanel({ containerId, types, context, onClose, onImported }: {
 /** Shared field vocabulary — the same status / priority / due / tags line
  * every layout draws, so a record reads the same in List, Gallery, Kanban and
  * the calendar's expanded day. Renders nothing when the record has none set. */
-const FINISHED = new Set(["done", "closed", "resolved", "completed", "released"]);
-const isFinished = (object: PluginObject) => FINISHED.has(textProp(object, "status").toLowerCase());
+const isFinished = (object: PluginObject) => isClosedStatus(textProp(object, "status"));
 /** "None" is the absence of a priority, not a priority: no chip for it (T4). */
 const hasPriority = (value: string) => Boolean(value) && value.toLowerCase() !== "none";
 

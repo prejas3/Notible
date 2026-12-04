@@ -54,6 +54,7 @@ for (const id of domainIds) {
 const ui = readFileSync(new URL("../plugins/builtin/domain-plugin-ui.tsx", import.meta.url), "utf8");
 for (const id of domainIds.filter((candidate) => candidate !== "notible.views")) assert.ok(ui.includes(id), `Missing dedicated UI branch: ${id}`);
 const viewsUi = readFileSync(new URL("../plugins/builtin/views-ui.tsx", import.meta.url), "utf8");
+assert.match(viewsUi, /isFinished = .*=> isClosedStatus\(textProp\(object, "status"\)\)/);
 assert.ok(viewsUi.length > 200, "Views plugin surface must contain a real renderer");
 
 // Whiteboard parity (2026-09-03): shape/section/image/table node kinds +
