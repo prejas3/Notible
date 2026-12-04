@@ -801,10 +801,8 @@ pub fn list_audit(conn: &Connection, limit: u32) -> rusqlite::Result<Vec<AuditEn
 // call it, but cannot click the OS dialog.
 
 #[tauri::command]
-pub fn mcp_cleanup_heartbeat(state: tauri::State<crate::AppState>, session: tauri::State<McpCleanupState>, favourite_id: Option<String>) -> Result<Vec<crate::mcp_writes::WriteEvent>, String> {
-    let conn = crate::locked(&state.conn);
-    heartbeat(&conn, &session.current(), favourite_id.as_deref()).map_err(crate::err_to_string)?;
-    crate::mcp_writes::drain(&conn, now()).map_err(crate::err_to_string)
+pub fn mcp_cleanup_heartbeat(state: tauri::State<crate::AppState>, session: tauri::State<McpCleanupState>, favourite_id: Option<String>) -> Result<(), String> {
+    heartbeat(&crate::locked(&state.conn), &session.current(), favourite_id.as_deref()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

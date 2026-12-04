@@ -1317,19 +1317,6 @@ const MIGRATIONS: &[Migration] = &[
         DELETE FROM content_index_sources WHERE object_id = NEW.id;
     END;
     "#),
-    // 036 - device-local MCP requests and workflow status aliases.
-    Migration::Sql(r#"
-    CREATE TABLE IF NOT EXISTS mcp_write_requests (
-        id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL,
-        request TEXT NOT NULL, response TEXT
-    );
-    UPDATE types SET schema = json_insert(schema, '$.fields.status.options[#]', 'review')
-      WHERE name = 'task' AND json_valid(schema)
-        AND NOT EXISTS (SELECT 1 FROM json_each(schema, '$.fields.status.options') WHERE lower(value) = 'review');
-    UPDATE types SET schema = json_insert(schema, '$.fields.status.options[#]', 'merged')
-      WHERE name = 'task' AND json_valid(schema)
-        AND NOT EXISTS (SELECT 1 FROM json_each(schema, '$.fields.status.options') WHERE lower(value) = 'merged');
-    "#),
 ];
 
 /// Migration 029, idempotent (see its entry in MIGRATIONS).
@@ -2185,31 +2172,7 @@ pub fn update_object_as(
     source: HistorySource,
 ) -> std::result::Result<Object, UpdateError> {
     conn.execute_batch("BEGIN IMMEDIATE")?;
-    let result = update_object_in_transaction(conn, id, title, content, props, expected_updated_at, writer, source);
-    match result {
-        Ok(value) => {
-            conn.execute_batch("COMMIT")?;
-            Ok(value)
-        }
-        Err(error) => {
-            let _ = conn.execute_batch("ROLLBACK");
-            Err(error)
-        }
-    }
-}
-
-/// Shared mutation path for local updates and an already-transactional MCP request.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn update_object_in_transaction(
-    conn: &Connection,
-    id: &str,
-    title: Option<&str>,
-    content: Option<&str>,
-    props: Option<&str>,
-    expected_updated_at: Option<i64>,
-    writer: Option<&str>,
-    source: HistorySource,
-) -> std::result::Result<Object, UpdateError> {
+    let result = (|| -> std::result::Result<Object, UpdateError> {
         let previous = get_object(conn, id)?.ok_or(UpdateError::NotFound)?;
         // Monotonic: a local write is always newer than the version it
         // replaces, even when that version came from a peer whose clock runs
@@ -2251,6 +2214,17 @@ pub(crate) fn update_object_in_transaction(
         spawn_next_recurrence(conn, &previous, &updated)?;
         rollover_completed_cycle(conn, &previous, &updated)?;
         Ok(updated)
+    })();
+    match result {
+        Ok(value) => {
+            conn.execute_batch("COMMIT")?;
+            Ok(value)
+        }
+        Err(error) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(error)
+        }
+    }
 }
 
 /// Change an object's `type` in place, keeping its title/content/props/relations.
@@ -2289,11 +2263,7 @@ pub fn set_object_type(
                 let new_field = new_schema["fields"].get(key);
                 if key == "status" {
                     return new_field.is_some_and(|field| {
-                        field["options"].as_array().is_none_or(|options| {
-                            value.as_str().is_some_and(|status| options.iter().any(|option| {
-                                option.as_str().is_some_and(|option| option.eq_ignore_ascii_case(status.trim()))
-                            }))
-                        })
+                        field["options"].as_array().is_none_or(|options| options.contains(value))
                     });
                 }
                 new_field.is_some() || old_schema["fields"].get(key).is_none()

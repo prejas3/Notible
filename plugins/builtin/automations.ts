@@ -661,10 +661,10 @@ function automationsOnActivate(context: PluginContext): void {
     await runContainerAutomations(context, object.parent_id, "record_created", object);
   }));
 
-  context.events.on<{ id: string; type: string; previousProps?: string }>("object.updated", ({ id, previousProps }) => background(async () => {
+  context.events.on<{ id: string; type: string }>("object.updated", ({ id }) => background(async () => {
     const object = await context.data.objects.get(id);
     if (!object) return;
-    const previousRaw = previousProps ?? propsCache.get(id);
+    const previousRaw = propsCache.get(id);
     propsCache.set(id, object.props);
     if (!previousRaw || !object.parent_id) return;
     const previous = readProps(previousRaw);

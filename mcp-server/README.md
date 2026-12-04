@@ -63,7 +63,7 @@ paths, edits and parents:
   made earlier or by hand) and `undo_mcp_update` refuse it, and an item whose
   properties cannot be read is treated as protected. Archived items are not
   editable either.
-- `create_object` refuses a protected, archived or trashed parent container with
+- `create_object` refuses a protected, archived or trashed parent project with
   the same message as a missing one.
 
 In Hive the server is defined in `../.hive/mcp/notible.json` (using the bundled
@@ -77,19 +77,12 @@ In Hive the server is defined in `../.hive/mcp/notible.json` (using the bundled
 
 Read: `search_notes`, `list_notes`, `get_note`, `list_types`, `list_changes`.
 
-Notible must be open to apply writes. The MCP server queues each request for
-the app's backend, which handles history, recurring work, and automation
-events. Reads and update previews also work while Notible is closed.
+Controlled writes:
 
 - `propose_object_update` prepares a `before/after` preview without writing;
 - `apply_object_update` applies an unexpired proposal and returns a `historyId`;
 - `undo_mcp_update` restores the previous version, as long as the object has not changed since;
-- `create_object` creates a task, issue or note after the `CREATE` confirmation,
-  optionally under a project, folder, or space.
-
-Status writes are checked against the object's type. Select statuses match
-case-insensitively. Task statuses include `review` (also `in review`) and
-`merged`. Invalid values list the allowed statuses for the type.
+- `create_object` creates a task, issue or note after the `CREATE` confirmation.
 
 Cleanup (move to Trash, approved by the user in Notible):
 

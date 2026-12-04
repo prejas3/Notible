@@ -11,7 +11,7 @@ export interface WorkModelDefinition {
 
 export const WORK_MODEL_DEFINITIONS: WorkModelDefinition[] = [
   { name: "task", icon: "✅", color: "#3b82f6", fields: {
-    status: { type: "select", options: ["triage", "backlog", "todo", "open", "assigned", "in-progress", "pending", "waiting", "blocked", "done", "closed", "review", "merged"] },
+    status: { type: "select", options: ["triage", "backlog", "todo", "open", "assigned", "in-progress", "pending", "waiting", "blocked", "done", "closed"] },
     priority: { type: "select", options: ["none", "low", "medium", "high", "urgent"] }, due: { type: "date" }, startDate: { type: "date" }, reportedDate: { type: "date" }, reminder: { type: "date" }, recurrence: { type: "select", options: ["none", "daily", "weekly", "monthly"] }, assignee: { type: "text" }, reporter: { type: "text" }, team: { type: "text" }, estimate: { type: "number" }, milestoneId: { type: "text" }, cycleId: { type: "text" }, releaseId: { type: "text" }, deps: { type: "deps" },
   } },
   { name: "issue", icon: "🐞", color: "#b85c5c", fields: {

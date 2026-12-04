@@ -2,10 +2,10 @@ import type { PluginType } from "../../packages/plugin-api/src/index.ts";
 
 /**
  * Which task statuses a project shows (repair plan D2, 01.10). The Task type
- * keeps all schema statuses; a project created from 0.93.3 on
+ * keeps all 11 statuses and no data changes; a project created from 0.93.3 on
  * is marked `statusSet: "simple"` and shows four of them. "All statuses" in
  * the view's ⋯ menu switches a project back to the full set. Projects made
- * before have no mark and keep showing the full set.
+ * before have no mark and keep showing all 11.
  */
 export const SIMPLE_TASK_STATUSES = ["todo", "in-progress", "blocked", "done"];
 

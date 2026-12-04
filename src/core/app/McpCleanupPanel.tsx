@@ -61,11 +61,7 @@ export function useMcpCleanupHeartbeat(favouriteId: string | null, onNew: () => 
     let stopped = false;
     const tick = async () => {
       try {
-        const writes = await invoke<Array<{ id: string; type: string; event: string; previousProps?: string }>>("mcp_cleanup_heartbeat", { favouriteId });
-        for (const { event, ...payload } of writes ?? []) {
-          window.dispatchEvent(new CustomEvent("notible:object-event", { detail: { event, payload } }));
-        }
-        if (writes?.length) window.dispatchEvent(new CustomEvent(CHANGED_EVENT));
+        await invoke("mcp_cleanup_heartbeat", { favouriteId });
         const requests = await listCleanupRequests();
         if (stopped) return;
         setPending(requests.length);
