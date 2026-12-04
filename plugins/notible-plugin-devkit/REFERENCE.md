@@ -245,7 +245,10 @@ interface ContentIndexQuery {
   kind?: "heading" | "tag" | "link" | "task";
   value?: string;      // dopasowanie dokładne, bez rozróżniania wielkości liter
   objectId?: string;
+  objectIds?: string[];
+  checked?: boolean;
   limit?: number;      // domyślnie 500, maksymalnie 5000
+  offset?: number;
 }
 ```
 

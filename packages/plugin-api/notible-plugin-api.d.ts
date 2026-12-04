@@ -720,7 +720,13 @@ export interface ContentIndexQuery {
   /** Exact, case-insensitive match on the entry value. */
   value?: string;
   objectId?: string;
+  /** Scope to these object IDs. An empty array matches nothing. */
+  objectIds?: string[];
+  /** Require a checked or unchecked task. */
+  checked?: boolean;
   limit?: number;
+  /** Skip this many entries in object ID and document order. */
+  offset?: number;
 }
 
 /**

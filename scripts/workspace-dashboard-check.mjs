@@ -98,16 +98,29 @@ add("Dated note", "note", { due: offsetDate(-10) });
 add("Finished task", "task", { status: " DONE ", due: offsetDate(-10) });
 add("Merged task", "task", { status: " Merged " });
 add("Shipped release", "release", { status: "released", targetDate: offsetDate(-10) });
+const checkboxRows = [
+  ...Array.from({ length: 12 }, (_, line) => ({ object_id: "Root note", kind: "task", checked: false, value: `Checkbox ${line}`, line })),
+  { object_id: "Root note", kind: "task", checked: true, value: "Checked" },
+  { object_id: "Merged task", kind: "task", checked: false, value: "Closed source" },
+  { object_id: "Other workspace", kind: "task", checked: false, value: "Other workspace" },
+];
+const stored = new Map([["wd-ignored:workspace", ["Undated 0"]]]);
 
 exports.mountWorkspaceDashboard({
   container: root,
   containerId: "workspace",
   plugin: {
     i18n: { t: (key, values = {}) => key.replace(/\{(\w+)\}/g, (_, name) => values[name]) },
-    storage: { get: () => ["Undated 0"] },
+    storage: { get: (key) => stored.get(key), set: (key, value) => stored.set(key, value) },
     data: {
       objects: { query: async ({ parentId }) => objects.filter((object) => object.parent_id === parentId) },
-      index: { query: async () => [] },
+      index: { query: async ({ kind, checked, objectIds }) => {
+        assert.equal(kind, "task");
+        assert.equal(checked, false);
+        assert.equal(objectIds.includes("Merged task"), false);
+        assert.equal(objectIds.includes("Other workspace"), false);
+        return checkboxRows.filter((item) => item.checked === checked && objectIds.includes(item.object_id));
+      } },
     },
     events: { on: () => ({ dispose() {} }) },
   },
@@ -136,6 +149,18 @@ assert.doesNotMatch(root.withClass("wd-column-main")[0].text, /invoice|Time log|
 assert.match(attention("Recently opened").text, /Paid invoice/);
 assert.match(attention("Recently opened").text, /Time log/);
 assert.match(root.withClass("wd-project")[0].text, /Open items with deadlines: 17 Earliest deadline: 2 days ago/);
+const checkboxes = () => attention("Unfinished in notes");
+assert.equal(checkboxes().withClass("wd-section-count")[0].text, "12");
+assert.equal(checkboxes().withClass("wd-row").length, 10);
+checkboxes().withClass("wd-ignore").find((button) => button.text === "Show all").listeners.click();
+assert.equal(checkboxes().withClass("wd-row").length, 12);
+checkboxes().withClass("wd-ignore").find((button) => button.text === "Ignore").listeners.click();
+await new Promise(setImmediate);
+assert.deepEqual(Array.from(stored.get("wd-ignored-checklists:workspace")), ["Root note"]);
+assert.equal(checkboxes().withClass("wd-section-count")[0].text, "0");
+checkboxes().withClass("wd-ignore").find((button) => button.text === "Restore ignored (1)").listeners.click();
+await new Promise(setImmediate);
+assert.equal(checkboxes().withClass("wd-row").length, 12);
 
 const emptyRoot = new Element();
 const creates = [];

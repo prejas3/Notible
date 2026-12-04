@@ -306,14 +306,16 @@ interface ContentIndexQuery {
   kind?: "heading" | "tag" | "link" | "task";
   value?: string;      // exact match, case-insensitive
   objectId?: string;
+  objectIds?: string[]; // restrict to these source IDs
+  checked?: boolean;   // filter by checkbox state
   limit?: number;      // default 500, maximum 5000
+  offset?: number;     // results are ordered by source ID and document order
 }
 ```
 
 ```js
-// Every open task in the workspace.
-const tasks = await context.data.index.query({ kind: "task", limit: 1000 });
-const open = tasks.filter((t) => !t.checked);
+// First page of open checkboxes in the selected sources.
+const open = await context.data.index.query({ kind: "task", checked: false, objectIds: selectedIds });
 
 // In how many notes does #project appear?
 const hits = await context.data.index.query({ kind: "tag", value: "project" });

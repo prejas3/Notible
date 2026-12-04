@@ -839,22 +839,30 @@ fn grant_plugin_trust(
 /// caller, so this cannot be used to wave through a package that does have an
 /// entry.
 /// Read the content index: headings, tags, wiki links and task items found
-/// inside note bodies. Computed on demand, so it can never be stale.
+/// inside note bodies. Content changes invalidate cached entries in SQLite.
 #[tauri::command]
 fn query_content_index(
     state: tauri::State<AppState>,
     kind: Option<String>,
     value: Option<String>,
     object_id: Option<String>,
+    object_ids: Option<Vec<String>>,
+    checked: Option<bool>,
     limit: Option<u32>,
+    offset: Option<u32>,
 ) -> Result<Vec<db::ContentIndexEntry>, String> {
     let conn = state.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     db::query_content_index(
         &conn,
-        kind.as_deref(),
-        value.as_deref(),
-        object_id.as_deref(),
-        limit,
+        db::ContentIndexFilter {
+            kind: kind.as_deref(),
+            value: value.as_deref(),
+            object_id: object_id.as_deref(),
+            object_ids: object_ids.as_deref(),
+            checked,
+            limit,
+            offset,
+        },
     )
     .map_err(err_to_string)
 }

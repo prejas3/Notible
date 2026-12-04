@@ -1294,6 +1294,29 @@ const MIGRATIONS: &[Migration] = &[
     Migration::Sql(crate::sync_conflicts::KEEP_PURGED_COPY_RECEIPTS),
     // 034 - local source-path keys keep shell imports idempotent across launches.
     Migration::Sql(crate::markdown_open::SCHEMA),
+    // 035 - lazily populated content index. SQL triggers cover external writes too.
+    Migration::Sql(r#"
+    CREATE TABLE IF NOT EXISTS content_index_sources (object_id TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS content_index_entries (
+        object_id TEXT NOT NULL, position INTEGER NOT NULL, kind TEXT NOT NULL,
+        value TEXT NOT NULL, folded_value TEXT NOT NULL, level INTEGER,
+        checked INTEGER, line INTEGER NOT NULL,
+        PRIMARY KEY (object_id, position)
+    ) WITHOUT ROWID;
+    CREATE TRIGGER IF NOT EXISTS content_index_update AFTER UPDATE OF content ON objects
+    WHEN OLD.content IS NOT NEW.content BEGIN
+        DELETE FROM content_index_entries WHERE object_id = NEW.id;
+        DELETE FROM content_index_sources WHERE object_id = NEW.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS content_index_delete AFTER DELETE ON objects BEGIN
+        DELETE FROM content_index_entries WHERE object_id = OLD.id;
+        DELETE FROM content_index_sources WHERE object_id = OLD.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS content_index_insert AFTER INSERT ON objects BEGIN
+        DELETE FROM content_index_entries WHERE object_id = NEW.id;
+        DELETE FROM content_index_sources WHERE object_id = NEW.id;
+    END;
+    "#),
 ];
 
 /// Migration 029, idempotent (see its entry in MIGRATIONS).
@@ -2049,58 +2072,64 @@ pub fn index_content(object_id: &str, content: &str) -> Vec<ContentIndexEntry> {
     entries
 }
 
-/// Query the content index.
-///
-/// ponytail: computed on demand by scanning object bodies rather than kept in
-/// a table with triggers. It therefore cannot go stale — including on the sync
-/// pull path, which writes objects from Rust and never touches the frontend —
-/// and it costs no migration. Materialise it behind the same triggers as
-/// `objects_fts` if a workspace ever grows large enough for the scan to show.
-pub fn query_content_index(
-    conn: &Connection,
-    kind: Option<&str>,
-    value: Option<&str>,
-    object_id: Option<&str>,
-    limit: Option<u32>,
-) -> Result<Vec<ContentIndexEntry>> {
-    let limit = limit.unwrap_or(500).min(5000) as usize;
-    let read = |row: &rusqlite::Row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?));
-    let mut rows: Vec<(String, String)> = Vec::new();
-    match object_id {
-        Some(id) => {
-            let mut stmt =
-                conn.prepare("SELECT id, content FROM objects WHERE id = ?1 AND trashed_at IS NULL")?;
-            for row in stmt.query_map(params![id], read)? {
-                rows.push(row?);
-            }
-        }
-        None => {
-            let mut stmt = conn.prepare("SELECT id, content FROM objects WHERE trashed_at IS NULL")?;
-            for row in stmt.query_map([], read)? {
-                rows.push(row?);
-            }
-        }
-    }
+#[derive(Default)]
+pub struct ContentIndexFilter<'a> {
+    pub kind: Option<&'a str>,
+    pub value: Option<&'a str>,
+    pub object_id: Option<&'a str>,
+    pub object_ids: Option<&'a [String]>,
+    pub checked: Option<bool>,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+}
 
-    let wanted_value = value.map(str::to_lowercase);
-    let mut found = Vec::new();
-    for (id, content) in rows {
-        for entry in index_content(&id, &content) {
-            if kind.is_some_and(|k| k != entry.kind) {
-                continue;
+/// CCS/1 RULE: Index only uncached sources in scope; filter before pagination.
+pub fn query_content_index(conn: &Connection, filter: ContentIndexFilter<'_>) -> Result<Vec<ContentIndexEntry>> {
+    let limit = filter.limit.unwrap_or(500).min(5000);
+    if limit == 0 || filter.object_ids.is_some_and(|ids| ids.is_empty()) {
+        return Ok(Vec::new());
+    }
+    let scope = "o.trashed_at IS NULL AND (?1 IS NULL OR o.id = ?1)
+        AND (?2 IS NULL OR o.id IN (SELECT value FROM json_each(?2)))";
+    let ids = filter.object_ids.map(|ids| serde_json::json!(ids).to_string());
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    {
+        let mut sources = tx.prepare(&format!(
+            "SELECT o.id, o.content FROM objects o WHERE {scope}
+            AND NOT EXISTS (SELECT 1 FROM content_index_sources WHERE object_id = o.id)"
+        ))?;
+        let mut save_source = tx.prepare("INSERT INTO content_index_sources (object_id) VALUES (?1)")?;
+        let mut save_entry = tx.prepare(
+            "INSERT INTO content_index_entries (object_id, position, kind, value, folded_value, level, checked, line)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )?;
+        let mut rows = sources.query(params![filter.object_id, ids])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let content: String = row.get(1)?;
+            for (position, entry) in index_content(&id, &content).into_iter().enumerate() {
+                save_entry.execute(params![id, position as i64, entry.kind, entry.value,
+                    entry.value.to_lowercase(), entry.level, entry.checked, entry.line])?;
             }
-            if wanted_value
-                .as_ref()
-                .is_some_and(|v| entry.value.to_lowercase() != *v)
-            {
-                continue;
-            }
-            found.push(entry);
-            if found.len() >= limit {
-                return Ok(found);
-            }
+            save_source.execute([id])?;
         }
     }
+    let found = {
+        let mut stmt = tx.prepare(&format!(
+            "SELECT e.object_id, e.kind, e.value, e.level, e.checked, e.line
+             FROM content_index_entries e JOIN objects o ON o.id = e.object_id WHERE {scope}
+             AND (?3 IS NULL OR e.kind = ?3) AND (?4 IS NULL OR e.folded_value = ?4)
+             AND (?5 IS NULL OR e.checked = ?5)
+             ORDER BY e.object_id, e.position LIMIT ?6 OFFSET ?7"
+        ))?;
+        let rows = stmt.query_map(params![filter.object_id, ids, filter.kind,
+            filter.value.map(str::to_lowercase), filter.checked, limit, filter.offset.unwrap_or(0)], |row| {
+            Ok(ContentIndexEntry { object_id: row.get(0)?, kind: row.get(1)?, value: row.get(2)?,
+                level: row.get(3)?, checked: row.get(4)?, line: row.get(5)? })
+        })?;
+        rows.collect::<Result<Vec<_>>>()?
+    };
+    tx.commit()?;
     Ok(found)
 }
 
@@ -4930,6 +4959,27 @@ mod tests {
         let headings: Vec<_> = index_content("obj", &content).into_iter().filter(|e| e.kind == "heading").collect();
         assert_eq!(headings.len(), 1);
         assert_eq!(headings[0].level, Some(1));
+    }
+
+    #[test]
+    fn content_index_filters_before_pagination_and_refreshes_after_writes() {
+        let conn = open_in_memory().unwrap();
+        let elsewhere = format!("{}- [ ] Outside\n", "- [x] Checked\n".repeat(550));
+        create_object(&conn, "note", "Elsewhere", Some(&elsewhere), None, None).unwrap();
+        let scoped = format!("{}- [ ] First\n- [ ] Second", "- [x] Checked\n".repeat(550));
+        let note = create_object(&conn, "note", "Scoped", Some(&scoped), None, None).unwrap();
+        query_content_index(&conn, ContentIndexFilter::default()).unwrap();
+        let ids = [note.id.clone()];
+        let filter = |offset| ContentIndexFilter {
+            kind: Some("task"), object_ids: Some(&ids), checked: Some(false),
+            limit: Some(1), offset: Some(offset), ..Default::default()
+        };
+        assert_eq!(query_content_index(&conn, filter(0)).unwrap()[0].value, "First");
+        assert_eq!(query_content_index(&conn, filter(1)).unwrap()[0].value, "Second");
+        assert!(query_content_index(&conn, filter(2)).unwrap().is_empty());
+        conn.execute("UPDATE objects SET content = ?2 WHERE id = ?1", params![note.id, "- [x] First\n- [ ] Updated"]).unwrap();
+        assert_eq!(query_content_index(&conn, filter(0)).unwrap()[0].value, "Updated");
+        assert!(query_content_index(&conn, filter(1)).unwrap().is_empty());
     }
 
     #[test]

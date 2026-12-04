@@ -335,9 +335,10 @@ export async function devInvoke<T>(cmd: string, args: Record<string, unknown> = 
       // note bodies; duplicating that parser here would mean two of them and
       // one would rot. This returns enough for the harness to render the
       // sections that read it.
-      const query = (args ?? {}) as { kind?: string; value?: string; objectId?: string };
+      const query = (args ?? {}) as { kind?: string; value?: string; objectId?: string; objectIds?: string[]; checked?: boolean; limit?: number; offset?: number };
       const found = store.objects.flatMap((object) => {
         if (query.objectId && object.id !== query.objectId) return [];
+        if (query.objectIds && !query.objectIds.includes(object.id)) return [];
         const doc = object.content && object.content.startsWith("{") ? object.content : "";
         if (!doc) return [];
         const entries: Array<Record<string, unknown>> = [];
@@ -349,7 +350,13 @@ export async function devInvoke<T>(cmd: string, args: Record<string, unknown> = 
         }
         return entries;
       });
-      return found.filter((entry) => !query.kind || entry.kind === query.kind) as T;
+      const offset = query.offset ?? 0;
+      return found.filter((entry) =>
+        (!query.kind || entry.kind === query.kind) &&
+        (query.checked === undefined || entry.checked === query.checked) &&
+        (query.value === undefined || String(entry.value).toLowerCase() === query.value.toLowerCase()),
+      ).sort((a, b) => String(a.object_id).localeCompare(String(b.object_id)))
+        .slice(offset, offset + Math.min(query.limit ?? 500, 5000)) as T;
     }
     default:
       console.warn(`[dev-mock-invoke] unhandled command: ${cmd}`, args);

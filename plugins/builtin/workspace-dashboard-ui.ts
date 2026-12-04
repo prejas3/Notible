@@ -1,4 +1,4 @@
-import type { PluginObject, ViewMount } from "../../packages/plugin-api/src/index.ts";
+import type { ContentIndexEntry, PluginObject, ViewMount } from "../../packages/plugin-api/src/index.ts";
 import "./surface.css";
 import "./workspace-dashboard-ui.css";
 import { defaultStatus, isClosedStatus, NEW_PROJECT_PROPS } from "./task-statuses.ts";
@@ -192,6 +192,8 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
   container.append(root);
 
   let disposed = false;
+  let renderRevision = 0;
+  let showAllCheckboxes = false;
   let controls: Array<{ dispose(): void }> = [];
   function disposeControls() {
     for (const control of controls) control.dispose();
@@ -223,6 +225,7 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
   }
 
   async function render() {
+    const revision = ++renderRevision;
     if (!containerId) {
       body.replaceChildren(el("p", t("This view needs a workspace."), "wd-empty"));
       return;
@@ -232,7 +235,7 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
     // skips them (Hive #1, 03.10). ponytail: matched by title, the only marker
     // existing copies carry; a props flag would need all three sync plugins.
     const everything = (await descendantsOf(containerId)).filter((object) => !isConflictCopy(object.title));
-    if (disposed) return;
+    if (disposed || revision !== renderRevision) return;
 
     const today = new Date().setHours(0, 0, 0, 0);
     const leaves = everything.filter((object) => !CONTAINER_TYPES.has(object.type));
@@ -432,17 +435,60 @@ export const mountWorkspaceDashboard: ViewMount = ({ container, plugin, containe
       side.append(projectSection);
     }
 
-    // Open checkboxes written inside note bodies are invisible to the object
-    // query, so they need the content index.
+    // CCS/1 RULE: Scope the index before pagination, including ignored and closed sources.
     try {
-      const tasks = await plugin.data.index.query({ kind: "task", limit: 500 });
-      if (disposed) return;
-      const known = new Set(everything.map((object) => object.id));
-      const openTasks = tasks.filter((task) => !task.checked && known.has(task.object_id));
-      if (openTasks.length > 0) {
+      const key = `wd-ignored-checklists:${containerId}`;
+      const ignoredSources = new Set(plugin.storage.get<string[]>(key) ?? []);
+      const objectIds = everything.filter((object) =>
+        !ignoredSources.has(object.id) && !isClosedStatus(propsOf(object).status),
+      ).map((object) => object.id);
+      const openTasks: ContentIndexEntry[] = [];
+      const limit = 5000;
+      while (objectIds.length > 0) {
+        const page = await plugin.data.index.query({ kind: "task", checked: false, objectIds, limit, offset: openTasks.length });
+        if (disposed || revision !== renderRevision) return;
+        openTasks.push(...page);
+        if (page.length < limit) break;
+      }
+      if (openTasks.length > 0 || ignoredSources.size > 0) {
         const inNotes = section(t("Unfinished in notes"), openTasks.length);
-        for (const task of openTasks.slice(0, 10)) {
-          inNotes.append(openRow(task.value, titleOf.get(task.object_id) || "notatka", () => void openObject(task.object_id)));
+        const list = el("div");
+        const toggle = el("button", undefined, "wd-ignore") as HTMLButtonElement;
+        toggle.type = "button";
+        function renderCheckboxes() {
+          list.replaceChildren();
+          const seen = new Set<string>();
+          for (const task of showAllCheckboxes ? openTasks : openTasks.slice(0, 10)) {
+            const id = task.object_id;
+            const wrap = el("div", undefined, "wd-row-wrap");
+            wrap.append(openRow(task.value, titleOf.get(id) || t("Untitled note"), () => void openObject(id)));
+            if (!seen.has(id)) {
+              seen.add(id);
+              const ignore = el("button", t("Ignore"), "wd-ignore") as HTMLButtonElement;
+              ignore.type = "button";
+              ignore.title = t("Hide checkboxes from this item");
+              ignore.addEventListener("click", () => {
+                plugin.storage.set(key, [...ignoredSources, id]);
+                void render();
+              });
+              wrap.append(ignore);
+            }
+            list.append(wrap);
+          }
+          toggle.textContent = t(showAllCheckboxes ? "Show less" : "Show all");
+          toggle.setAttribute("aria-expanded", String(showAllCheckboxes));
+        }
+        renderCheckboxes();
+        inNotes.append(list);
+        if (openTasks.length > 10) {
+          toggle.addEventListener("click", () => { showAllCheckboxes = !showAllCheckboxes; renderCheckboxes(); });
+          inNotes.append(toggle);
+        }
+        if (ignoredSources.size > 0) {
+          const restore = el("button", t("Restore ignored ({count})", { count: ignoredSources.size }), "wd-ignore") as HTMLButtonElement;
+          restore.type = "button";
+          restore.addEventListener("click", () => { plugin.storage.set(key, []); void render(); });
+          inNotes.append(restore);
         }
         side.append(inNotes);
       }
