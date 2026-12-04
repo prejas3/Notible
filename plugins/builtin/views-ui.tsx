@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { FileText, ListChecks, Bug, Folder, LayoutDashboard, BookText, BookCopy, BookMarked, PenLine, User, MapPin, Spline, GitBranch, CircleDashed, ChevronsUp, ChevronUp, Minus, ChevronDown, MoreHorizontal, SlidersHorizontal, X } from "lucide-react";
+import { FileText, ListChecks, Bug, Folder, LayoutDashboard, BookText, BookCopy, BookMarked, PenLine, User, MapPin, Spline, GitBranch, CircleDashed, ChevronsUp, ChevronUp, Minus, ChevronDown, MoreHorizontal, SlidersHorizontal, X, Check } from "lucide-react";
 import "./surface.css";
 import "./views-ui.css";
 import type {
@@ -776,30 +776,18 @@ export function ViewContent({
       window.removeEventListener("keydown", onKey, true);
     };
   }, [kanbanColMenu, objects, statusOptions, showEmptyKanbanColumns, layout]);
-  // Moving a wide Kanban sideways. The board has a fixed height and each
-  // column scrolls inside it (the natural-height board of
-  // 0.91.3 kept growing and pushed its scrollbar below the window), so the
-  // board's own scrollbar always sits in view. On top of it:
-  //   - horizontal wheel / trackpad swipe and Shift+wheel scroll the board;
-  //   - dragging the board's empty background pans it, for mice with neither.
-  // A callback ref (state), not useRef: the board element is replaced when the
-  // view changes, and a listener on the old one silently stops working.
+  // CCS/1 RULE: Rebind overflow controls and wheel/pan listeners when the board element changes.
   const [kanbanBoard, setKanbanBoard] = useState<HTMLDivElement | null>(null);
+  const [boardOverflow, setBoardOverflow] = useState(false);
   useEffect(() => {
     const board = kanbanBoard;
     if (!board) return;
-    // Fill the window below where the board starts (title, tabs and toolbar
-    // above it differ per page), so its sideways scrollbar is on screen. The
-    // CSS height is only the fallback until this runs.
-    const fit = () => {
-      let scroller: HTMLElement | null = board.parentElement;
-      while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
-      // Where the board's top is with the page scrolled back to the start.
-      const restingTop = board.getBoundingClientRect().top + (scroller?.scrollTop ?? 0);
-      board.style.height = `${Math.max(320, Math.round(window.innerHeight - restingTop - 24))}px`;
-    };
-    fit();
-    window.addEventListener("resize", fit);
+    const measure = () => setBoardOverflow(board.scrollWidth > board.clientWidth);
+    const resize = new ResizeObserver(measure);
+    const columns = new MutationObserver(measure);
+    resize.observe(board);
+    columns.observe(board, { childList: true });
+    measure();
     const onWheel = (event: WheelEvent) => {
       if (board.scrollWidth <= board.clientWidth) return;
       const sideways = Math.abs(event.deltaX) > Math.abs(event.deltaY);
@@ -830,7 +818,8 @@ export function ViewContent({
     board.addEventListener("pointerup", endPan);
     board.addEventListener("pointercancel", endPan);
     return () => {
-      window.removeEventListener("resize", fit);
+      resize.disconnect();
+      columns.disconnect();
       board.removeEventListener("wheel", onWheel);
       board.removeEventListener("pointerdown", onPointerDown);
       board.removeEventListener("pointermove", onPointerMove);
@@ -882,7 +871,12 @@ export function ViewContent({
   if (layout === "kanban") {
     const { columns, grouped } = groupByStatus(true);
     const visibleColumns = visibleKanbanColumns(columns, grouped, showEmptyKanbanColumns || dragId !== null);
-    return <><div className="plugin-view-kanban" ref={setKanbanBoard}>{visibleColumns.map((column) => {
+    return <>
+      {boardOverflow && <div className="plugin-view-kanban-scroll">
+        <button type="button" aria-label={t("Scroll board left")} onClick={() => kanbanBoard?.scrollBy({ left: -272 })}>←</button>
+        <button type="button" aria-label={t("Scroll board right")} onClick={() => kanbanBoard?.scrollBy({ left: 272 })}>→</button>
+      </div>}
+      <div className="plugin-view-kanban" ref={setKanbanBoard} role="region" aria-label={t("Board")} tabIndex={0}>{visibleColumns.map((column) => {
       const items = grouped.get(column) ?? [];
       const isDropTarget = dragId !== null && dropCol === column;
       const isCollapsed = collapsedKanbanCols.has(column);
@@ -916,6 +910,7 @@ export function ViewContent({
             <div className="plugin-view-kanban-card-head">
               <span className="plugin-view-type-icon"><TypeIcon type={object.type} iconName={typeIcons?.[object.type]} /></span>
               {titleOf(object, "plugin-view-kanban-card-title")}
+              {isFinished(object) && <Check size={15} className="plugin-view-complete-icon" role="img" aria-label={t("Done")} />}
             </div>
             {(hasPriority(priority) || due) && <div className="plugin-view-meta">
               {hasPriority(priority) && <span className={`plugin-view-meta-chip${priority.toLowerCase() === "urgent" || priority.toLowerCase() === "high" ? " is-priority" : ""}`}>{t(labelOf(priority))}</span>}
@@ -1037,7 +1032,7 @@ export function ViewContent({
         </div>
         {excerptOf(object) && <small className="plugin-view-excerpt">{excerptOf(object)}</small>}
       </div>
-      {status ? <span className="plugin-view-list-status-pill" style={{ background: `color-mix(in srgb, ${tagColor(status)} 16%, transparent)`, color: tagColor(status) }}><span className="plugin-view-status-dot" style={{ background: tagColor(status) }} aria-hidden="true" />{t(labelOf(status))}</span> : <span />}
+      {status ? <span className="plugin-view-list-status-pill" style={{ background: `color-mix(in srgb, ${tagColor(status)} 16%, transparent)` }}><span className="plugin-view-status-dot" style={{ background: tagColor(status) }} aria-hidden="true" />{t(labelOf(status))}</span> : <span />}
       {hasPriority(priority) ? <span className="plugin-view-list-priority"><PriorityIcon value={priority} />{t(labelOf(priority))}</span> : <span />}
       <span className="plugin-view-list-due">{due ? dateLabel(due) : ""}</span>
       <button type="button" className="plugin-view-list-row-menu" aria-label={t("Row actions")} onClick={(event) => { event.stopPropagation(); openCardMenu(object.id, event.clientX, event.clientY); }}>
