@@ -14,10 +14,12 @@ function scenario() {
   const data = {
     objects: {
       get: async (id) => objects.get(id) ?? null,
-      create: async (input) => { const object = { id: `object-${nextId++}`, type: input.type, title: input.title, content: input.content ?? "{}", props: input.props ?? "{}", created_at: 1, updated_at: 1, archived_at: null, trashed_at: null }; objects.set(object.id, object); return object; },
+      create: async (input) => { const object = { id: `object-${nextId++}`, type: input.type, title: input.title, content: input.content ?? "{}", props: input.props ?? "{}", parent_id: input.parentId ?? null, created_at: 1, updated_at: 1, archived_at: null, trashed_at: null }; objects.set(object.id, object); return object; },
       update: async (id, patch) => { const current = objects.get(id); const object = { ...current, ...patch, updated_at: current.updated_at + 1 }; objects.set(id, object); return object; },
       trash: async () => null,
-      query: async (query = {}) => [...objects.values()].filter((object) => !query.type || object.type === query.type).slice(0, query.limit ?? 5000),
+      query: async (query = {}) => [...objects.values()].filter((object) =>
+        (!query.type || object.type === query.type) && (!query.parentId || object.parent_id === query.parentId),
+      ).slice(0, query.limit ?? 5000),
     },
     relations: { list: async () => [], create: async () => ({ from_id: "a", to_id: "b", kind: "related" }), delete: async () => true },
     types: { list: async () => [], upsert: async (name, schema, icon = null, color = null) => ({ name, schema, icon, color }) },
@@ -70,6 +72,24 @@ const transfer = await run(importExportPlugin);
 await transfer.state.data.objects.create({ type: "note", title: "Export me", props: "{}" });
 assert.equal((await transfer.command.execute()).count, 1);
 assert.equal((await transfer.command.execute({ objects: [{ type: "note", title: "Imported", props: "{}" }] })).imported, 1);
+const transferData = transfer.state.data.objects;
+const source = await transferData.create({ type: "project", title: "Source" });
+const target = await transferData.create({ type: "project", title: "Target" });
+const unrelated = await transferData.create({ type: "note", title: "Shared title", parentId: source.id, content: "keep" });
+const importedNote = { id: "unknown-export-id", type: "note", title: unrelated.title, content: "first import" };
+const importedChild = { type: "note", title: "Child", parent_id: importedNote.id };
+const firstImport = await transfer.command.execute({ objects: [importedNote, importedChild], parentId: target.id });
+const [copy, child] = firstImport.objects;
+assert.notEqual(copy.id, unrelated.id);
+assert.equal(copy.parent_id, target.id);
+assert.equal(child.parent_id, copy.id);
+const repeated = await transfer.command.execute({ objects: [{ ...importedNote, content: "new content" }, importedChild], parentId: target.id });
+assert.equal(repeated.objects[0].id, copy.id);
+assert.equal(repeated.objects[0].content, "new content");
+assert.equal(repeated.objects[1].id, child.id);
+const rootImport = await transfer.command.execute({ objects: [importedNote] });
+assert.equal(rootImport.objects[0].parent_id, null);
+assert.deepEqual(await transferData.get(unrelated.id), unrelated);
 await transfer.host.disable(importExportPlugin.manifest.id);
 
 const themes = await run(themesPlugin);

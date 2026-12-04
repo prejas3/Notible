@@ -65,8 +65,8 @@ export function objectToMarkdown(object: PluginObject): string {
 
 /** Imports a previously exported object tree. `parentId` re-roots the
  * import under a different existing object (e.g. dropping an exported note
- * into another project); omitted, each object keeps its original
- * parent_id from the export. */
+ * into another project); omitted, the import starts at the workspace root.
+ * Descendants use the imported IDs of their parents. */
 export async function importPluginData(context: PluginContext, input?: unknown) {
   const value = input && typeof input === "object" ? input as { objects?: unknown; parentId?: unknown } : {};
   if (!Array.isArray(value.objects)) throw new Error("objects array is required");
@@ -82,7 +82,9 @@ export async function importPluginData(context: PluginContext, input?: unknown) 
     const originalParentId = typeof object.parent_id === "string" ? object.parent_id : undefined;
     const parentId = result.length === 0 ? reroot : (originalParentId && idMap.get(originalParentId)) ?? reroot;
     const existing = typeof object.id === "string" && object.id ? await context.data.objects.get(object.id) : null;
-    const matched = existing ?? (await context.data.objects.query({ type: object.type, limit: 5000 })).find((candidate2) => candidate2.title === object.title) ?? null;
+    // CCS/1 RULE: title fallback only among same-type siblings of the import target.
+    const matched = existing ?? (await context.data.objects.query({ parentId, type: object.type, limit: 5000 }))
+      .find((sibling) => sibling.title === object.title && (sibling.parent_id ?? undefined) === parentId);
     const created = matched
       ? await context.data.objects.update(matched.id, { title: object.title, content, props })
       : await context.data.objects.create({ type: object.type, title: object.title, content, props, parentId });
