@@ -111,6 +111,31 @@ await gated.getSnapshot("acme.gated")[0].commands[0].execute();
 assert.ok(true, "a call from the plugin's own command (hotkey, / menu) is allowed");
 assert.ok(Array.isArray(noUi.help.topics()), "help needs no permission");
 
+// API 1.30: only the calling plugin's gestures can open a supported external URL.
+const externallyOpened = [];
+const externalHost = new ExtensionHost(undefined, {
+  async openExternalUrl(pluginId, url) { externallyOpened.push([pluginId, url]); },
+});
+let opener;
+let withoutPermission;
+await externalHost.enable({
+  manifest: { id: "acme.external", name: "External", version: "1.0.0", apiVersion: EXTENSION_API_VERSION, permissions: ["workspace.ui"] },
+  onload(context) { opener = context.ui; },
+});
+await externalHost.enable({
+  manifest: { id: "acme.no-external", name: "No external access", version: "1.0.0", apiVersion: EXTENSION_API_VERSION },
+  onload(context) { withoutPermission = context.ui; },
+});
+await assert.rejects(opener.openExternalUrl("https://example.org"), /in this plugin/);
+externalHost.setUserGestureCheck((id) => id === "acme.external");
+await assert.rejects(withoutPermission.openExternalUrl("https://example.org"), /lacks permission workspace\.ui/);
+for (const url of ["javascript:alert(1)", "file:///local.txt", "tel:123", "/relative", "https://"]) {
+  await assert.rejects(opener.openExternalUrl(url), /absolute HTTP, HTTPS or mailto URL/);
+}
+await opener.openExternalUrl("https://example.org/a_(b)?one=1&two=2");
+await assert.rejects(opener.openExternalUrl("mailto:hello@example.org"), /called again too soon/);
+assert.deepEqual(externallyOpened, [["acme.external", "https://example.org/a_(b)?one=1&two=2"]]);
+
 // 4. The corner: a known slot, one occupant, the user's pick wins.
 assert.ok(UI_SLOTS.includes("workspace.corner"));
 const fakeSnapshot = (pluginId) => ({ pluginId, slots: { "workspace.corner": [{ id: "c", mount: () => {} }] } });

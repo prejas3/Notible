@@ -2,14 +2,6 @@
 
 Last confirmed: 2026-10-12
 
-## Migration freeze
-
-Ten dokument opisuje istniejące artefakty i docelowe operacje publikacyjne, ale
-nie jest instrukcją aktywacji Cloudflare podczas przebudowy architektury.
-Publikacja, hosting, D1/R2 i zdalne aktualizacje pozostają zamrożone do czasu
-przejścia lokalnej bramki `GO` dla pełnego rozdzielenia Core/pluginów. W fazie
-lokalnej nie nadpisujemy produkcyjnych manifestów ani bucketu.
-
 ## Current release
 
 - The public updater reports `0.98.2`. The next release is `0.99.0`.

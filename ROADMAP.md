@@ -159,8 +159,8 @@ The detailed, dependency-ordered plan is maintained in
 
 ## Engineering gates for every release
 
-- [ ] Przed publicznym wydaniem: przenieść wymianę kodu Google OAuth do HTTPS token brokera.
-- [ ] Usunąć `NOTIBLE_GOOGLE_CLIENT_SECRET` z buildów desktopowych i obrócić tymczasowy klucz.
+- [ ] Move the Google calendar OAuth code exchange to an HTTPS token broker.
+- [ ] Remove `NOTIBLE_GOOGLE_CLIENT_SECRET` from desktop builds and rotate the temporary key.
 
 - Schema migrations preserve existing objects and custom fields.
 - Every new label is available in Polish and English.

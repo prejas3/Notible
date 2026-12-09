@@ -164,10 +164,11 @@ impl MarkdownImport {
 /// CCS/1 RULE: Match the Notible YAML subset emitted by coreMarkdownTransfer.ts.
 fn parse_import(raw: &str, fallback_title: String) -> MarkdownImport {
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
-    let mut body = raw.to_owned();
+    let normalized = raw.replace("\r\n", "\n");
+    let mut body = normalized.as_str();
     let mut kind = "note".to_owned();
     let mut props = serde_json::Map::new();
-    let lines: Vec<_> = raw.lines().take(7).collect();
+    let lines: Vec<_> = body.split('\n').take(7).collect();
     if lines.starts_with(&["---", "notible: 1"]) {
         if let Some(end) = (2..lines.len()).find(|&index| lines[index] == "---") {
             let metadata: std::collections::BTreeMap<_, _> = lines[2..end]
@@ -190,31 +191,20 @@ fn parse_import(raw: &str, fallback_title: String) -> MarkdownImport {
                     }
                 }
             }
-            body = raw
-                .lines()
-                .skip(end + 1)
-                .skip_while(|line| line.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n");
-            let (first, rest) = body.split_once('\n').unwrap_or((&body, ""));
-            if let Some(title) = first.strip_prefix("# ") {
-                return MarkdownImport {
-                    kind,
-                    title: title.trim().to_owned(),
-                    content: db::markdown_to_tiptap(rest).to_string(),
-                    props: serde_json::Value::Object(props).to_string(),
-                };
-            }
+            body = body.splitn(end + 2, '\n').nth(end + 1).unwrap_or("").trim_start_matches('\n');
         }
     }
-    let title = body
-        .lines()
-        .find_map(|line| line.strip_prefix("# ").map(|title| title.trim().to_owned()))
-        .unwrap_or(fallback_title);
+    let (first, rest) = body.split_once('\n').unwrap_or((body, ""));
+    let title = if let Some(title) = first.strip_prefix("# ") {
+        body = rest.strip_prefix('\n').unwrap_or(rest);
+        title.trim().to_owned()
+    } else {
+        fallback_title
+    };
     MarkdownImport {
         kind,
         title,
-        content: db::markdown_to_tiptap(&body).to_string(),
+        content: db::markdown_to_tiptap(body).to_string(),
         props: serde_json::Value::Object(props).to_string(),
     }
 }
@@ -452,6 +442,40 @@ pub fn reimport_markdown_open(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leading_title_becomes_metadata_and_the_body_stays_stable_on_reopen() {
+        let body = "First paragraph.\n\n# Body heading\n\n- [x] One\n- [ ] Two\n\n";
+        let downloaded = format!("# Note title\n\n{body}");
+        let opened = parse_import(&downloaded.replace('\n', "\r\n"), "Filename".into());
+        assert_eq!(opened.title, "Note title");
+        assert_eq!(opened.content, db::markdown_to_tiptap(body).to_string());
+        let opened_again = parse_import(&downloaded, "Another filename".into());
+        assert_eq!(opened_again.content, opened.content);
+
+        let no_title = parse_import(body, "Filename".into());
+        assert_eq!(no_title.title, "Filename");
+        assert_eq!(no_title.content, opened.content);
+    }
+
+    #[test]
+    fn edited_explorer_note_matches_reopened_markdown_download() {
+        let body = "Start\n\n- first\n- second\n\n\\*literal\\*\n\nEnd\n\n";
+        let imported = parse_import(&format!("# Explorer\n\n{body}"), "Filename".into());
+        let conn = db::open_in_memory().unwrap();
+        let note = db::create_object(
+            &conn, "note", &imported.title, Some(&imported.content), Some("{}"), None,
+        ).unwrap();
+        let edited = imported.content.replace("\"End\"", "\"End!\"");
+        let saved = db::update_object(&conn, &note.id, None, Some(&edited), None, Some(note.updated_at)).unwrap();
+        assert_eq!(saved.content, edited);
+
+        // The desktop scenario checks these exact Download semantics in the JS renderer.
+        let downloaded = format!("# {}\n\n{}", saved.title, body.replace("End", "End!"));
+        let reopened = parse_import(&downloaded, "Downloaded filename".into());
+        assert_eq!(reopened.title, saved.title);
+        assert_eq!(reopened.content, saved.content);
+    }
 
     #[test]
     fn markdown_import_drops_unknown_status_and_normalizes_allowed_priority() {

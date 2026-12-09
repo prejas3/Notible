@@ -1,4 +1,4 @@
-import { textFromDocument } from "./coreDocument.ts";
+import { LITERAL_PARAGRAPH_PREFIX, escapeLiteralParagraph, parseFlatDocument, textFromDocument, unescapeLiteralParagraph } from "./coreDocument.ts";
 
 const TRANSFER_FIELDS = ["status", "due", "priority"] as const;
 
@@ -34,7 +34,10 @@ export function objectToMarkdown(object: { type: string; title: string; content:
     }
     header.push("---", "");
   }
-  return [...header, `# ${object.title || "Untitled"}`, "", textFromDocument(object.content), ""].join("\n");
+  const source = textFromDocument(object.content, true);
+  const flat = parseFlatDocument(object.content);
+  const body = (flat ? source : textFromDocument(object.content, false, "\n\n") + "\n").replace(/^\u200b{1,2}/gmu, "");
+  return [...header, `# ${object.title || "Untitled"}`, "", body].join("\n");
 }
 
 export function parseMarkdownTransfer(raw: string, fallbackTitle: string) {
@@ -65,6 +68,19 @@ export function parseMarkdownTransfer(raw: string, fallbackTitle: string) {
   }
   const titled = lines[0]?.startsWith("# ");
   const title = titled ? lines[0].slice(2).trim() : fallbackTitle;
-  const body = (titled ? lines.slice(1) : lines).join("\n").replace(/^\n+/u, "");
+  let fence: string | undefined;
+  const body = (titled ? lines.slice(lines[1] === "" ? 2 : 1) : lines).map((line) => {
+    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
+    if (fence) {
+      if (delimiter && delimiter[1][0] === fence[0] && delimiter[1].length >= fence.length && !delimiter[2].trim()) fence = undefined;
+      return line;
+    }
+    if (delimiter) {
+      fence = delimiter[1];
+      return line;
+    }
+    const literal = unescapeLiteralParagraph(line);
+    return line !== literal && escapeLiteralParagraph(literal) === line ? LITERAL_PARAGRAPH_PREFIX + line : line;
+  }).join("\n");
   return { type, title, body, props };
 }

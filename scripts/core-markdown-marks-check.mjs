@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const { countWords, inlineHtml, toggleHeading, toggleInlineMark, wrapLink, highlightColourOf, markdownOpenFor, HIGHLIGHT_COLOURS, insertFootnote, orphanedFootnotes } = await import(pathToFileURL(resolve(root, "src/core/app/coreMarkdownMarks.ts")).href);
+const { countWords, inlineHtml, inlineMarkAtInputEnd, toggleHeading, toggleInlineMark, wrapLink, highlightColourOf, markdownOpenFor, HIGHLIGHT_COLOURS, insertFootnote, orphanedFootnotes } = await import(pathToFileURL(resolve(root, "src/core/app/coreMarkdownMarks.ts")).href);
 const renderCoreMarkdown = (value) => `<p>${inlineHtml(value)}</p>`;
 
 assert.match(renderCoreMarkdown("**bold**"), /<p><strong>bold<\/strong><\/p>/, "bold did not parse");
@@ -17,6 +17,12 @@ assert.match(renderCoreMarkdown("plain [[Wiki Link]] text"), /core-md-wikilink/,
 // --- a tab stays a visible gap and stays "\t" as text
 assert.equal(inlineHtml("Use `a < b` and `**literal**`."), "Use <code>a &lt; b</code> and <code>**literal**</code>.");
 assert.equal(inlineHtml("a\tb"), 'a<span class="core-md-tab">\t</span>b', "a tab should render as a gap span");
+for (const path of ["/_seg_/nested", "C:\\_seg_\\nested", "https://example.org/a_b_c/_seg_", "https://example.org/?q=_seg_", "_seg_/nested"]) {
+  assert.equal(inlineHtml(path), path);
+  assert.equal(inlineMarkAtInputEnd(path, path.lastIndexOf("_") + 1, "_"), null);
+}
+assert.equal(inlineHtml("See (_italic_)."), "See (<em>italic</em>).");
+assert.deepEqual(inlineMarkAtInputEnd("(_italic_)", 9, "_"), { tag: "em", from: 1, text: "italic" });
 
 // --- hyperlinks: every character stays text (caret math), only web/mail URLs
 const linked = inlineHtml("see [SAP TM docs](https://help.sap.com/tm?a=1&b=2) now");

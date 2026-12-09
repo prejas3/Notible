@@ -1,7 +1,7 @@
 // R4 T2 (repair plan D2): which task statuses a project shows.
 //   node --experimental-strip-types scripts/task-statuses-check.mjs
 import assert from "node:assert/strict";
-import { boardStatusesForTypes, defaultStatus, emptyStatusColumns, isClosedStatus, NEW_PROJECT_PROPS, schemaField, SIMPLE_TASK_STATUSES, shownStatuses, statusChoices, statusForType, visibleKanbanColumns } from "../plugins/builtin/task-statuses.ts";
+import { boardStatusesForTypes, defaultStatus, emptyStatusColumns, isClosedStatus, NEW_PROJECT_PROPS, orderStatuses, schemaField, SIMPLE_TASK_STATUSES, shownStatuses, statusChoices, statusColor, statusForType, visibleKanbanColumns } from "../plugins/builtin/task-statuses.ts";
 import { WORK_MODEL_DEFINITIONS } from "../plugins/builtin/work-models.ts";
 
 for (const status of ["done", "completed", "complete", "closed", "resolved", "cancelled", "canceled", "archived", "released", "merged"]) {
@@ -57,5 +57,9 @@ grouped.get("blocked").push("task");
 assert.deepEqual(visibleKanbanColumns(columns, grouped, false), ["blocked", "resolved", "__none__"]);
 assert.ok(visibleKanbanColumns(columns, grouped, true).includes("in-progress"), "the next drag can return the last card");
 assert.deepEqual(emptyStatusColumns(columns.slice(0, 3), [" In-progress ", "Resolved", ""]), ["todo", "blocked"]);
+assert.deepEqual(orderStatuses(["todo", "done", "In review", "closed"]), ["todo", "In review", "done", "closed"]);
+assert.equal(statusColor("In progress"), statusColor("in-progress"));
+assert.equal(statusColor("In progress"), "var(--notible-color-blue)");
+assert.notEqual(statusColor("In progress"), statusColor("blocked"));
 
 console.log("task-statuses-check: ok");

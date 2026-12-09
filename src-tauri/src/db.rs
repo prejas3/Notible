@@ -2670,121 +2670,54 @@ fn sync_content_links(conn: &Connection, doc_id: &str, content: &str) -> Result<
 
 // ---------- Markdown import ----------
 
-/// Minimal line-based Markdown → Tiptap JSON. Covers headings, bullet/task
-/// lists, quotes, fenced code and paragraphs.
-/// ponytail: no inline marks (bold/links) yet — plain text runs; extend when needed.
+/// CCS/1 RULE: Match the editor's flat Markdown storage and retain whitespace.
 pub fn markdown_to_tiptap(md: &str) -> serde_json::Value {
     use serde_json::json;
-    let mut nodes: Vec<serde_json::Value> = Vec::new();
-    let mut lines = md.lines().peekable();
-
-    fn text_node(t: &str) -> serde_json::Value {
-        serde_json::json!({ "type": "text", "text": t })
-    }
-    fn para(t: &str) -> serde_json::Value {
-        if t.is_empty() {
-            serde_json::json!({ "type": "paragraph" })
-        } else {
-            serde_json::json!({ "type": "paragraph", "content": [text_node(t)] })
-        }
-    }
-
-    while let Some(line) = lines.next() {
-        let trimmed = line.trim_end();
-        if trimmed.trim().is_empty() {
-            continue;
-        }
-        // fenced code block
-        if trimmed.trim_start().starts_with("```") {
-            let mut code = String::new();
-            for l in lines.by_ref() {
-                if l.trim_start().starts_with("```") {
-                    break;
+    let mut fence = None;
+    let nodes: Vec<_> = md.split('\n').map(|line| {
+        let start = line.trim_start_matches(' ');
+        let delimiter = start.chars().next().filter(|ch| matches!(ch, '`' | '~'));
+        let run = delimiter.map_or(0, |ch| start.chars().take_while(|c| *c == ch).count());
+        let is_fence = line.len() - start.len() <= 3 && run >= 3;
+        let inside = fence.is_some();
+        if is_fence {
+            if let Some((ch, size)) = fence {
+                if delimiter == Some(ch) && run >= size && start[run..].trim().is_empty() {
+                    fence = None;
                 }
-                code.push_str(l);
-                code.push('\n');
-            }
-            let code = code.trim_end_matches('\n');
-            nodes.push(json!({
-                "type": "codeBlock",
-                "content": if code.is_empty() { json!([]) } else { json!([text_node(code)]) }
-            }));
-            continue;
-        }
-        // heading
-        if let Some(rest) = trimmed.strip_prefix('#') {
-            let mut level = 1;
-            let mut rest = rest;
-            while let Some(r) = rest.strip_prefix('#') {
-                level += 1;
-                rest = r;
-            }
-            if level <= 6 && rest.starts_with(' ') {
-                nodes.push(json!({
-                    "type": "heading",
-                    "attrs": { "level": level.min(3) },
-                    "content": [text_node(rest.trim())]
-                }));
-                continue;
+            } else {
+                fence = delimiter.map(|ch| (ch, run));
             }
         }
-        // horizontal rule
-        if trimmed.trim() == "---" || trimmed.trim() == "***" {
-            nodes.push(json!({ "type": "horizontalRule" }));
-            continue;
+        if line.is_empty() {
+            return json!({ "type": "paragraph" });
         }
-        // quote
-        if let Some(rest) = trimmed.trim_start().strip_prefix("> ") {
-            nodes.push(json!({ "type": "blockquote", "content": [para(rest.trim())] }));
-            continue;
-        }
-        // task list item
-        let ls = trimmed.trim_start();
-        if let Some(rest) = ls
-            .strip_prefix("- [ ] ")
-            .or_else(|| ls.strip_prefix("- [x] "))
-        {
-            let checked = ls.starts_with("- [x] ");
-            nodes.push(json!({
-                "type": "taskList",
-                "content": [{
-                    "type": "taskItem",
-                    "attrs": { "checked": checked },
-                    "content": [para(rest.trim())]
-                }]
-            }));
-            continue;
-        }
-        // bullet list item
-        if let Some(rest) = ls.strip_prefix("- ").or_else(|| ls.strip_prefix("* ")) {
-            nodes.push(json!({
-                "type": "bulletList",
-                "content": [{ "type": "listItem", "content": [para(rest.trim())] }]
-            }));
-            continue;
-        }
-        nodes.push(para(trimmed.trim()));
-    }
-    if nodes.is_empty() {
-        nodes.push(para(""));
-    }
-    // merge adjacent single-item lists of the same kind into one list
-    let mut merged: Vec<serde_json::Value> = Vec::new();
-    for node in nodes {
-        let kind = node["type"].as_str().unwrap_or("").to_string();
-        if (kind == "bulletList" || kind == "taskList")
-            && merged.last().is_some_and(|l| l["type"] == node["type"])
-        {
-            let last = merged.last_mut().unwrap();
-            let items = node["content"].as_array().cloned().unwrap_or_default();
-            if let Some(arr) = last["content"].as_array_mut() {
-                arr.extend(items);
+        if !inside && !is_fence {
+            if let Some(literal) = escaped_markdown_paragraph(line) {
+                return json!({
+                    "type": "paragraph", "attrs": { "notibleLayout": "literal" },
+                    "content": [{ "type": "text", "text": literal }]
+                });
             }
+        }
+        json!({ "type": "paragraph", "content": [{ "type": "text", "text": line }] })
+    }).collect();
+    json!({ "type": "doc", "content": nodes })
+}
+
+fn escaped_markdown_paragraph(line: &str) -> Option<String> {
+    let mut chars = line.chars();
+    let mut literal = String::new();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            literal.push(chars.next().filter(char::is_ascii_punctuation)?);
+        } else if ch.is_ascii_punctuation() {
+            return None;
         } else {
-            merged.push(node);
+            literal.push(ch);
         }
     }
-    json!({ "type": "doc", "content": merged })
+    (literal != line).then_some(literal)
 }
 
 // ---------- History ----------
@@ -6524,37 +6457,19 @@ mod tests {
     }
 
     #[test]
-    fn markdown_to_tiptap_basic_blocks() {
-        let md = "# Title\n\nSome text.\n\n- one\n- two\n- [ ] todo\n- [x] done\n\n> quoted\n\n```\ncode here\n```\n\n---\n";
+    fn markdown_to_tiptap_keeps_flat_source_and_escaped_literals() {
+        let md = "#### Title\n\n- [x] Done\n\n\\*literal\\*\n\n```js\n\\*code\\*\n```\n";
         let doc = markdown_to_tiptap(md);
-        assert_eq!(doc["type"], "doc");
-        let kinds: Vec<&str> = doc["content"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|n| n["type"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            kinds,
-            vec![
-                "heading",
-                "paragraph",
-                "bulletList",
-                "taskList",
-                "blockquote",
-                "codeBlock",
-                "horizontalRule"
-            ]
-        );
-        // adjacent bullets merged into one list with two items
-        let bullets = &doc["content"][2];
-        assert_eq!(bullets["content"].as_array().unwrap().len(), 2);
-        // task states preserved
-        let tasks = &doc["content"][3];
-        assert_eq!(tasks["content"][0]["attrs"]["checked"], false);
-        assert_eq!(tasks["content"][1]["attrs"]["checked"], true);
-        assert_eq!(doc["content"][0]["attrs"]["level"], 1);
-        assert_eq!(doc["content"][5]["content"][0]["text"], "code here");
+        let lines = doc["content"].as_array().unwrap();
+        assert_eq!(lines.len(), 10);
+        assert_eq!(lines[0]["content"][0]["text"], "#### Title");
+        assert_eq!(lines[1], serde_json::json!({"type": "paragraph"}));
+        assert_eq!(lines[2]["content"][0]["text"], "- [x] Done");
+        assert_eq!(lines[4]["attrs"]["notibleLayout"], "literal");
+        assert_eq!(lines[4]["content"][0]["text"], "*literal*");
+        assert_eq!(lines[6]["content"][0]["text"], "```js");
+        assert_eq!(lines[7]["content"][0]["text"], "\\*code\\*");
+        assert_eq!(lines[9], lines[1]);
     }
 
     #[test]

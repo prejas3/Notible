@@ -1,30 +1,26 @@
-# Przykładowe pluginy developerskie
+# Example plugins and test fixtures
 
-`hello-plugin.ts` jest fixture dla obecnego, wewnętrznego `ExtensionHost`.
-Nie jest jeszcze paczką instalowalną przez użytkownika i nie jest ładowany
-automatycznie przez aplikację.
+- `pomodoro/` and `workbench/`: complete example plugins. The app copies them
+  into the developer pack (Settings → Plugins → Market → **Create plugin
+  folder**), and `npm run test:pomodoro-example` /
+  `npm run test:workbench-example` check them.
+- `corner-helper/`: a small local plugin used by the
+  `scripts/cdp/scenarios/nib-corner-helper.cjs` scenario.
+- `hello-plugin.ts`: a fixture for the in-process `ExtensionHost`, run by:
 
-Uruchomienie fixture odbywa się przez test hosta:
+  ```sh
+  npm run test:extensions
+  ```
 
-```powershell
-npm.cmd run test:extensions
-```
+  It covers manifest validation, registering commands, views, settings and UI
+  slots, id namespacing (`pluginId:localId`), the event bus with automatic
+  unsubscribe, and in-memory storage.
+- `hello-plugin/`: a fixture for the local folder loader, with `plugin.json`
+  and a local ESM entry point. The loader test reads it without a network:
 
-Aktualny host udostępnia:
+  ```sh
+  npm run test:local-plugin-loader
+  ```
 
-- manifest z walidacją identyfikatora;
-- rejestrację komend, widoków, ustawień i slotów UI;
-- namespacing identyfikatorów (`pluginId:localId`);
-- event bus i automatyczne usuwanie subskrypcji;
-- tymczasowy storage in-memory.
-
-Katalog `hello-plugin/` jest osobnym fixturem lokalnego loadera. Zawiera
-`plugin.json` oraz lokalny entrypoint ESM; test loadera czyta go bez sieci:
-
-```powershell
-npm.cmd run test:local-plugin-loader
-```
-
-Docelowy, publiczny kontrakt jest szerszy i opisany w
-`docs/PLUGIN_API_DRAFT.md`. Ten katalog nie powinien być traktowany jako
-stabilne API przed zakończeniem F2 i testów kontraktowych.
+The public plugin contract is documented in
+[`docs/plugin-api/`](../../docs/plugin-api/).

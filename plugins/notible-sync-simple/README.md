@@ -1,146 +1,149 @@
 # Notible Sync Simple
 
-**Wygoda zamiast prywatności.** Ten plugin ma synchronizować workspace bez
-parowania urządzeń: klucz szyfrujący leży na Twoim Dysku obok migawek, więc
-**każdy, kto zaloguje się na to konto Google, przeczyta i nadpisze workspace**.
-Instalujesz go, logujesz się na drugiej maszynie i działa — nic nie
-przepisujesz.
+**Convenience instead of privacy.** This plugin syncs your workspace without
+pairing devices: the encryption key sits on your Drive next to the snapshots,
+so **anyone who signs in to that Google account can read and overwrite the
+workspace**. You install it, sign in on the second machine and it works;
+there is nothing to copy.
 
-Jeśli chcesz, żeby klucz nigdy nie opuścił Twoich urządzeń, użyj **Notible
-Sync** (`plugins/notible-sync`) — ten sam plugin z parowaniem.
+If you want the key never to leave your devices, use **Notible Sync**
+(`plugins/notible-sync`), the same plugin with pairing.
 
-> **Cena, nazwana wprost.** Ten tryb **nie chroni Twoich notatek przed nikim,
-> kto ma dostęp do tego konta Google.** Taka osoba — łącznie z samym Google —
-> może odczytać Twoje notatki, dopisać do nich treści, cofnąć Twoje zmiany
-> oraz **trwale skasować notatki na wszystkich urządzeniach**, bez możliwości
-> odzyskania ich z drugiej maszyny. Dotyczy to również migawek, które są już
-> na Dysku. Odinstalowanie tego nie cofa: klucz raz umieszczony na Dysku
-> zostaje w koszu, w historii wersji i na każdym urządzeniu, które go pobrało.
-> Notible nie ma serwera i nie widzi niczego — to nie jest pocieszenie:
-> zaufanie zostało przeniesione na Google, nie usunięte.
-> Spec: `2026-08-20-sync-without-pairing-design.md` (dokument wewnętrzny, nieopublikowany).
+> **The price, stated plainly.** This mode **does not protect your notes from
+> anyone with access to that Google account.** Such a person, Google
+> included, can read your notes, add to them, undo your changes and
+> **permanently delete notes on every device**, with no way to recover them
+> from the other machine. This also applies to snapshots already on Drive.
+> Uninstalling does not undo it: a key once placed on Drive stays in the
+> trash, in the version history and on every device that downloaded it.
+> Notible has no server and sees nothing; that is no comfort: trust has been
+> moved to Google, not removed.
 
-Foldery na Dysku są rozdzielone (`Notible Sync Simple` vs `Notible Sync`),
-więc oba pluginy nie mogą sobie nawzajem podrzucić migawek.
+The Drive folders are separate (`Notible Sync Simple` and `Notible Sync`), so
+the two plugins can never hand each other snapshots.
 
-Wymaga Notible **0.59.0** lub nowszego (Plugin API 1.7 — uprawnienia `network`
-i `data.sync`, w tym `data.sync.media` dla obrazów oraz logowanie przez
-przeglądarkę bez przepisywania kodu).
+Requires Notible **0.95.0** or later (Plugin API 1.26).
 
-> **Uwaga na „Remove" w Plugin host.** Do 0.48.1 włącznie usunięcie pluginu
-> zainstalowanego z folderu **kasuje ten folder z dysku** (`db.rs:3414`
-> woła `remove_dir_all` na `install_path`, którym dla instalacji lokalnej jest
-> Twój katalog źródłowy). Trzymaj źródła w gicie albo poza katalogiem, który
-> wskazujesz aplikacji, dopóki nie wyjdzie 0.48.2.
+## How it works
 
-## Jak to działa
+Each device writes **one file**, `device-<id>.json`, in a visible
+`Notible Sync Simple` folder on Drive, and reads the other devices' files.
+Nobody writes to someone else's file, so there are no write conflicts, locks
+or CRDTs.
 
-Każde urządzenie zapisuje **jeden plik** — `device-<id>.json` — w widocznym
-folderze `Notible Sync Simple` na Dysku, i czyta pliki pozostałych urządzeń.
-Nikt nie pisze do cudzego pliku, więc nie ma konfliktów zapisu, blokad ani CRDT.
+The encryption key sits in the same folder as `workspace-key.txt`. It is
+created on the first sync, and every later device simply downloads it. When
+two machines start at the same moment, Drive accepts **two** key files (it
+allows duplicate names); the one with the lowest `id` wins, seen the same way
+by every device, so no snapshot is left under a key nobody reads any more.
 
-Klucz szyfrujący leży w tym samym folderze, jako `workspace-key.txt`. Powstaje
-przy pierwszej synchronizacji, a każde kolejne urządzenie po prostu go pobiera.
-Gdy dwie maszyny wystartują równocześnie, Dysk przyjmie **dwa** pliki klucza
-(pozwala na duplikaty nazw) — wygrywa ten o najniższym `id`, tak samo widziany
-przez każde urządzenie, więc żadna migawka nie zostaje pod kluczem, którego
-nikt już nie czyta.
+The plugin reads and writes through `context.data.sync`, the change log
+Notible keeps for every save. Deletions therefore travel as real tombstones,
+not as a guess that "the object is missing, so it was deleted".
 
-Plugin czyta i zapisuje przez `context.data.sync`, czyli dziennik zmian, który
-Notible prowadzi przy każdym zapisie. Dzięki temu kasowanie propaguje się przez
-prawdziwe tombstones, a nie przez zgadywanie „obiektu nie ma, czyli zniknął".
+## First run
 
-## Pierwsze uruchomienie
-
-1. Na pierwszym urządzeniu: Ustawienia → Plugin panels → Notible Sync Simple →
+1. On the first device: Settings → Plugins → Notible Sync Simple →
    **Sign in with Google**.
-2. Na drugim urządzeniu: to samo, na to samo konto. Nie ma czego przepisywać.
-3. **Synchronise now** po obu stronach.
+2. On the second device: the same, with the same account. There is nothing to
+   copy.
+3. **Synchronise now** on both sides.
 
-Kolejność pierwszego kliknięcia nie ma znaczenia. Nic się nie scala i nic nie
-znika: jeśli masz projekt „Acme" na obu maszynach, zostaną **dwa** projekty,
-bo to dwa różne obiekty. Sklejenie ich to osobna, ręczna decyzja.
+The order of the first clicks does not matter. Nothing is merged and nothing
+disappears: if you have an "Acme" project on both machines, you end up with
+**two** projects, because they are two different objects. Joining them is a
+separate, manual decision.
 
-## Obrazy
+## Images
 
-Wklejone zrzuty ekranu jadą **osobnym plikiem na Dysk, raz na obrazek** —
-nazwa jest UUID-em, więc plik, który już tam jest, jest tym właściwym. Nie w
-migawce: migawka leci co cykl, a 20 MB zrzutu w środku to nie synchronizacja,
-tylko rachunek za transfer. Leżą w podfolderze `media/`, osobno od migawek.
+Pasted screenshots travel **as separate files on Drive, once per image**. The
+name is a UUID, so a file that is already there is the right one. They are
+not in the snapshot: the snapshot is sent every cycle, and a 20 MB screenshot
+inside it would be a transfer bill, not sync. They sit in a `media/`
+subfolder, apart from the snapshots.
 
-**Musisz to najpierw włączyć:** Ustawienia → Plugin host → „Let plugins read
-pasted images". Domyślnie wyłączone i włączenie otwiera natywne okno. Powód
-jest nieprzyjemny i lepiej, żebyś go znał: Notible nie umie odróżnić wtyczek
-od siebie, więc gdy to włączysz, **każda** zainstalowana wtyczka może czytać
-Twoje wklejone obrazy i wysłać je gdziekolwiek. Trzymaj to włączone tylko
-wtedy, gdy synchronizujesz, i tylko z wtyczkami, którym ufasz.
+**You have to turn this on first:** Settings → Files & links → "Let plugins
+read pasted images". It is off by default, and turning it on opens a native
+dialog. The reason is unpleasant and you should know it: Notible cannot tell
+plugins apart, so once this is on, **every** installed plugin can read your
+pasted images and send them anywhere. Keep it on only while you sync, and
+only with plugins you trust.
 
-Bez włączenia reszta działa normalnie — notatki jeżdżą, a status mówi raz
-„images not sent".
+Without it everything else works as usual: notes travel, and the status says
+"images not sent" once.
 
-Czego nie ma: obrazek skasowany na jednej maszynie **nie znika** z Dysku ani
-z drugiej maszyny. Nagrobek pliku to kolejna droga do nieodwracalnej utraty
-danych, a osierocony obraz kosztuje miejsce.
+What it does not do: an image deleted on one machine **does not disappear**
+from Drive or from the other machine. A file tombstone would be another path
+to unrecoverable data loss, while an orphaned image only costs space.
 
-## Czego ten plugin nie robi
+## What this plugin does not do
 
-- **Nie synchronizuje załączników innych niż obrazy.** Wklejone obrazy
-  jeżdżą od 0.2.0 (wymaga Notible 0.56.0), reszta plików nie.
-- **Nie scala duplikatów.** Osobna funkcja, jeszcze nie napisana.
-- **Nie jest czasem rzeczywistym.** Domyślnie automatycznie: przy starcie, ok. minutę po zmianie i co N minut (można wyłączyć). Panel pokazuje, kiedy każde urządzenie ostatnio wysłało zmiany.
-- **Edycja na dwóch urządzeniach naraz.** Notatka edytowana na dwóch urządzeniach między synchronizacjami zwykle zachowuje obie zmiany: scalają się różne akapity, tytuły i właściwości, a tabele po komórkach. Kopia konfliktu („(conflict copy — urządzenie, data)”) powstaje, gdy ta sama linia, ten sam tytuł lub ta sama właściwość zmieniła się po obu stronach albo gdy plugin nie umie ustalić, która wersja była pierwsza (np. po resecie lub przywróceniu kopii, bez zapamiętanego wspólnego punktu wyjścia, przy bogatej treści lub po wielu wymianach). Kopie są deterministyczne i może je utworzyć którekolwiek urządzenie, więc na obu wyglądają tak samo. Urządzenia ze starszą wersją pluginu zachowują się jak dawniej (zostaje nowsza wersja).
+- **It does not sync attachments other than images.**
+- **It does not merge duplicates.** That is a separate feature, not written yet.
+- **It is not real time.** By default it syncs automatically: at start-up,
+  about a minute after a change and every N minutes (this can be turned off).
+  The panel shows when each device last sent changes.
+- **Editing on two devices at once.** A note edited on two devices between
+  syncs usually keeps both changes: different paragraphs, titles and
+  properties merge, and tables merge cell by cell. A conflict copy
+  ("(conflict copy — device, date)") appears when the same line, title or
+  property changed on both sides, or when the plugin cannot tell which
+  version came first (for example after a reset or a restored backup, with no
+  remembered common base, with rich content or after many exchanges). Copies
+  are deterministic and any device may create them, so they look the same on
+  both. Devices with an older plugin version behave as before (the newer
+  version is kept).
 
-## Rzeczy, które musisz wiedzieć, zanim to włączysz
+## Things to know before you turn it on
 
-**Szyfrowanie zostaje, ale chroni już tylko przed dwoma rzeczami:** wyciekiem
-pojedynczej migawki **bez pliku klucza** oraz pośrednikami w sieci. Nie chroni
-przed nikim, kto otworzy to konto — klucz leży obok migawek. Tyle i tylko tyle
-wolno tu obiecywać.
+**Encryption stays, but it now protects against only two things:** a single
+snapshot leaking **without the key file**, and intermediaries on the network.
+It does not protect against anyone who opens the account, because the key
+sits next to the snapshots. That, and only that, may be promised here.
 
-**Każdy zalogowany na to konto jest równie zaufany.** Szyfrowanie dowodzi
-tylko, że migawkę zapisał ktoś, kto miał klucz — czyli ktokolwiek z dostępem
-do Dysku. Jedyną realną barierą przed wrogą migawką jest walidator w
-`main.js`; dlatego jest tak rygorystyczny i nie wolno go rozluźniać.
+**Everyone signed in to the account is equally trusted.** Encryption only
+proves that a snapshot was written by someone with the key, that is, anyone
+with access to the Drive. The only real barrier against a hostile snapshot is
+the validator in `main.js`; that is why it is so strict and must not be
+loosened.
 
-**Chcesz, żeby klucz nie opuścił Twoich urządzeń?** Użyj `Notible Sync`.
-Foldery na Dysku są rozdzielone, więc oba pluginy nigdy nie zobaczą swoich
-migawek — urządzenie w drugim trybie jest po prostu nieobecne, nie zepsute.
+**Want the key never to leave your devices?** Use `Notible Sync`. The Drive
+folders are separate, so the two plugins never see each other's snapshots: a
+device in the other mode is simply absent, not broken.
 
-**Sekretu OAuth nie ma już w tym pliku.** Od API 1.7 klient i scope'y należą
-do Core (`plugin_oauth.rs`), a plugin podaje tylko nazwę providera
-(`google.drive.file`). Powód nie jest kosmetyczny: komenda, której wywołujący
-mógłby podać własny `client_id` i scope'y, pozwoliłaby **dowolnej**
-zainstalowanej wtyczce wyświetlić prawdziwy ekran zgody Google z prośbą
-o cokolwiek. Sufit jest teraz sztywny i wynosi `drive.file`.
+**There is no OAuth secret in this plugin.** The client and scopes belong to
+Core (`plugin_oauth.rs`), and the plugin only names the provider
+(`google.drive.file`). The reason is not cosmetic: a command that let the
+caller pass its own `client_id` and scopes would let **any** installed plugin
+show a real Google consent screen asking for anything. The ceiling is fixed
+at `drive.file`.
 
-**Logowanie nie ma już kodu do przepisywania.** Device flow (`google.com/device`
-plus kod) był tam, bo plugin nie ma gniazda, na którym złapałby
-przekierowanie. Core ma, więc używa flow przeznaczonego dla aplikacji
-desktopowych: otwiera przeglądarkę, łapie odpowiedź na `127.0.0.1`, koniec.
+**Signing in needs no code to copy.** Core opens the browser and catches the
+response on `127.0.0.1`, the flow meant for desktop apps.
 
-**Token odświeżający leży w `context.storage`**, czyli w `localStorage`
-webview. Każdy inny zainstalowany plugin może go odczytać. Dlatego „Sign out"
-robi też `revoke` po stronie Google — wylogowuj się, jeśli przestajesz
-używać.
+**The refresh token is kept in `context.storage`**, that is, the webview's
+`localStorage`. Any other installed plugin can read it. That is why
+"Sign out" also revokes the token at Google: sign out when you stop using the
+plugin.
 
-**Folder `Notible Sync Simple` jest widoczny na Twoim Dysku** i możesz go skasować.
-To nie skasuje niczego w notatkach: brak pliku peera nigdy nie jest odczytywany
-jako polecenie usunięcia.
+**The `Notible Sync Simple` folder is visible on your Drive** and you can
+delete it. That deletes nothing in your notes: a missing peer file is never
+read as a command to delete.
 
-## Sprawdzian
+## Self-check
 
 ```
 node plugins/notible-sync-simple/self-check.mjs
 ```
 
-Pokrywa tożsamość manifestu, kodowanie klucza, round-trip zaszyfrowanej
-migawki, odrzucenie migawki podpisanej innym kluczem i migawki ze zmienionym
-bitem, walidację cudzych danych oraz odkładanie zmian do otwartej notatki.
+It covers the manifest identity, key encoding, an encrypted snapshot round
+trip, rejecting a snapshot signed with another key or with a flipped bit,
+validating foreign data and holding back changes for an open note.
 
-## 0.5.5 ? trash conflict fix
+## 0.5.5: trash conflict fix
 
 Trash-only changes no longer create conflict copies, including with stale sync bases. Genuine losing edits remain recoverable in trash when the winning version is trashed. Trashed tables are not merged. Update the plugin on every device; Core 0.90.2 also includes the automation repeat-log fix.
 
-## 0.5.8 — scalanie trójstronne
+## 0.5.8: three-way merge
 
-Notatka zmieniona na dwóch urządzeniach między synchronizacjami zachowuje teraz obie zmiany, jeśli dotyczą różnych linii, a to samo działa dla tytułów i właściwości. Plugin pamięta krótką historię wersji każdej notatki w magazynie pluginu w Core (wymaga Notible 0.95.0, API 1.25) i z niej wyznacza wspólny punkt wyjścia. Kopia konfliktu powstaje tylko wtedy, gdy ta sama linia, tytuł lub właściwość zmieniły się po obu stronach, albo gdy nie da się ustalić kolejności wersji; wtedy działa dawna reguła „nowsza wygrywa, przegrana obok”. Zaktualizuj plugin na każdym urządzeniu osobno.
+A note changed on two devices between syncs now keeps both changes when they touch different lines, and the same works for titles and properties. The plugin keeps a short version history of each note in Core's plugin storage (requires Notible 0.95.0, API 1.25) and uses it to find the common base. A conflict copy appears only when the same line, title or property changed on both sides, or when the order of versions cannot be determined; then the old rule applies: the newer version wins and the losing one is kept beside it. Update the plugin on each device separately.

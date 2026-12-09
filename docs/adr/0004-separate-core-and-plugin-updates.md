@@ -1,59 +1,60 @@
-# ADR-0004: Osobne kanały aktualizacji Core i pluginów
+# ADR-0004: Separate update channels for Core and plugins
 
-Status: **Accepted** (zasada aktualna)
+Status: **Accepted** (the principle still holds)
 
-Data: 2026-08-07
+Date: 2026-08-07
 
-> **Uwaga 2026-09-09:** rozdzielenie kanałów Core i pluginów obowiązuje bez
-> zmian, ale *dystrybucja* pluginów przeszła na model społecznościowy jak w
-> Obsidianie — hosting na GitHub Releases, recenzja przez PR do
-> `release/market/catalog.json`, **brak podpisu pluginów** (zniknęły Ed25519,
-> `keyId` i podpisany manifest aktualizacji z punktów poniżej). Szczegóły:
-> `2026-09-09-plugin-market-model-a-design.md` (dokument wewnętrzny, nieopublikowany).
+> **Note, 2026-09-09:** Core and plugin channels stay separate, but plugin
+> *distribution* moved to a community model like Obsidian's: hosting on
+> GitHub Releases, review through a pull request to the market catalogue,
+> and **no plugin signing** (the Ed25519 signature, `keyId` and signed update
+> manifest below are gone). See [PLUGIN_UPDATES.md](../PLUGIN_UPDATES.md).
 
-## Kontekst
+## Context
 
-Notible ma już updater Tauri dla instalatora aplikacji. Pluginy będą ładowanym
-kodem JS/TS i muszą móc zmieniać wersję bez wymiany całego Core. Wspólny
-manifest lub wspólny klucz podpisujący mieszałby cykle wydawnicze i zwiększał
-skutek kompromitacji jednego kanału.
+Notible already has the Tauri updater for the application installer.
+Plugins are loaded JS/TS code and must be able to change version without
+replacing all of Core. A shared manifest or a shared signing key would mix
+release cycles and widen the damage if one channel were compromised.
 
-## Decyzja
+## Decision
 
-Utrzymujemy dwa niezależne kanały:
+We keep two independent channels:
 
-1. **Core** — istniejący Tauri updater, `latest.json`, instalator Windows i
-   podpis Tauri. Aktualizacja może wymienić aplikację, ale nie instaluje
-   automatycznie nowych pluginów.
-2. **Pluginy** — katalog pluginów w tym samym Cloudflare R2, lecz pod osobną
-   ścieżką, np. `plugins/<plugin-id>/<channel>/manifest.json` oraz paczki w
-   katalogach wersji. Manifest pluginu zawiera wersję API, zakres zgodności z
-   Core, URL paczki, rozmiar, SHA-256 i podpis Ed25519.
+1. **Core**: the existing Tauri updater, `latest.json`, the Windows installer
+   and the Tauri signature. An update may replace the application, but it
+   never installs new plugins by itself.
+2. **Plugins**: a plugin catalogue in the same Cloudflare R2, under a separate
+   path such as `plugins/<plugin-id>/<channel>/manifest.json`, with packages
+   in version folders. A plugin manifest holds the API version, the
+   compatible Core range, the package URL, size, SHA-256 and an Ed25519
+   signature.
 
-Klucze podpisujące są rozdzielone. Klucz Tauri nie może podpisywać paczek
-pluginów, a klucz pluginów nie może podpisywać instalatorów Core.
+Signing keys are separate. The Tauri key cannot sign plugin packages, and the
+plugin key cannot sign Core installers.
 
-## Zasady instalacji i aktualizacji pluginu
+## Plugin install and update rules
 
-1. Core pobiera manifest po HTTPS.
-2. Sprawdza schemat, identyfikator, kanał, zgodność wersji Core/API i zaufany
+1. Core downloads the manifest over HTTPS.
+2. It checks the schema, id, channel, Core/API compatibility and a trusted
    `keyId`.
-3. Weryfikuje podpis manifestu oraz SHA-256 pobranej paczki.
-4. Rozpakowuje plugin do katalogu staging, nie nadpisując aktywnej wersji.
-5. Aktywuje nową wersję dopiero po poprawnym przygotowaniu; błąd `onload`
-   uruchamia rollback do poprzedniej wersji.
+3. It verifies the manifest signature and the SHA-256 of the downloaded
+   package.
+4. It unpacks the plugin into a staging folder without overwriting the active
+   version.
+5. It activates the new version only once it is fully prepared; an `onload`
+   error rolls back to the previous version.
 
-Wersje pluginów są przechowywane osobno od wersji Core. Aktualizacja Core nie
-usuwa katalogu pluginów ani ich danych, a aktualizacja pluginu nie dotyka bazy
-Core poza publicznym Data API.
+Plugin versions are stored apart from the Core version. A Core update does
+not remove the plugin folder or plugin data, and a plugin update does not
+touch the Core database except through the public Data API.
 
-## Konsekwencje
+## Consequences
 
-- R2 może przechowywać Core i pluginy razem, ale upload i manifesty są
-  rozdzielone.
-- Każdy plugin wymaga własnej polityki zaufania klucza.
-- Potrzebujemy katalogu aktywnych wersji, stagingu i rollbacku przed
-  włączeniem zewnętrznego loadera.
-- Nie wystarczy sam hash paczki: hash chroni integralność względem manifestu,
-  dlatego manifest musi być podpisany kluczem przypiętym w Core.
-
+- R2 can hold Core and plugins together, but uploads and manifests are
+  separate.
+- Each plugin needs its own key trust policy.
+- A catalogue of active versions, staging and rollback is needed before the
+  external loader is enabled.
+- A package hash alone is not enough: it protects integrity relative to the
+  manifest, so the manifest must be signed with a key pinned in Core.

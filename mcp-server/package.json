@@ -1,18 +1,22 @@
 {
   "name": "notible-mcp-server",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "MCP server for safe, reviewable access to the Notible app (SQLite)",
   "type": "module",
-  "bin": { "notible-mcp": "index.js" },
+  "bin": {
+    "notible-mcp": "index.js"
+  },
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
     "test": "node test.js"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.18.2",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "better-sqlite3": "12.2.0",
-    "zod": "3.25.76"
+    "zod": "4.6.7"
   },
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  }
 }

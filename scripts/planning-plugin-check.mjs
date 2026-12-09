@@ -86,7 +86,8 @@ assert.ok(projectChildren.some(({ id }) => id === "nested-task"));
 assert.ok(!projectChildren.some(({ id }) => id === "below-limit"));
 assert.match(dashboard, /descendantsOf\(context\.data\.objects, containerId\)/);
 assert.match(dashboard, /boardStatusesForTypes\(types, boardWork\.map\(\(item\) => item\.type\), projectProps, statusOptions\)/);
-assert.match(dashboard, /const isDone = isClosedStatus\(statusKey\)/);
+assert.match(dashboard, /statusColor\(status\)/, "Timeline bars use the shared status colours");
+assert.match(dashboard, /isClosedStatus\(status\) \? \.7 : 1/, "Timeline bars distinguish closed statuses");
 assert.match(dashboard, /dueFilter === "overdue" && \(isClosedStatus\(props\.status\) \|\|/);
 for (const marker of ["pd-gantt-resize-start", "pd-gantt-resize-end", 'beginBarEdit(event, item, range, "start")', 'beginBarEdit(event, item, range, "end")']) {
   assert.ok(dashboard.includes(marker), `project-dashboard-ui Gantt must support edge-resize: missing ${marker}`);

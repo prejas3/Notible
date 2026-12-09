@@ -11,19 +11,53 @@ export function escapeHtml(value: string) {
 
 /** Inline mark syntax this dialect recognizes, checked in this order so
  * `**bold**` matches before the single-star italic pattern does. */
-export const INLINE_MARK_PATTERN = /`([^`]+)`|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|==(.+?)==|\*(.+?)\*|!\[([^\]]*)\]\(([^)]*)\)|(\[\[([^\]|]+)(?:\|[^\]]+)?\]\])|(\[\^([^\]\s]+)\])|\[([^[\]]+)\]\(((?:https?:\/\/|mailto:)[^\s()]+)\)/gu;
+export const INLINE_MARK_PATTERN = /`([^`]+)`|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|==(.+?)==|\*(.+?)\*|(?<![\\\p{L}\p{N}_/.=:?&#%+@-])_([^_\s](?:[^_\n]*[^_\s])?)_(?![\p{L}\p{N}_/\\])|!\[((?:\\.|[^\\\]])*)\]\(([^)]*)\)|(\[\[([^\]|]+)(?:\|[^\]]+)?\]\])|(\[\^([^\]\s]+)\])|\[((?:\\.|[^\\[\]])+)\]\(((?:https?:\/\/|mailto:)[^\s()]+)\)/gu;
 
 /** A web or mail address a link may point at — nothing else (no javascript:,
  * no file:), since a link in a synced note is untrusted input. */
 export const LINK_URL = /^(?:https?:\/\/|mailto:)[^\s()]+$/iu;
 
+export const MARKDOWN_IMAGE_LINE = /^!\[((?:\\.|[^\\\]])*)\]\(([^)]*)\)$/u;
+
+/** A resized image uses a standard Markdown image title. The media path
+ * remains independently readable by other editors and the media scanner. */
+export function imageHtml(escapedAlt: string, target: string) {
+  const sized = /^(.*?) 'notible-width=(\d{1,4})'$/u.exec(target);
+  const source = sized?.[1] ?? target;
+  const width = sized ? ` width="${Number(sized[2])}"` : "";
+  const alt = escapedAlt.replace(/\\([\\[\]])/gu, "$1");
+  return `<img class="core-md-image" alt="${alt}" src="${escapeHtml(expandMediaReference(source))}"${width}>`;
+}
+
+const LIVE_INLINE_MARKS = [
+  { closes: "*", tag: "strong", pattern: /(?<![\\\p{L}\p{N}*])\*\*([^*\s](?:[^*\n]*[^*\s])?)\*\*$/u },
+  { closes: "*", tag: "em", pattern: /(?<![\\\p{L}\p{N}*])\*([^*\s](?:[^*\n]*[^*\s])?)\*$/u },
+  { closes: "_", tag: "em", pattern: /(?<![\\\p{L}\p{N}_/.=:?&#%+@-])_([^_\s](?:[^_\n]*[^_\s])?)_$/u },
+  { closes: "~", tag: "s", pattern: /(?<![\\\p{L}\p{N}~])~~([^~\s](?:[^~\n]*[^~\s])?)~~$/u },
+  { closes: "`", tag: "code", pattern: /(?<![\\`])`([^`\n]+)`$/u },
+] as const;
+
+export function inlineMarkAtInputEnd(text: string, offset: number, closing: string) {
+  if (closing === "_" && /[/\\]/u.test(text[offset] ?? "")) return null;
+  if (/[\p{L}\p{N}_]/u.test(text[offset] ?? "")) return null;
+  for (const { closes, tag, pattern } of LIVE_INLINE_MARKS) {
+    if (closes !== closing) continue;
+    const match = pattern.exec(text.slice(0, offset));
+    if (match) return { tag, from: match.index, text: match[1] };
+  }
+  return null;
+}
+
 export function inlineHtml(value: string) {
-  return escapeHtml(value).replace(INLINE_MARK_PATTERN, (_match, code, bold, underline, strike, highlight, italic, imageAlt, imageSrc, wikilink, wikilinkTarget, footnote, footnoteLabel, linkText, linkUrl) => {
+  return escapeHtml(value).replace(INLINE_MARK_PATTERN, (_match, code, bold, underline, strike, highlight, italic, underscoreItalic, imageAlt, imageSrc, wikilink, wikilinkTarget, footnote, footnoteLabel, linkText, linkUrl) => {
     // `[text](url)` keeps every character as text, like a wikilink: the spans
     // carry no mark delimiter, so it serializes and caret-measures as plain
     // text. CSS hides the two `.core-md-link-mark` parts until the caret is
     // in the link (`.is-editing`), leaving the text and a small arrow.
-    if (linkUrl !== undefined) return `<span class="core-md-link" data-url="${linkUrl}" title="Ctrl+click to open ${linkUrl}"><span class="core-md-link-mark">[</span>${linkText}<span class="core-md-link-mark">](${linkUrl})</span></span>`;
+    if (linkUrl !== undefined) {
+      const label = linkText.replace(/\\([\\[\]])/gu, '<span class="core-md-link-mark">\\</span>$1');
+      return `<span class="core-md-link" data-url="${linkUrl}" title="Ctrl+click to open ${linkUrl}"><span class="core-md-link-mark">[</span>${label}<span class="core-md-link-mark">](${linkUrl})</span></span>`;
+    }
     if (code !== undefined) return `<code>${code}</code>`;
     if (bold !== undefined) return `<strong>${bold}</strong>`;
     if (underline !== undefined) return `<u>${underline}</u>`;
@@ -34,8 +68,8 @@ export function inlineHtml(value: string) {
         ? `<mark class="core-md-highlight" data-highlight="${colour.name}">${colour.text}</mark>`
         : `<mark class="core-md-highlight">${highlight}</mark>`;
     }
-    if (italic !== undefined) return `<em>${italic}</em>`;
-    if (imageSrc !== undefined) return `<img class="core-md-image" alt="${imageAlt}" src="${escapeHtml(expandMediaReference(imageSrc))}">`;
+    if (italic !== undefined || underscoreItalic !== undefined) return `<em>${italic ?? underscoreItalic}</em>`;
+    if (imageSrc !== undefined) return imageHtml(imageAlt, imageSrc);
     // A footnote marker keeps its literal `[^n]` text inside the span, so it
     // serializes and caret-measures exactly like a wikilink (unknown span = transparent).
     if (footnote !== undefined) return `<span class="core-md-fnref" data-fn="${footnoteLabel}">${footnote}</span>`;
@@ -161,15 +195,16 @@ export function countWords(markdown: string) {
 /** The toolbar's Heading button: each selected line becomes an H2, or back to
  * text when it already is a heading. List items, quotes and tasks keep their
  * own mark (E17). */
-export function toggleHeading(body: string, start: number, end: number): { body: string; caret: number } {
+export function toggleHeading(body: string, start: number, end: number, level?: number): { body: string; caret: number } {
   if (end > start && body[end - 1] === "\n") end -= 1;
   const from = body.lastIndexOf("\n", start - 1) + 1;
   const newline = body.indexOf("\n", end);
   const to = newline < 0 ? body.length : newline;
   const lines = body.slice(from, to).split("\n").map((line) => {
-    if (/^#{1,3} /u.test(line)) return line.replace(/^#{1,3} /u, "");
+    const heading = /^(#{1,6}) (.*)$/u.exec(line);
+    if (heading) return level === undefined || heading[1].length === level ? heading[2] : `${"#".repeat(level)} ${heading[2]}`;
     if (!line.trim() || /^\t*(?:> ?|- \[[ xX]\]|[-*+] |\d+\. )/u.test(line)) return line;
-    return `## ${line}`;
+    return `${"#".repeat(level ?? 2)} ${line}`;
   });
   const replaced = lines.join("\n");
   return { body: body.slice(0, from) + replaced + body.slice(to), caret: from + replaced.length };
@@ -185,7 +220,7 @@ export function wrapLink(body: string, start: number, end: number): { body: stri
 }
 
 /** A line's nesting tabs, block mark (heading, quote, task box, bullet, number) and leading tabs. */
-const BLOCK_PREFIX = /^\t*(?:#{1,3} |> ?|- \[[ xX]\] ?|[-*+] |\d+\. )?\t*/u;
+const BLOCK_PREFIX = /^\t*(?:#{1,6} |> ?|- \[[ xX]\] ?|[-*+] |\d+\. )?\t*/u;
 
 export function toggleInlineMark(
   body: string,

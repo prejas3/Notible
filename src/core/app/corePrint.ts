@@ -51,10 +51,13 @@ export function printableDocument(title: string, bodyHtml: string, options: Core
   return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title || "Untitled")}</title><style>
 @page { margin: ${options.marginMm}mm; }
 body { font: ${options.fontPt}pt/1.5 Georgia, "Times New Roman", serif; color: #111; margin: 0; }
-h1, h2, h3 { line-height: 1.25; page-break-after: avoid; }
+h1, h2, h3, h4, h5, h6 { line-height: 1.25; page-break-after: avoid; }
 h1 { font-size: ${(options.fontPt * 1.9).toFixed(1)}pt; }
 h2 { font-size: ${(options.fontPt * 1.5).toFixed(1)}pt; }
 h3 { font-size: ${(options.fontPt * 1.2).toFixed(1)}pt; }
+h4 { font-size: ${(options.fontPt * 1.15).toFixed(1)}pt; }
+h5 { font-size: ${(options.fontPt * 1.08).toFixed(1)}pt; }
+h6 { font-size: ${options.fontPt}pt; }
 .core-print-title { margin: 0 0 0.2em; }
 .core-print-date { margin: 0 0 1.5em; color: #666; font-size: ${(options.fontPt * 0.85).toFixed(1)}pt; }
 p, li { orphans: 2; widows: 2; }

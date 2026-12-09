@@ -120,16 +120,16 @@ import { CoreSwitch } from "./CoreSwitch.tsx";
 import { McpCleanupPanel, listHeldIds, useMcpCleanupHeartbeat } from "./McpCleanupPanel.tsx";
 import { startMcpWriteEvents } from "./mcpStartup.ts";
 import { settleDrafts } from "./settleDrafts.ts";
-import { documentFromText, textFromDocument } from "./coreDocument.ts";
+import { documentFromText, readableDocumentText, textFromDocument } from "./coreDocument.ts";
 import { objectToMarkdown, parseMarkdownTransfer, validateMarkdownWorkProps } from "./coreMarkdownTransfer.ts";
 import { GrantedFolderSettings, PluginHotkeySettings } from "./CoreSettingsPanels.tsx";
 import { mediaSharingStatus, saveMedia, setMediaSharing, setTrayTexts, setUiLanguage, setBeforeExit, quitApp, watchExternalChanges } from "../data/core-data-api.ts";
 import { collapseMediaReference } from "./mediaRef.ts";
 import { calendarSharingStatus, setCalendarSharing } from "../data/calendar-api.ts";
-import { CoreMarkdownEditor, markdownFromCoreHtml, placeCaretAtMarkdownOffset, renderCoreMarkdown } from "./CoreMarkdownEditor.tsx";
+import { CoreMarkdownEditor, documentWithEditorLayout, markdownFromCoreHtml, markdownOffsetAt, placeCaretAtMarkdownOffset, renderCoreMarkdown, type LocalMarkdownAnchor } from "./CoreMarkdownEditor.tsx";
 import { CORE_PRINT_DEFAULTS, normalizeCorePrintOptions, printDocumentHtml, printableDocument, type CorePrintOptions } from "./corePrint.ts";
 import { detectWikilinkTrigger, resolveBacklinks, resolveWikilinkTarget, wikilinkSuggestions } from "./coreBacklinks.ts";
-import { countWords } from "./coreMarkdownMarks.ts";
+import { countWords, LINK_URL } from "./coreMarkdownMarks.ts";
 import { CoreLanguagesPanel } from "./CoreLanguagesPanel.tsx";
 import { isPluginUpdateCompatible } from "../extensions";
 import { getThemePackState, selectThemePack, setThemePackHost, setThemePacks, useThemePacks, type ThemePackHost } from "./themePacks.ts";
@@ -148,6 +148,21 @@ import { CoreUpdateToast } from "./CoreUpdateToast.tsx";
 import { ContainerModulePicker } from "../../product/ContainerModulePicker";
 import "./core-only.css";
 import "./midnight-theme.css";
+
+function markdownSnippet(source: string, query: string) {
+  if (!query.trim()) return "";
+  const template = document.createElement("template");
+  template.innerHTML = renderCoreMarkdown(source);
+  const content = template.content;
+  for (const marker of content.querySelectorAll(".core-md-link-mark, .core-md-task-box, .core-md-block-label")) marker.remove();
+  for (const link of content.querySelectorAll(".core-md-wikilink")) {
+    const raw = (link.textContent ?? "").slice(2, -2);
+    link.textContent = (raw.includes("|") ? raw.slice(raw.indexOf("|") + 1) : raw).trim();
+  }
+  for (const image of content.querySelectorAll("img")) image.replaceWith(image.alt);
+  for (const block of content.querySelectorAll("p, h1, h2, h3, h4, h5, h6, li, pre, blockquote, figure, td, th, br")) block.after(" ");
+  return snippetFor((content.textContent ?? "").replaceAll("\u200b", ""), query);
+}
 
 /**
  * A screen in the shell.
@@ -332,6 +347,16 @@ function sortNotes(objects: PluginObject[]) {
 
 /** Keep in step with `.core-slash-menu`'s max-height in core-only.css. */
 const SLASH_MENU_MAX_HEIGHT = 288;
+
+type LinkDraft = {
+  noteId: string | null;
+  original: string;
+  source: string;
+  start: number;
+  end: number;
+  selection: Range;
+  label: string;
+};
 /** Built-in tree containers. Plugin-declared types with `behaviour.container`
  * in their schema are merged in at runtime — see `containerTypes` useMemo. */
 const STATIC_CONTAINER_TYPES = new Set(["space", "folder", "project"]);
@@ -366,8 +391,9 @@ function behaviourOf(schema: string): { container?: boolean; treeHidden?: boolea
 /** Slash commands whose inserted block ends with the caret outside any
  * editable text run (a quote/table/etc, not a heading/list where typing
  * continues on the same line) — see selectSlashCommand. */
-const TERMINAL_BLOCK_COMMAND_IDS = new Set(["quote", "code-block", "columns", "calendar", "divider", "query", "table"]);
-const SLASH_CARET_INSIDE: Record<string, number> = { "code-block": "```\n".length, link: "[".length, table: "| ".length };
+const TERMINAL_BLOCK_COMMAND_IDS = new Set(["quote", "code-block", "columns", "calendar", "divider", "query", "table", "mermaid", "compare"]);
+const PREFILLED_CODE_COMMAND_IDS = new Set(["mermaid", "compare"]);
+const SLASH_CARET_INSIDE: Record<string, number> = { "code-block": "```\n".length, table: "| ".length };
 /** Types that mount a plugin-owned surface instead of the plain note editor
  * (via containerSlot), beyond the true tree containers in containerTypes —
  * a whiteboard is a leaf object, not a container, so it stays out of the
@@ -671,6 +697,8 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   // What this editor last loaded or saved — a conflict whose fresh row differs
   // from it was written by someone else (sync, a plugin).
   const lastPersistedRef = useRef<{ title: string; content: string }>({ title: "", content: "" });
+  const bodyVersion = useRef(0);
+  const savedBodyVersion = useRef(0);
   // A ref, not the `dirty` state: async callbacks must read today's value.
   const dirtyRef = useRef(false);
   useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
@@ -782,7 +810,11 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   const [slashFilter, setSlashFilter] = useState("");
   const [slashRange, setSlashRange] = useState<{ start: number; end: number } | null>(null);
   const [slashActiveIndex, setSlashActiveIndex] = useState(0);
-  const [slashMenuPosition, setSlashMenuPosition] = useState<{ top: number; left: number } | null>(null);
+  const [slashMenuPosition, setSlashMenuPosition] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
+  const slashMenuRef = useRef<HTMLDivElement>(null);
+  const selectedSlashLink = useRef<LinkDraft | null>(null);
+  const [linkDraft, setLinkDraft] = useState<LinkDraft | null>(null);
+  const [linkError, setLinkError] = useState("");
   const bodyEditorRef = useRef<HTMLDivElement | null>(null);
   // The menu is positioned against this element, so the caret maths must use it
   // too. It used to use `editor.parentElement`, which is `.core-editor-content-wrap`
@@ -796,6 +828,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   // nowhere at all). A child's effects run before its parent's, so an effect
   // keyed on `body` here is guaranteed to see the new HTML.
   const pendingCaretRef = useRef<number | null>(null);
+  const localMarkdownAnchor = useRef<LocalMarkdownAnchor | undefined>(undefined);
 
   // Real navigation history (B5): every explicit section/settings-section nav
   // click pushes the current location so "Back" can unwind more than one
@@ -961,15 +994,20 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     // whatever the sidebar search happens to be filtered to.
     return wikilinkSuggestions(slashFilter, allObjects.filter((object) => object.id !== selectedId));
   }, [allObjects, menuMode, selectedId, slashFilter, slashMenuOpen]);
+  function slashCommandMatches({ pluginId, command }: (typeof allCommands)[number], filter: string) {
+    const needle = filter.trim().toLocaleLowerCase();
+    return !needle || [command.name, shownTitle(pluginId, command.name), command.id, pluginId, command.description ?? ""]
+      .some((value) => value.toLocaleLowerCase().includes(needle));
+  }
   const slashMatches = useMemo(() => {
     if (!slashMenuOpen || menuMode !== "command") return [];
-    const needle = slashFilter.trim().toLocaleLowerCase();
     const anchor = window.getSelection()?.anchorNode;
     const element = anchor instanceof Element ? anchor : anchor?.parentElement;
     const insideCode = Boolean(element?.closest(".core-editor-content pre.core-code-block > code"));
     return allCommands
+      .filter(({ pluginId, command }) => !selectedSlashLink.current || (pluginId === CORE_COMMAND_SOURCE && command.id === "link"))
       .filter(({ command }) => !command.id.startsWith(CODE_FORMAT_COMMAND) || (insideCode && codeFormatCommandOffered(command.id, body, slashRange?.start ?? -1)))
-      .filter(({ pluginId, command }) => !needle || command.name.toLocaleLowerCase().includes(needle) || shownTitle(pluginId, command.name).toLocaleLowerCase().includes(needle) || command.id.toLocaleLowerCase().includes(needle) || pluginId.toLocaleLowerCase().includes(needle) || (command.description ?? "").toLocaleLowerCase().includes(needle))
+      .filter((entry) => slashCommandMatches(entry, slashFilter))
       .slice(0, 40);
   }, [allCommands, body, menuMode, slashFilter, slashMenuOpen, slashRange, t]);
 
@@ -998,8 +1036,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   const updateSlashMenuPosition = useCallback(() => {
     const editor = bodyEditorRef.current;
     const wrap = bodyWrapRef.current;
+    const menu = slashMenuRef.current;
     const selection = window.getSelection();
-    if (!editor || !wrap || !selection?.rangeCount || !editor.contains(selection.anchorNode)) return;
+    if (!editor || !wrap || !menu || !selection?.rangeCount || !editor.contains(selection.anchorNode)) return;
     const range = selection.getRangeAt(0).cloneRange();
     range.collapse(true);
     const wrapRect = wrap.getBoundingClientRect();
@@ -1007,27 +1046,115 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     const menuWidth = Math.min(420, Math.max(0, wrap.clientWidth - 12));
     const maxLeft = Math.max(6, wrap.clientWidth - menuWidth - 6);
     const left = Math.min(maxLeft, Math.max(6, markerRect.left - wrapRect.left));
-    const belowTop = markerRect.bottom - wrapRect.top + 6;
-    const menuHeight = Math.min(SLASH_MENU_MAX_HEIGHT, Math.max(140, wrap.clientHeight - 12));
-    // Room is measured against the window, not the wrap: in a short note the
-    // wrap ends just under the text, which flipped the menu above the caret
-    // even with the whole screen free below (E13).
+    // Measure the filtered rows, including overflow beyond the current cap.
+    const contentHeight = Math.min(SLASH_MENU_MAX_HEIGHT, menu.scrollHeight + menu.offsetHeight - menu.clientHeight);
     const roomBelow = window.innerHeight - markerRect.bottom - 6;
-    const roomAbove = markerRect.top - Math.max(0, wrapRect.top) - 6;
-    const top = roomBelow >= menuHeight || roomBelow >= roomAbove
-      ? belowTop
-      : Math.max(6, markerRect.top - wrapRect.top - menuHeight - 6);
-
-    setSlashMenuPosition({ top, left });
+    const roomAbove = markerRect.top - 6;
+    const below = roomBelow >= contentHeight || roomBelow >= roomAbove;
+    const maxHeight = Math.max(0, Math.min(SLASH_MENU_MAX_HEIGHT, below ? roomBelow : roomAbove));
+    const top = below ? markerRect.bottom - wrapRect.top + 6
+      : markerRect.top - wrapRect.top - Math.min(contentHeight, maxHeight) - 6;
+    setSlashMenuPosition((previous) => previous?.top === top && previous.left === left && previous.maxHeight === maxHeight
+      ? previous : { top, left, maxHeight });
   }, []);
 
   function closeSlashMenu() {
+    selectedSlashLink.current = null;
     setSlashMenuOpen(false);
     setMenuMode("command");
     setSlashFilter("");
     setSlashRange(null);
     setSlashActiveIndex(0);
     setSlashMenuPosition(null);
+  }
+
+  function slashEditAnchor(position: number, caret = position): LocalMarkdownAnchor | undefined {
+    const selection = window.getSelection();
+    const node = selection?.anchorNode;
+    if (!node || !bodyEditorRef.current?.contains(node)) return undefined;
+    return {
+      node, offset: selection.anchorOffset, position, caret,
+      onApplied: () => { pendingCaretRef.current = null; localMarkdownAnchor.current = undefined; },
+    };
+  }
+
+  function captureLinkDraft(start: number, end: number, label: string, source = bodyRef.current): LinkDraft | null {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || !bodyEditorRef.current?.contains(selection.anchorNode)) return null;
+    return {
+      noteId: selectedIdRef.current, original: bodyRef.current, source, start, end, label,
+      selection: selection.getRangeAt(0).cloneRange(),
+    };
+  }
+
+  function openSlashForSelection() {
+    const root = bodyEditorRef.current;
+    const selection = window.getSelection();
+    if (!root || !selection?.rangeCount || selection.isCollapsed) return false;
+    const range = selection.getRangeAt(0);
+    if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return false;
+    const label = range.toString().trim();
+    const element = range.commonAncestorContainer instanceof Element ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
+    if (!label || label.includes("\n") || element?.closest("code, pre, figure, [contenteditable=false]")) return false;
+    const source = markdownFromCoreHtml(root);
+    const start = markdownOffsetAt(root, range.startContainer, range.startOffset, source);
+    const end = markdownOffsetAt(root, range.endContainer, range.endOffset, source);
+    if (start >= end || source.slice(start, end).includes("\n")) return false;
+    const draft = captureLinkDraft(start, end, label, source);
+    if (!draft) return false;
+    selectedSlashLink.current = draft;
+    setSlashMenuOpen(true);
+    setMenuMode("command");
+    setSlashRange({ start, end });
+    setSlashFilter("");
+    setSlashActiveIndex(0);
+    return true;
+  }
+
+  function cancelLink() {
+    const draft = linkDraft;
+    setLinkDraft(null);
+    if (!draft) return;
+    requestAnimationFrame(() => {
+      const root = bodyEditorRef.current;
+      if (selectedIdRef.current !== draft.noteId || !root?.contains(draft.selection.commonAncestorContainer)) return;
+      root.focus({ preventScroll: true });
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(draft.selection);
+    });
+  }
+
+  function insertLink(draft: LinkDraft, inputLabel: string, inputUrl: string) {
+    const label = inputLabel.trim();
+    const url = inputUrl.trim().replaceAll("(", "%28").replaceAll(")", "%29");
+    if (!label) {
+      setLinkError(t("Enter link text."));
+      return;
+    }
+    if (!LINK_URL.test(url) || !URL.canParse(url)) {
+      setLinkError(t("Enter a valid web or email URL."));
+      return;
+    }
+    if (selectedIdRef.current !== draft.noteId || bodyRef.current !== draft.original) {
+      cancelLink();
+      return;
+    }
+    const markdown = `[${label.replace(/[\\[\]]/gu, "\\$&")}](${url})`;
+    const caret = draft.start + markdown.length;
+    const next = draft.source.slice(0, draft.start) + markdown + draft.source.slice(draft.end);
+    localMarkdownAnchor.current = {
+      node: draft.selection.endContainer, offset: draft.selection.endOffset, position: draft.end, caret,
+      onApplied: () => { pendingCaretRef.current = null; localMarkdownAnchor.current = undefined; },
+    };
+    draftVersion.current += 1;
+    bodyVersion.current += 1;
+    bodyRef.current = next;
+    setBody(next);
+    setDirty(true);
+    setSlashInsertNonce((current) => current + 1);
+    pendingCaretRef.current = caret;
+    setLinkDraft(null);
   }
 
   /** Replace the trigger token with `text` and put the caret after it. Shared by
@@ -1038,7 +1165,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       return;
     }
     const nextBody = body.slice(0, slashRange.start) + text + body.slice(slashRange.end);
+    localMarkdownAnchor.current = slashEditAnchor(slashRange.end, slashRange.start + text.length);
     draftVersion.current += 1;
+    bodyVersion.current += 1;
     bodyRef.current = nextBody;
     setBody(nextBody);
     setDirty(true);
@@ -1070,8 +1199,10 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     }
     applyTitle(field.value.slice(0, field.selectionStart).trimEnd());
     const nextBody = body ? `${tail}\n${body}` : tail;
+    bodyVersion.current += 1;
     bodyRef.current = nextBody;
     setBody(nextBody);
+    localMarkdownAnchor.current = undefined;
     setSlashInsertNonce((current) => current + 1);
     pendingCaretRef.current = 0;
   }
@@ -1084,13 +1215,27 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     closeSlashMenu();
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!slashMenuOpen) return;
     const syncPosition = () => updateSlashMenuPosition();
     syncPosition();
     window.addEventListener("resize", syncPosition);
-    return () => window.removeEventListener("resize", syncPosition);
-  }, [slashFilter, slashMenuOpen, updateSlashMenuPosition]);
+    window.addEventListener("scroll", syncPosition, true);
+    return () => {
+      window.removeEventListener("resize", syncPosition);
+      window.removeEventListener("scroll", syncPosition, true);
+    };
+  }, [slashFilter, slashMenuOpen, slashMatches.length, wikilinkMatches.length, updateSlashMenuPosition]);
+
+  useLayoutEffect(() => {
+    const menu = slashMenuRef.current;
+    const row = menu?.children[slashActiveIndex];
+    if (!slashMenuOpen || !menu || !row) return;
+    const item = row.getBoundingClientRect();
+    const box = menu.getBoundingClientRect();
+    if (item.top < box.top) menu.scrollTop -= box.top - item.top;
+    else if (item.bottom > box.bottom) menu.scrollTop += item.bottom - box.bottom;
+  }, [slashActiveIndex, slashFilter, slashMenuOpen, slashMenuPosition]);
 
   /** "/Image": a picture from a file goes where the command was typed, stored
    * the same way as a pasted one (E14). */
@@ -1115,7 +1260,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       const current = bodyRef.current;
       const position = Math.min(at, current.length);
       const nextBody = current.slice(0, position) + markdown + current.slice(position);
+      localMarkdownAnchor.current = slashEditAnchor(position, position + markdown.length);
       draftVersion.current += 1;
+      bodyVersion.current += 1;
       bodyRef.current = nextBody;
       setBody(nextBody);
       setDirty(true);
@@ -1134,12 +1281,15 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     const language = entry.command.insertsBlock?.language ?? "";
     const noteId = selectedIdRef.current;
     const version = draftVersion.current;
+    const anchor = slashEditAnchor(range.end);
     let source: unknown;
     try { source = await entry.command.execute(); } catch (value) { showError(value); return; }
     if (selectedIdRef.current !== noteId || draftVersion.current !== version || typeof source !== "string") return;
     const inserted = pluginBlockInsertion(bodyRef.current, range.start, range.end, language, source);
     if (!inserted) return;
+    localMarkdownAnchor.current = anchor && { ...anchor, caret: inserted.caret };
     draftVersion.current += 1;
+    bodyVersion.current += 1;
     bodyRef.current = inserted.body;
     setBody(inserted.body);
     setDirty(true);
@@ -1147,12 +1297,21 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     pendingCaretRef.current = inserted.caret;
   }
   function selectSlashCommand(entry: { pluginId: string; command: CommandRegistration }) {
+    if (entry.pluginId === CORE_COMMAND_SOURCE && entry.command.id === "link") {
+      const draft = selectedSlashLink.current ?? (slashRange && captureLinkDraft(slashRange.start, slashRange.end, ""));
+      setLinkDraft(draft);
+      setLinkError("");
+      closeSlashMenu();
+      return;
+    }
     // CODE-FORMAT (Hive #35): rewrite the code block the "/" was typed in.
     if (entry.pluginId === CORE_COMMAND_SOURCE && entry.command.id.startsWith(CODE_FORMAT_COMMAND)) {
       const formatted = slashRange ? codeFormatInBody(body, slashRange.start, slashRange.end, entry.command.id.slice(CODE_FORMAT_COMMAND.length) as CodeFormatAction) : null;
       if (formatted) {
+        localMarkdownAnchor.current = slashRange ? slashEditAnchor(slashRange.end, formatted.caret) : undefined;
         if (formatted.error) showNotice(t(formatted.error.error, formatted.error.values));
         draftVersion.current += 1;
+        bodyVersion.current += 1;
         bodyRef.current = formatted.body;
         setBody(formatted.body);
         setDirty(true);
@@ -1170,6 +1329,12 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     const replacement = entry.pluginId === CORE_COMMAND_SOURCE ? entry.command.execute() : "";
     if (slashRange) {
       let insertion = typeof replacement === "string" ? replacement : "";
+      const after = body.slice(slashRange.end);
+      const prefilled = entry.pluginId === CORE_COMMAND_SOURCE && PREFILLED_CODE_COMMAND_IDS.has(entry.command.id);
+      if (prefilled) {
+        if (slashRange.start > 0 && body[slashRange.start - 1] !== "\n") insertion = "\n" + insertion;
+        if (after.trim() && !after.startsWith("\n")) insertion += "\n";
+      }
       // Quote/code/table/columns/calendar/divider all end with the caret
       // OUTSIDE any editable text run. renderCoreMarkdown skips blank
       // lines entirely (no <p> for them), so with nothing after the
@@ -1177,17 +1342,19 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       // block itself — there's nowhere else to go. When the command is
       // one of these and nothing follows in the note, append an empty
       // paragraph placeholder so a normal typing spot actually exists.
-      if (entry.pluginId === CORE_COMMAND_SOURCE && TERMINAL_BLOCK_COMMAND_IDS.has(entry.command.id) && !body.slice(slashRange.end).trim()) {
+      if (entry.pluginId === CORE_COMMAND_SOURCE && TERMINAL_BLOCK_COMMAND_IDS.has(entry.command.id) && !after.trim()) {
         insertion += `\n${String.fromCharCode(0x200b)}`;
       }
-      const nextBody = body.slice(0, slashRange.start) + insertion + body.slice(slashRange.end);
+      const nextBody = body.slice(0, slashRange.start) + insertion + after;
       // Where the caret lands inside a block that needs typing into: a code
       // block's empty line (after it, code became plain paragraphs, E9), a
       // link's text, a table's first cell (E14).
       const caretInside = entry.pluginId === CORE_COMMAND_SOURCE ? SLASH_CARET_INSIDE[entry.command.id] : undefined;
-      const caretTarget = slashRange.start + (caretInside ?? insertion.length);
+      const caretTarget = slashRange.start + (caretInside ?? insertion.length) + (prefilled && after.trim() && after.startsWith("\n") ? 1 : 0);
+      localMarkdownAnchor.current = slashEditAnchor(slashRange.end, caretTarget);
       if (entry.pluginId === CORE_COMMAND_SOURCE && entry.command.id === "image") void insertImageFromFile(slashRange.start);
       draftVersion.current += 1;
+      bodyVersion.current += 1;
       bodyRef.current = nextBody;
       setBody(nextBody);
       setDirty(true);
@@ -1869,7 +2036,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
 
   function matchesNoteSearch(object: PluginObject, value: string) {
     // Every word, anywhere in the item (R5 F1).
-    return matchesAllWords([object.title, textFromDocument(object.content), object.props], value);
+    return matchesAllWords([object.title, readableDocumentText(textFromDocument(object.content)), object.props], value);
   }
 
   const startupPlugins = useRef<Promise<void> | null>(null);
@@ -1973,7 +2140,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     }
   }
 
-  async function saveLeftNote(note: { id: string; title: string; content: string; updatedAt: number | undefined }) {
+  async function saveLeftNote(note: { id: string; title: string; content?: string; updatedAt: number | undefined }) {
     const patch = { title: note.title, content: note.content };
     try {
       const { updated } = await updateWinningConflicts(note.id, patch, note.updatedAt);
@@ -2023,7 +2190,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     // words typed: switching clears the pending timer and resets `dirty`
     // below. Save them from a snapshot first.
     if (dirtyRef.current && selectedIdRef.current && selectedIdRef.current !== object.id) {
-      void saveLeftNote({ id: selectedIdRef.current, title: titleRef.current.trim(), content: documentFromText(bodyRef.current), updatedAt: selectedUpdatedAtRef.current });
+      void saveLeftNote({ id: selectedIdRef.current, title: titleRef.current.trim(), content: editorDocumentForSave(), updatedAt: selectedUpdatedAtRef.current });
     }
     if (selectedIdRef.current && selectedIdRef.current !== object.id) {
       if (!untouchedBlankNote()) {
@@ -2048,6 +2215,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     setTitle(titleValue);
     titleRef.current = titleValue;
     const bodyValue = textFromDocument(object.content);
+    savedBodyVersion.current = bodyVersion.current;
     setBody(bodyValue);
     bodyRef.current = bodyValue;
     setDirty(false);
@@ -2066,11 +2234,13 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       localStorage.removeItem(UNSAVED_DRAFT_KEY + object.id);
       draft = JSON.parse(raw) as { title?: unknown; content?: unknown };
     } catch { return; }
-    if (typeof draft?.content !== "string" || typeof draft.title !== "string") return;
-    if (draft.content === (object.content ?? "") && draft.title === (object.title ?? "")) return;
+    if (typeof draft?.title !== "string") return;
+    const content = typeof draft.content === "string" ? draft.content : object.content;
+    if (content === object.content && draft.title === (object.title ?? "")) return;
     setTitle(draft.title);
     titleRef.current = draft.title;
-    const bodyValue = textFromDocument(draft.content);
+    const bodyValue = textFromDocument(content);
+    if (content !== object.content) bodyVersion.current += 1;
     setBody(bodyValue);
     bodyRef.current = bodyValue;
     setDirty(true);
@@ -2439,7 +2609,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       const { type, title, body, props } = parseMarkdownTransfer(await file.text(), file.name.replace(/\.(?:md|markdown|mdx)$/iu, ""));
       const schema = type === "note" ? undefined : (await coreDataApi.types.list()).find((entry) => entry.name === type)?.schema;
       const object = await coreDataApi.objects.create({ type, title, props: JSON.stringify(validateMarkdownWorkProps(props, schema)) });
-      const updated = await coreDataApi.objects.update(object.id, { content: documentFromText(body) }, object.updated_at);
+      const updated = await coreDataApi.objects.update(object.id, { content: documentFromText(body, true) }, object.updated_at);
       setObjects((current) => [updated, ...current.filter((item) => item.id !== updated.id)]);
       setAllObjects((current) => [updated, ...current.filter((item) => item.id !== updated.id)]);
       loadEditor(updated);
@@ -2638,6 +2808,13 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     }
   }
 
+  function editorDocumentForSave() {
+    // A title edit must preserve the stored document bytes, including any
+    // whitespace or structure the editor did not render verbatim.
+    if (bodyVersion.current === savedBodyVersion.current) return undefined;
+    return documentWithEditorLayout(bodyEditorRef.current, bodyRef.current, proseProfile?.profile.dashList ?? true, lastPersistedRef.current.content);
+  }
+
   async function saveNote() {
     const id = selectedIdRef.current;
     if (!id) return;
@@ -2653,20 +2830,23 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     lastSaveFailedRef.current = false;
     const versionAtStart = draftVersion.current;
     const selectedIdAtStart = id;
+    const bodyVersionAtStart = bodyVersion.current;
     setSaving(true);
     try {
       // An empty title is persisted as-is; every list/export site already
       // falls back to "Untitled note" for display, and the title field shows a
       // placeholder instead of a literal string the user has to delete.
-      const patch: { title: string; content?: string } = { title: titleRef.current.trim(), content: documentFromText(bodyRef.current) };
+      const patch: { title: string; content?: string } = { title: titleRef.current.trim(), content: editorDocumentForSave() };
 
       // Saves are serialized (savingRef), so a conflict means another writer.
       // Typing wins; theirs is already in history (sync and plugin writes record it).
       const { updated, fresh } = await updateWinningConflicts(id, patch, selectedUpdatedAtRef.current);
       const changedElsewhere = fresh ? fresh.title !== lastPersistedRef.current.title || fresh.content !== lastPersistedRef.current.content : false;
-      lastPersistedRef.current = { title: updated.title, content: updated.content };
-
-      selectedUpdatedAtRef.current = updated.updated_at;
+      if (selectedIdRef.current === selectedIdAtStart) {
+        lastPersistedRef.current = { title: updated.title, content: updated.content };
+        selectedUpdatedAtRef.current = updated.updated_at;
+        if (patch.content !== undefined) savedBodyVersion.current = bodyVersionAtStart;
+      }
       setObjects((current) => current.map((item) => item.id === updated.id ? updated : item));
       // allObjects too: links and backlinks read it, and a save can bring new
       // props from Rust (a renamed note's previousTitles, E22).
@@ -3496,6 +3676,34 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   const titleField = selected && <textarea className="core-title-input" rows={1} spellCheck={false} value={title} placeholder={selected.type === "project" ? t("Untitled project") : selected.type === "note" ? t("Untitled note") : t("Untitled")} onKeyDown={(event) => { if (event.nativeEvent.isComposing) return; if (event.key === "Escape" && untouchedBlankNote()) { event.preventDefault(); discardBlankNote(); } else if (event.key === "Enter") { event.preventDefault(); enterBodyFromTitle(event.currentTarget); } }} onChange={(event) => applyTitle(event.target.value)} aria-label={t("Note title")} />;
   return (
     <main className={`core-shell core-${density}${focusModeOn ? " core-focus-mode" : ""}${sidebarOpen ? " is-sidebar-open" : ""}`} data-core-only="true" data-notible-density={density}>
+      {linkDraft && <div className="core-modal-backdrop" role="presentation" onMouseDown={(event) => {
+        if (event.target === event.currentTarget) cancelLink();
+      }}>
+        <form className="core-modal core-link-dialog" role="dialog" aria-modal="true" aria-labelledby="core-link-dialog-title"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelLink(); }
+            if (event.key === "Tab") {
+              const fields = event.currentTarget.querySelectorAll<HTMLElement>("input, button");
+              const first = fields[0];
+              const last = fields[fields.length - 1];
+              const wrapTo = event.shiftKey && event.target === first ? last : !event.shiftKey && event.target === last ? first : null;
+              if (wrapTo) { event.preventDefault(); wrapTo.focus(); }
+            }
+          }} onSubmit={(event) => {
+            event.preventDefault();
+            const fields = new FormData(event.currentTarget);
+            insertLink(linkDraft, String(fields.get("text") ?? ""), String(fields.get("url") ?? ""));
+          }} noValidate>
+          <h3 id="core-link-dialog-title">{t("Insert link")}</h3>
+          <label>{t("Text")}<input name="text" defaultValue={linkDraft.label} autoFocus={!linkDraft.label} /></label>
+          <label>{t("URL")}<input name="url" inputMode="url" placeholder="https://" autoFocus={Boolean(linkDraft.label)} /></label>
+          {linkError && <p role="alert">{linkError}</p>}
+          <div className="core-modal-actions">
+            <button type="button" className="core-button" onClick={cancelLink}>{t("Cancel")}</button>
+            <button type="submit" className="core-button core-button-primary">{t("Insert link")}</button>
+          </div>
+        </form>
+      </div>}
       {sidebarOpen && <div className="core-sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
       <aside className="core-sidebar" data-notible-region="sidebar" id="core-sidebar">
         <div className="core-sidebar-content" ref={sidebarContentRef}>
@@ -3558,7 +3766,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                 <div className="core-object-list core-search-hits">
                   {visibleObjects.map(({ object }) => {
                     const parent = allObjects.find((candidate) => candidate.id === objectParentId(object));
-                    const snippet = snippetFor(textFromDocument(object.content), query);
+                    const snippet = markdownSnippet(textFromDocument(object.content), query);
                     return <button type="button" key={object.id} className={`core-object-row core-search-setting core-search-hit${selectedId === object.id ? " is-selected" : ""}`} aria-current={selectedId === object.id ? "true" : undefined} onClick={() => void openObject(object.id)}>
                       <span className="core-object-row-icon">{iconForObjectType(object.type)}</span>
                       <strong title={object.title || undefined}>{object.title || t("Untitled note")}</strong>
@@ -3647,7 +3855,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                 }}
                 onFocus={(event) => event.target.removeAttribute("data-tooltip-dismissed")}
               >
-                {/* Not on projects and workspaces: their tabs are the point, and "plain note editor" read as "lose my dashboard". */}{containerSlot && hasContainerSurface(selected.type, containerTypes, objectTabTypes) && selected.type !== "project" && selected.type !== "space" && <button type="button" className="core-icon-action core-action-tooltip" onClick={() => setUseLegacyContainer((current) => !current)} aria-label={useLegacyContainer ? t("Use table/board view") : t("Use plain note editor")}>{useLegacyContainer ? <Table2 size={15} /> : <FileText size={15} />}</button>}
+                {/* Not on projects and workspaces: their tabs are the point, and "plain note editor" read as "lose my dashboard". */}{containerSlot && hasContainerSurface(selected.type, containerTypes, objectTabTypes) && selected.type !== "project" && selected.type !== "space" && <button type="button" className="core-button core-button-secondary core-note-action" onClick={() => setUseLegacyContainer((current) => !current)} aria-label={useLegacyContainer ? t("Use table/board view") : t("Use plain note editor")}>{useLegacyContainer ? <Table2 size={15} aria-hidden="true" /> : <FileText size={15} aria-hidden="true" />}<span>{useLegacyContainer ? t("Use table/board view") : t("Use plain note editor")}</span></button>}
                 {selected && objectParentId(selected) && <button type="button" className={selected.type === "project" ? "core-icon-action core-action-tooltip" : "core-button core-button-secondary core-note-action"} onClick={() => void goToParent()} disabled={busyVisible} aria-label={t("Back to parent")}><ArrowLeft size={15} aria-hidden="true" />{selected.type !== "project" && <span>{t("Back to parent")}</span>}</button>}
                 {propertiesSlot && !hasContainerSurface(selected.type, containerTypes, objectTabTypes) && <button type="button" className={`core-button core-button-secondary core-note-action core-properties-toggle${propertiesOpen ? " is-active" : ""}`} onClick={() => setPropertiesOpen((current) => !current)} aria-expanded={propertiesOpen} aria-controls="core-note-properties" aria-label={t("Properties")}><PanelRight size={15} aria-hidden="true" /><span>{t("Properties")}</span></button>}
                 <div className="core-move-wrap" ref={movePickerOpen ? movePickerRef : undefined}><button type="button" className="core-button core-button-secondary core-note-action" onClick={() => setMovePickerOpen((current) => !current)} aria-expanded={movePickerOpen} aria-label={t("Move to…")}><FolderPlus size={15} aria-hidden="true" /><span>{t("Move to…")}</span></button>{movePickerOpen && selected && <CoreMovePicker
@@ -3682,6 +3890,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
               {containerSlot && hasContainerSurface(selected.type, containerTypes, objectTabTypes) && !(useLegacyContainer && selected.type !== "project" && selected.type !== "space") ? containerSlot(selected.id, selected.type, openObject) : <>
               <div className="core-editor-body-wrap" ref={bodyWrapRef} style={{ ["--nb-editor-font" as string]: editorFont }}>
                 <CoreMarkdownEditor
+                  documentId={selected.id}
                   value={body}
                   dashList={proseProfile?.profile.dashList ?? true}
                   focusMode={focusModeOn}
@@ -3689,8 +3898,10 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                   decorate={decorateCodeBlocks}
                   decorateNonce={decorateNonce}
                   forceRebuildNonce={slashInsertNonce}
+                  localMarkdownAnchor={localMarkdownAnchor.current}
                   onChange={(nextBody, caret) => {
                     draftVersion.current += 1;
+                    bodyVersion.current += 1;
                     bodyRef.current = nextBody;
                     setBody(nextBody);
                     const draftContent = documentFromText(nextBody);
@@ -3713,6 +3924,23 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                     }
                   }}
                   onKeyDown={(event) => {
+                    if (selectedSlashLink.current && slashMenuOpen && !event.ctrlKey && !event.metaKey && !event.altKey) {
+                      if (event.key.length === 1 || event.key === "Backspace") {
+                        const nextFilter = event.key === "Backspace" ? slashFilter.slice(0, -1) : slashFilter + event.key;
+                        if ((event.key === "Backspace" && !slashFilter)
+                          || !slashMatches.some((entry) => slashCommandMatches(entry, nextFilter))) {
+                          closeSlashMenu();
+                          return;
+                        }
+                        event.preventDefault();
+                        setSlashFilter(nextFilter);
+                        return;
+                      }
+                      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) closeSlashMenu();
+                    } else if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey && openSlashForSelection()) {
+                      event.preventDefault();
+                      return;
+                    }
                     const count = menuMode === "wikilink" ? wikilinkMatches.length : slashMatches.length;
                     if (!slashMenuOpen || count === 0) {
                       if (event.key === "Escape" && slashMenuOpen) closeSlashMenu();
@@ -3741,14 +3969,13 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                   ariaLabel={t("Note content")}
                 />
                 {slashMenuOpen && menuMode === "wikilink" && wikilinkMatches.length > 0 && (
-                  <div className="core-slash-menu" role="listbox" aria-label={t("Link a note")} style={slashMenuPosition ?? undefined}>
+                  <div className="core-slash-menu" ref={slashMenuRef} role="listbox" aria-label={t("Link a note")} style={slashMenuPosition ?? undefined}>
                     {wikilinkMatches.map((object, index) => (
                       <button
                         type="button"
                         key={`wikilink:${object.id}`}
                         role="option"
                         aria-selected={index === slashActiveIndex}
-                        ref={index === slashActiveIndex ? (node) => node?.scrollIntoView({ block: "nearest" }) : undefined}
                         className={`core-command-row core-slash-row${index === slashActiveIndex ? " is-active" : ""}`}
                         onMouseDown={(event) => { event.preventDefault(); selectWikilink(object); }}
                         onMouseMove={() => { if (index !== slashActiveIndex) setSlashActiveIndex(index); }}
@@ -3759,14 +3986,13 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                   </div>
                 )}
                 {slashMenuOpen && menuMode === "command" && slashMatches.length > 0 && (
-                  <div className="core-slash-menu" role="listbox" aria-label={t("Writing commands")} style={slashMenuPosition ?? undefined}>
+                  <div className="core-slash-menu" ref={slashMenuRef} role="listbox" aria-label={t("Writing commands")} style={slashMenuPosition ?? undefined}>
                     {slashMatches.map(({ pluginId, command }, index) => (
                       <button
                         type="button"
                         key={`slash:${pluginId}:${command.id}`}
                         role="option"
                         aria-selected={index === slashActiveIndex}
-                        ref={index === slashActiveIndex ? (node) => node?.scrollIntoView({ block: "nearest" }) : undefined}
                         className={`core-command-row core-slash-row${index === slashActiveIndex ? " is-active" : ""}`}
                         onMouseDown={(event) => { event.preventDefault(); selectSlashCommand({ pluginId, command }); }}
                         // Move, not enter: a menu that opens under a resting

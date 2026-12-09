@@ -8,6 +8,7 @@ import { tCore, useCoreI18n } from "./core-i18n.ts";
 import { mountSelect, mountDatePicker } from "../ui/mount.tsx";
 import { writeExport, saveExportBinary, saveExportBinaryAs } from "../../lib/api";
 import { ChevronRight } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { renderCoreMarkdown } from "./CoreMarkdownEditor.tsx";
 import { cornerCandidates, pickCornerOccupant } from "../extensions/corner.ts";
 import { keepMount, sourceWriteAllowed, type CodeBlockEditorBridge, type MountKey } from "./codeBlockMounts.ts";
@@ -835,6 +836,9 @@ export const coreOverlayApi: CoreOverlayApi = {
   },
   async openPluginSettings(_pluginId, pluginId) {
     bridge.openPluginSettings(pluginId);
+  },
+  async openExternalUrl(_pluginId, url) {
+    await openUrl(url);
   },
   renderMarkdown(_pluginId, markdown) {
     // The editor's renderer escapes raw HTML and draws links as inert spans

@@ -46,6 +46,11 @@ function assertEditsAllowed(db) {
 // TipTap JSON -> plain text / markdown-ish conversion
 // ---------------------------------------------------------------------------
 
+const EMPTY_EDITOR_PARAGRAPH = '\u200b';
+const LITERAL_PARAGRAPH_PREFIX = '\u200b\u200b';
+const escapeLiteralParagraph = (text) => text.replace(/[!-/:-@\[-`{-~]/gu, '\\$&');
+const unescapeLiteralParagraph = (text) => text.replace(/\\([!-/:-@\[-`{-~])/gu, '$1');
+
 function inlineText(node) {
   if (!node) return '';
   if (node.type === 'text') {
@@ -74,8 +79,14 @@ function renderNode(node, ctx = { indent: 0, listType: null, index: 0 }) {
       // Same as the app's textFromDocument: one paragraph per line, empties kept,
       // so read → edit → write round-trips without doubling blank lines.
       return children.map((c) => renderNode(c, ctx)).join('\n');
-    case 'paragraph':
-      return pad + inlineText(node);
+    case 'paragraph': {
+      const text = inlineText(node);
+      if (node.attrs?.notibleLayout === 'literal') return pad + escapeLiteralParagraph(text);
+      if (text.startsWith(LITERAL_PARAGRAPH_PREFIX)) {
+        return pad + escapeLiteralParagraph(unescapeLiteralParagraph(text.slice(LITERAL_PARAGRAPH_PREFIX.length)));
+      }
+      return text === EMPTY_EDITOR_PARAGRAPH ? '' : pad + text;
+    }
     case 'heading': {
       const level = node.attrs?.level ?? 1;
       return '#'.repeat(Math.min(level, 6)) + ' ' + inlineText(node);
@@ -224,12 +235,84 @@ function cleanPropsPatch(patch) {
   return patch;
 }
 
-/** Markdown → the app's stored shape (src/core/app/coreDocument.ts documentFromText). */
-export function documentFromText(text) {
-  const content = String(text).split('\n').map((line) => (line
-    ? { type: 'paragraph', content: [{ type: 'text', text: line }] }
-    : { type: 'paragraph' }));
+/** CCS/1 RULE: Match Core's documentFromText, including existing legacy markers. */
+export function documentFromText(text, encodeEditorLayout = false, previousContent) {
+  const legacyMarkers = new Map();
+  if (encodeEditorLayout && previousContent?.includes(EMPTY_EDITOR_PARAGRAPH)) {
+    const previous = parseJsonSafe(previousContent);
+    for (const paragraph of Array.isArray(previous?.content) ? previous.content : []) {
+      const line = inlineText(paragraph);
+      if (line === EMPTY_EDITOR_PARAGRAPH || line.startsWith(LITERAL_PARAGRAPH_PREFIX)) {
+        legacyMarkers.set(line, (legacyMarkers.get(line) ?? 0) + 1);
+      }
+    }
+  }
+  const content = String(text).split('\n').map((line) => {
+    const legacyCount = legacyMarkers.get(line) ?? 0;
+    if (legacyCount) legacyMarkers.set(line, legacyCount - 1);
+    if (encodeEditorLayout && !legacyCount && line === EMPTY_EDITOR_PARAGRAPH) {
+      return { type: 'paragraph', attrs: { notibleLayout: 'empty' } };
+    }
+    if (encodeEditorLayout && !legacyCount && line.startsWith(LITERAL_PARAGRAPH_PREFIX)) {
+      return {
+        type: 'paragraph',
+        attrs: { notibleLayout: 'literal' },
+        content: [{ type: 'text', text: unescapeLiteralParagraph(line.slice(LITERAL_PARAGRAPH_PREFIX.length)) }],
+      };
+    }
+    return line ? { type: 'paragraph', content: [{ type: 'text', text: line }] } : { type: 'paragraph' };
+  });
   return JSON.stringify({ type: 'doc', content });
+}
+
+function documentFromMcpText(text, previousContent) {
+  if (previousContent !== undefined && text === tiptapToText(previousContent)) return previousContent;
+
+  const lines = text.split('\n');
+  let fence;
+  const editorText = lines.map((line) => {
+    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
+    if (fence) {
+      if (delimiter && delimiter[1][0] === fence[0] && delimiter[1].length >= fence.length && !delimiter[2].trim()) fence = undefined;
+      return line;
+    }
+    if (delimiter) {
+      fence = delimiter[1];
+      return line;
+    }
+    const literal = unescapeLiteralParagraph(line);
+    return line !== literal && escapeLiteralParagraph(literal) === line ? LITERAL_PARAGRAPH_PREFIX + line : line;
+  }).join('\n');
+  const serialized = documentFromText(editorText, true, text.includes(EMPTY_EDITOR_PARAGRAPH) ? previousContent : undefined);
+  const previous = parseJsonSafe(previousContent);
+  if (previous?.type !== 'doc' || !Array.isArray(previous.content)
+    || !previous.content.every((node) => node?.type === 'paragraph')) return serialized;
+
+  // CCS/1 RULE: Keep original flat paragraphs outside the changed span, including invisible layout and legacy markers.
+  const next = JSON.parse(serialized);
+  let oldLines;
+  try {
+    oldLines = previous.content.map((node) => renderNode(node));
+  } catch {
+    return serialized;
+  }
+  if (oldLines.some((line) => line.includes('\n'))) return serialized;
+  const oldVisibleLines = oldLines.join('\n').trimEnd().split('\n');
+  const comparedLines = text === text.trimEnd() ? oldVisibleLines : oldLines;
+  let first = 0;
+  while (first < lines.length && first < comparedLines.length && lines[first] === comparedLines[first]) {
+    next.content[first] = previous.content[first];
+    first += 1;
+  }
+  let oldEnd = comparedLines.length;
+  let newEnd = lines.length;
+  while (oldEnd > first && newEnd > first && comparedLines[oldEnd - 1] === lines[newEnd - 1]) {
+    next.content[--newEnd] = previous.content[--oldEnd];
+  }
+  if (comparedLines === oldVisibleLines && (first > 0 || newEnd < lines.length)) {
+    next.content = next.content.concat(previous.content.slice(oldVisibleLines.length));
+  }
+  return JSON.stringify(next);
 }
 
 const notWritable = (key) => key.startsWith('_') || FINANCE_PROP_KEYS.has(key);
@@ -369,7 +452,7 @@ export function proposeObjectUpdate(db, { id, title, content, propsPatch, expect
   const before = snapshot(row);
   const after = {
     title: title === undefined ? before.title : String(title).trim(),
-    content: content === undefined ? before.content : documentFromText(content),
+    content: content === undefined ? before.content : documentFromMcpText(String(content), before.content),
     props: JSON.stringify(afterProps),
   };
   if (!after.title) throw new Error('Title cannot be empty.');
@@ -378,6 +461,56 @@ export function proposeObjectUpdate(db, { id, title, content, propsPatch, expect
   // Hidden props are left out of what the client sees; applying keeps them (keepAppOwnedProps).
   const shown = (side) => ({ ...side, props: readablePropsText(db, side.props) });
   return { objectId: row.id, objectType: row.type, expectedUpdatedAt: row.updated_at, before: shown(before), after: shown(after), changes };
+}
+
+/**
+ * MCP-APPEND (NO-192): a proposal that adds Markdown to the end of a note,
+ * applied like any other (apply_object_update: lock, app queue, history,
+ * undo). Nothing is written here. Every stored byte before the new block
+ * stays as it is: the new paragraphs are added to the stored document, and
+ * only they go through the app-parity conversion (documentFromMcpText).
+ */
+export function appendToNote(db, { id, markdown, expectedUpdatedAt }) {
+  assertEditsAllowed(db);
+  const row = db.prepare('SELECT * FROM objects WHERE id = ?').get(id);
+  assertEditable(db, row);
+  if (row.type !== 'note') throw new Error(`append_to_note works on notes only, not "${row.type}". Use propose_object_update.`);
+  if (expectedUpdatedAt != null && String(row.updated_at) !== String(expectedUpdatedAt)) {
+    throw new Error('Conflict: the object changed since it was read. Fetch it again before proposing changes.');
+  }
+  const addition = String(markdown ?? '').replace(/^\s*\n/, '').trimEnd();
+  if (!addition.trim()) throw new Error('Nothing to append.');
+
+  const before = snapshot(row);
+  const stored = before.content;
+  const doc = parseJsonSafe(stored);
+  const added = JSON.parse(documentFromMcpText(addition)).content;
+  let content;
+  if (!stored || stored === '{}') {
+    content = documentFromMcpText(addition); // an empty body: the addition is the whole note
+  } else if (doc?.type === 'doc' && Array.isArray(doc.content) && JSON.stringify(doc) === stored) {
+    // The new block goes after the last visible block, one blank line below
+    // it; blank paragraphs the note ends with stay after it, as in the app.
+    const blank = (node) => node?.type === 'paragraph' && renderNode(node).trim() === '';
+    let end = doc.content.length;
+    while (end > 0 && blank(doc.content[end - 1])) end -= 1;
+    const kept = doc.content.slice(0, end);
+    const next = { ...doc, content: [...kept, ...(end ? [{ type: 'paragraph' }] : []), ...added, ...doc.content.slice(end)] };
+    content = JSON.stringify(next);
+    // Safety net: the stored bytes up to the last kept block are unchanged.
+    const head = `"content":${JSON.stringify(kept).slice(0, -1)}`;
+    const at = stored.indexOf(head);
+    if (at < 0 || content.slice(0, at + head.length) !== stored.slice(0, at + head.length)) {
+      throw new Error('Append would change existing content. Nothing was proposed.');
+    }
+  } else {
+    // An old plain-text body (or a non-canonical one) is rewritten as the app
+    // would when it is next edited; the conversion keeps the text the same.
+    content = documentFromMcpText(`${tiptapToText(stored)}\n\n${addition}`, stored);
+  }
+  const after = { ...before, content };
+  const shown = (side) => ({ ...side, props: readablePropsText(db, side.props) });
+  return { objectId: row.id, objectType: row.type, expectedUpdatedAt: row.updated_at, before: shown(before), after: shown(after), changes: ['content'], appended: addition };
 }
 
 /** Apply a previously returned proposal with optimistic locking and history. */
@@ -431,10 +564,11 @@ export function createObjectViaMcp(db, { type, title, content = '', props = {}, 
     }
   };
   const id = randomUUID();
+  const storedContent = documentFromMcpText(String(content));
   const mode = writeMode(db);
   if (mode !== 'legacy') {
     validateParent();
-    return submitWrite(db, { action: 'create', id, type, title: cleanTitle, content: documentFromText(content), props, parentId }, mode)
+    return submitWrite(db, { action: 'create', id, type, title: cleanTitle, content: storedContent, props, parentId }, mode)
       .then((response) => response.queued ? response : getNote(db, response.id));
   }
   return db.transaction(() => {
@@ -443,7 +577,7 @@ export function createObjectViaMcp(db, { type, title, content = '', props = {}, 
     const now = Date.now();
     db.prepare(`INSERT INTO objects (id,type,title,content,props,created_at,updated_at,archived_at,trashed_at)
                 VALUES (?,?,?,?,?,?,?,NULL,NULL)`)
-      .run(id, type, cleanTitle, documentFromText(content), JSON.stringify(nextProps), now, now);
+      .run(id, type, cleanTitle, storedContent, JSON.stringify(nextProps), now, now);
     if (parentId) db.prepare('INSERT INTO relations (from_id,to_id,kind) VALUES (?,?,?)').run(id, parentId, 'in');
     return getNote(db, id);
   })();
@@ -696,7 +830,83 @@ export function listNotes(db, { type, limit = 50 } = {}) {
   return type ? db.prepare(sql).all(type, limit) : db.prepare(sql).all(limit);
 }
 
-export function getNote(db, id) {
+// MCP-NOTE-FORMAT (NO-191): get_note's `plain` text. It strips the Markdown
+// that tiptapToText writes (and that app notes keep in their paragraphs), so
+// both stored shapes read the same. Backslash escapes and code spans are set
+// aside first, so their characters are never taken for markup.
+const PLAIN_HOLD = /(\d+)/g;
+
+function plainInline(line, held) {
+  const hold = (text) => `${held.push(text) - 1}`;
+  let s = line
+    .replace(/\\([!-/:-@\[-`{-~])/g, (_, ch) => hold(ch))
+    .replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, _ticks, code) => hold(code.trim() || code));
+  s = s
+    .replace(/!\[([^\]]*)\]\((?:[^()\s]|\([^()]*\))*(?:\s+"[^"]*")?\)/g, '$1')
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target, label) => label ?? target)
+    .replace(/\[([^\]]*)\]\(((?:[^()\s]|\([^()]*\))*)(?:\s+"[^"]*")?\)/g, (_, text, url) =>
+      !url ? text : !text || text === url ? url : `${text} (${url})`)
+    .replace(/<((?:https?|mailto|notible):[^>\s]+)>/g, '$1');
+  for (const [re, to] of [
+    [/\*\*\*(?=\S)([\s\S]*?\S)\*\*\*/g, '$1'],
+    [/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '$1'],
+    [/__(?=\S)([\s\S]*?\S)__/g, '$1'],
+    [/~~(?=\S)([\s\S]*?\S)~~/g, '$1'],
+    [/==(?=\S)([\s\S]*?\S)==/g, '$1'],
+    [/(^|[^\w*])\*(?=\S)([^*]*?\S)\*(?![\w*])/g, '$1$2'],
+    [/(^|[^\w_])_(?=\S)([^_]*?\S)_(?![\w_])/g, '$1$2'],
+  ]) s = s.replace(re, to);
+  return s;
+}
+
+function splitTableRow(line) {
+  const cells = [];
+  let cell = '';
+  const body = line.trim().replace(/^\|/, '').replace(/(^|[^\\])\|$/, '$1');
+  for (let i = 0; i < body.length; i += 1) {
+    if (body[i] === '\\' && body[i + 1] === '|') { cell += '\\|'; i += 1; continue; }
+    if (body[i] === '|') { cells.push(cell); cell = ''; continue; }
+    cell += body[i];
+  }
+  cells.push(cell);
+  return cells.map((c) => c.trim());
+}
+
+export function markdownToPlain(markdown) {
+  const held = [];
+  const out = [];
+  let fence = null;
+  for (const line of markdown.split('\n')) {
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (fenceMatch && fenceMatch[1][0] === fence[0] && fenceMatch[1].length >= fence.length && !line.trim().slice(fenceMatch[1].length).trim()) fence = null;
+      else out.push(line);
+      continue;
+    }
+    if (fenceMatch) { fence = fenceMatch[1]; continue; }
+    if (line.includes('|') && line.includes('---') && /^[\s|:-]+$/.test(line)) continue; // a table's separator row
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { out.push(''); continue; } // horizontal rule
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      out.push(splitTableRow(line).map((c) => plainInline(c, held)).join('\t'));
+      continue;
+    }
+    let s = line.replace(/^(\s*>\s?)+/, '');
+    const indent = /^\s*/.exec(s)[0];
+    let rest = s.slice(indent.length);
+    rest = rest.replace(/^#{1,6}\s+/, '');
+    const task = /^(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s?/.exec(rest);
+    if (task) rest = (task[1] === ' ' ? '[ ] ' : '[x] ') + rest.slice(task[0].length);
+    else rest = rest.replace(/^(?:[-*+]|\d+[.)])\s+/, '');
+    out.push(indent + plainInline(rest, held));
+  }
+  return out.join('\n').replace(PLAIN_HOLD, (_, i) => held[Number(i)]);
+}
+
+export const NOTE_FORMATS = ['markdown', 'plain', 'json'];
+
+/** `format`: markdown (default, unchanged), plain, or json (stored TipTap). */
+export function getNote(db, id, { format = 'markdown' } = {}) {
+  if (!NOTE_FORMATS.includes(format)) throw new Error(`Unknown format "${format}". Use markdown, plain or json.`);
   const row = db.prepare('SELECT * FROM objects WHERE id = ?').get(id);
   // NO-71: trashed and archived items are left out of every read, as the
   // panel says, also when the id is known; finance ones while finance is off.
@@ -722,11 +932,22 @@ export function getNote(db, id) {
     )
     .all(id);
 
+  // The default keeps the exact shape it had before formats existed.
+  let body = { text: tiptapToText(row.content) };
+  if (format === 'plain') body = { format, text: markdownToPlain(body.text) };
+  if (format === 'json') {
+    const stored = parseJsonSafe(row.content);
+    // A body that is not TipTap JSON (old plain-text notes) comes back as it is stored.
+    body = stored && typeof stored === 'object'
+      ? { format, contentType: 'tiptap', content: stored }
+      : { format, contentType: 'text', content: row.content ?? '' };
+  }
+
   return {
     id: row.id,
     type: row.type,
     title: row.title,
-    text: tiptapToText(row.content),
+    ...body,
     props: readableProps(db, parseJsonSafe(row.props)),
     created_at: row.created_at,
     updated_at: row.updated_at,

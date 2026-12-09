@@ -2,7 +2,7 @@
   "name": "notible",
   "private": true,
   "license": "MIT",
-  "version": "0.99.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev:plugins": "vite --config vite.test-host.config.ts",
@@ -52,6 +52,7 @@
     "test:mcp-cleanup": "node --experimental-strip-types scripts/mcp-cleanup-check.mjs && npm --prefix mcp-server test",
     "test:media-reference": "node --experimental-strip-types scripts/media-reference-check.mjs",
     "test:core-markdown-marks": "node --experimental-strip-types scripts/core-markdown-marks-check.mjs",
+    "test:editor-behaviour": "node scripts/cdp/scenarios/editor-behaviour.cjs",
     "test:code-format": "node --experimental-strip-types scripts/code-format-check.mjs",
     "test:language-packs": "node --experimental-strip-types scripts/language-packs-check.mjs",
     "test:theme-css": "node --experimental-strip-types scripts/theme-css-check.mjs",

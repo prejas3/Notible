@@ -3,7 +3,7 @@ import type { CSSProperties, DragEvent as ReactDragEvent, PointerEvent as ReactP
 import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import type { PluginContext, PluginObject, PluginType } from "../../packages/plugin-api/src/index.ts";
 import { ViewContent, dateLabel } from "./views-ui.tsx";
-import { boardStatusesForTypes, defaultStatus, isClosedStatus, schemaField, selectOptions, shownStatuses, statusForType, statusLabel } from "./task-statuses.ts";
+import { boardStatusesForTypes, defaultStatus, isClosedStatus, schemaField, selectOptions, shownStatuses, statusColor, statusForType, statusLabel } from "./task-statuses.ts";
 import { descendantsOf } from "./workspace-objects.ts";
 import { CalendarMonthView } from "./CalendarMonthView.tsx";
 import { financeSummary, financeCsv, financeRows, financeImportRow, formatFinanceAmount, FINANCE_HEADERS, xlsxBytes, bytesToBase64, type FinanceSummary, type FinanceAlert } from "./finance.ts";
@@ -533,11 +533,8 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
       />
       <button type="button" className={manualWindow === null ? "active" : ""} onClick={() => setManualWindow(null)}>{t("Fit")}</button>
       <span className="pd-gantt-key" aria-label={t("Colours")}>
-        <i className="pd-gantt-bar is-todo" />{t("To do")}
-        <i className="pd-gantt-bar is-in-progress" />{t("In progress")}
-        <i className="pd-gantt-bar is-review" />{t("In review")}
-        <i className="pd-gantt-bar is-blocked" />{t("Blocked")}
-        <i className="pd-gantt-bar is-done" />{t("Done")}
+        {["todo", "in-progress", "review", "blocked", "done"].map((status) =>
+          <span key={status}><i className="pd-gantt-bar" style={{ backgroundColor: statusColor(status), opacity: isClosedStatus(status) ? .7 : 1 }} />{statusLabel(status, t)}</span>)}
         {dated.some(({ item }) => item.type === "issue") && <><i className="pd-gantt-bar pd-gantt-bar-issue" />{t("Issue")}</>}
       </span>
     </div>
@@ -554,13 +551,9 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
         const left = pct(shown.start);
         const width = Math.max(pct(shown.end) - left, 1.2);
         const status = textPropOf(item, "status");
-        const statusKey = status.toLowerCase();
-        const isDone = isClosedStatus(statusKey);
-        const isInProgress = statusKey.includes("progress") || statusKey.includes("doing");
-        const isBlocked = statusKey.includes("blocked") || statusKey.includes("waiting");
-        const isReview = /^(?:in[ -])?review$/u.test(statusKey);
-        const isTodo = /^to[ -]?do$/u.test(statusKey);
-        const barStatusClass = (isDone ? " is-done" : isBlocked ? " is-blocked" : isInProgress ? " is-in-progress" : isReview ? " is-review" : isTodo ? " is-todo" : "") + (item.id === selectedId ? " is-selected" : "");
+        const color = statusColor(status);
+        const barStyle = { left: `${left}%`, backgroundColor: color, opacity: color ? (isClosedStatus(status) ? .7 : 1) : undefined };
+        const selectedClass = item.id === selectedId ? " is-selected" : "";
         const isMilestone = item.type === "milestone";
         return <div
           className="pd-gantt-row"
@@ -583,10 +576,10 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
                 since those mark project-wide stage boundaries other rows
                 care about. */}
             {isMilestone
-              ? <span className={`pd-gantt-bar pd-gantt-bar-${item.type} pd-gantt-diamond${barStatusClass}`} style={{ left: `${left}%` }} draggable={false} title={`${item.title || t("Untitled")} — ${dateLabel(new Date(range.start).toISOString())} — ${t("Drag to change date")}`} onPointerDown={(event) => beginBarEdit(event, item, range, "move")}>
+              ? <span className={`pd-gantt-bar pd-gantt-bar-${item.type} pd-gantt-diamond${selectedClass}`} style={barStyle} draggable={false} title={`${item.title || t("Untitled")} — ${dateLabel(new Date(range.start).toISOString())} — ${t("Drag to change date")}`} onPointerDown={(event) => beginBarEdit(event, item, range, "move")}>
                   <span className="pd-gantt-connect-handle" title={t("Drag to link a dependency")} onPointerDown={(event) => beginConnect(event, item.id)} />
                 </span>
-              : <span className={`pd-gantt-bar pd-gantt-bar-${item.type}${barStatusClass}`} style={{ left: `${left}%`, width: `${width}%` }} draggable={false} title={`${item.title || t("Untitled")} — ${dateLabel(new Date(range.start).toISOString())} – ${dateLabel(new Date(range.end).toISOString())} — ${t("Drag body to move, edges to resize")}`} onPointerDown={(event) => beginBarEdit(event, item, range, "move")}>
+              : <span className={`pd-gantt-bar pd-gantt-bar-${item.type}${selectedClass}`} style={{ ...barStyle, width: `${width}%` }} draggable={false} title={`${item.title || t("Untitled")} — ${dateLabel(new Date(range.start).toISOString())} – ${dateLabel(new Date(range.end).toISOString())} — ${t("Drag body to move, edges to resize")}`} onPointerDown={(event) => beginBarEdit(event, item, range, "move")}>
                   <span className="pd-gantt-resize pd-gantt-resize-start" title={t("Drag to change the start date")} onPointerDown={(event) => beginBarEdit(event, item, range, "start")} />
                   <span className="pd-gantt-resize pd-gantt-resize-end" title={t("Drag to change the end date")} onPointerDown={(event) => beginBarEdit(event, item, range, "end")} />
                   <span className="pd-gantt-connect-handle" title={t("Drag to link a dependency")} onPointerDown={(event) => beginConnect(event, item.id)} />
@@ -1275,10 +1268,9 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
     </div>}
 
     {tab === "finance" && <div className="pd-panel core-view-in" key="finance">
-      {/* Import and export in one "⋯" menu, not three buttons before any data (V-SURFACES-06). */}
       <div className="pd-finance-toolbar">
         <span className="pd-more">
-          <button type="button" className={financeMoreOpen || importOpen ? "active" : ""} aria-expanded={financeMoreOpen} aria-label={t("More actions")} title={t("More actions")} onClick={() => setFinanceMoreOpen((current) => !current)}>⋯</button>
+          <button type="button" className={financeMoreOpen || importOpen ? "active" : ""} aria-expanded={financeMoreOpen} aria-haspopup="menu" onClick={() => setFinanceMoreOpen((current) => !current)}>{t("Import and export")}</button>
           {financeMoreOpen && <span className="pd-more-menu" role="menu">
             <button type="button" role="menuitem" onClick={() => { setFinanceMoreOpen(false); void exportFinanceCsv(); }}>{t("Export CSV")}</button>
             <button type="button" role="menuitem" onClick={() => { setFinanceMoreOpen(false); void exportFinanceXlsx(); }}>{t("Export XLSX")}</button>

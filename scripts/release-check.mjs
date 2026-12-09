@@ -67,7 +67,7 @@ for (const required of [
 
 // docs/RELEASE_NOTES.md is user-facing (shown in-app, Settings → About) and
 // must always be in English — unlike docs/AKTUALIZACJE.md, the internal
-// Polish dev changelog. Enforced two ways: this file must have a section for
+// Polish dev changelog kept outside git. Enforced two ways: this file must have a section for
 // the version being released, and that section must not contain Polish
 // diacritics (a reliable tell for "someone wrote this in Polish").
 const releaseNotesPath = resolve(root, "docs/RELEASE_NOTES.md");

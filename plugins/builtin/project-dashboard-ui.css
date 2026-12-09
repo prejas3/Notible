@@ -87,18 +87,7 @@
 .pd-gantt-track { position: relative; height: 8px; border-radius: 999px; background: var(--notible-border); }
 .pd-gantt-bar { position: absolute; top: -6px; height: 20px; min-width: 6px; border-radius: 6px; background: var(--notible-muted); opacity: .55; cursor: grab; touch-action: none; }
 .pd-gantt-bar:active { cursor: grabbing; }
-/* Bordo is reserved for the one state a viewer needs to find at a glance: the
-   task actually being worked on right now. Every other plain task bar (to do,
-   planned, done) stays a neutral gray — only its opacity says "done" vs "not
-   started yet" — so accent does not compete with the stage colors below for
-   attention on a dense timeline. :where() keeps this at the same specificity
-   as .pd-gantt-bar itself, so the stage-specific rules further down (plain
-   classes, declared later) still win for issue/cycle/release/milestone. */
-:where(.pd-gantt-bar).is-done { opacity: .35; }
-:where(.pd-gantt-bar).is-in-progress { background: var(--notible-accent); opacity: 1; }
-/* Stage-specific colors, reusing the same palette as the type badges above
-   so a milestone/cycle/release reads as the same "thing" in both places. */
-.pd-gantt-bar-issue { background: var(--notible-color-blue); opacity: 1; }
+.pd-gantt-bar-issue { background: var(--notible-color-amber); opacity: 1; }
 .pd-gantt-bar-cycle { background: var(--notible-color-blue); opacity: 1; }
 .pd-gantt-bar-release { background: var(--notible-color-green); opacity: 1; }
 .pd-gantt-bar-milestone { background: var(--notible-color-violet); opacity: 1; }
@@ -409,11 +398,7 @@
 
 /* R4 T13: dates above the bars; blocked work stands out; a key says what the colours mean. */
 .pd-gantt-axis.pd-gantt-axis-top { margin-top: 0; margin-bottom: 6px; }
-.pd-gantt-bar.is-blocked { background: var(--notible-warning); opacity: .9; }
-.pd-gantt-bar.is-todo { background: var(--notible-muted); opacity: 1; }
-.pd-gantt-bar.is-review { background: var(--notible-color-violet); opacity: 1; }
-.pd-gantt-bar.is-done { background: var(--notible-color-green); opacity: .7; }
 .pd-gantt-key { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; color: var(--notible-muted); font-size: 12px; }
-.pd-gantt-key > i.pd-gantt-bar { position: static; display: inline-block; width: 14px; height: 8px; min-width: 0; border-radius: 3px; margin-inline-start: 6px; cursor: default; }
+.pd-gantt-key i.pd-gantt-bar { position: static; display: inline-block; width: 14px; height: 8px; min-width: 0; border-radius: 3px; margin-inline-start: 6px; cursor: default; }
 /* The Dependencies picker is one control in the row, not a full-width bar. */
 .pd-gantt-toolbar .nb-control { flex: 0 0 auto; width: auto; }

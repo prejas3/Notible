@@ -12,6 +12,10 @@ import {
   keepAppOwnedProps, fingerprintOf, noteFingerprint, previewTrashNotes, requestTrashNotes, trashRequestStatus,
 } from './lib.js';
 import * as lib from './lib.js';
+import { documentFromText as coreDocumentFromText } from '../src/core/app/coreDocument.ts';
+import fixtures from '../scripts/cdp/scenarios/compat-099-fixture.cjs';
+
+const { document099, legacyMarkdown, legacyLayoutMarkdown, currentLayoutDocument } = fixtures;
 
 // --- build test DB ---------------------------------------------------------
 const dbPath = path.join(os.tmpdir(), `notible-test-${Date.now()}.db`);
@@ -95,6 +99,17 @@ assert.equal(tiptapToText('plain text, not json'), 'plain text, not json', 'raw 
 assert.equal(tiptapToText(''), '', 'empty');
 const md = '# Log\n\n- a\n- b\n\n\ntail';
 assert.equal(tiptapToText(documentFromText(md)), md, 'app-format round trip keeps blank lines');
+for (const [source, previous] of [
+  [legacyMarkdown, document099(legacyMarkdown)],
+  [legacyLayoutMarkdown, document099(legacyLayoutMarkdown)],
+  [legacyLayoutMarkdown, currentLayoutDocument],
+  [legacyLayoutMarkdown, undefined],
+]) {
+  for (const encode of [false, true]) {
+    assert.equal(documentFromText(source, encode, previous), coreDocumentFromText(source, encode, previous),
+      'MCP and Core serialize the same compatibility fixture');
+  }
+}
 
 // --- query tests -------------------------------------------------------------
 const db = openDb(dbPath);
@@ -136,6 +151,94 @@ db.close();
 
 // --- safe mutation tests ----------------------------------------------------
 const rw = openDb(dbPath, { readonly: false });
+for (const [index, original] of [
+  document099(legacyMarkdown), document099(legacyLayoutMarkdown), currentLayoutDocument,
+].entries()) {
+  const id = `compat-${index}`;
+  rw.prepare('INSERT INTO objects (id, type, title, content, props, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, 'note', id, original, '{}', 1, 1);
+  const before = getNote(rw, id);
+  if (index > 0) assert.equal(before.text, '\\*\\*raw\\*\\*\n\nAfter');
+  const unchanged = { id, content: before.text, expectedUpdatedAt: before.updated_at };
+  assert.throws(() => proposeObjectUpdate(rw, unchanged), /does not change anything/);
+  const rename = proposeObjectUpdate(rw, { ...unchanged, title: 'Renamed' });
+  assert.deepEqual(rename.changes, ['title']);
+  applyObjectUpdate(rw, rename);
+  assert.equal(rw.prepare('SELECT content FROM objects WHERE id = ?').get(id).content, original);
+  const editText = index === 0 ? 'Koniec' : 'After';
+  const edit = proposeObjectUpdate(rw, { id, content: before.text.replace(editText, editText + '!') });
+  applyObjectUpdate(rw, edit);
+  assert.equal(rw.prepare('SELECT content FROM objects WHERE id = ?').get(id).content, original.replace(editText, editText + '!'));
+  rw.prepare('DELETE FROM objects WHERE id = ?').run(id);
+}
+// MCP-APPEND (NO-192): append_to_note is a proposal; applying it keeps every
+// stored byte before the new block, and it is undoable like any MCP edit.
+{
+  const storedOf = (id) => rw.prepare('SELECT content FROM objects WHERE id = ?').get(id).content;
+  const addition = '## Dopisek\n- [ ] Zadzwonić do Łukasza\n\\*\\*dosłownie\\*\\*\n```\n**kod**\n```';
+  for (const [index, original] of [
+    document099(legacyMarkdown), document099(legacyLayoutMarkdown), currentLayoutDocument,
+    JSON.stringify(JSON.parse(doc)), // structured TipTap: headings, tasks, lists, code, quote, table
+  ].entries()) {
+    const id = `append-${index}`;
+    rw.prepare('INSERT INTO objects (id, type, title, content, props, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(id, 'note', id, original, '{}', 1, 1);
+    const read = getNote(rw, id);
+    const proposal = lib.appendToNote(rw, { id, markdown: `\n${addition}\n\n`, expectedUpdatedAt: read.updated_at });
+    assert.equal(storedOf(id), original, `${id}: proposing writes nothing`);
+    assert.deepEqual(proposal.changes, ['content']);
+    assert.equal(proposal.before.content, original);
+    const applied = applyObjectUpdate(rw, proposal);
+    const after = storedOf(id);
+    const blocks = JSON.parse(original).content;
+    let visible = blocks.length;
+    while (visible > 0 && blocks[visible - 1].type === 'paragraph' && tiptapToText(JSON.stringify({ type: 'doc', content: [blocks[visible - 1]] })) === '') visible -= 1;
+    const keptBytes = JSON.stringify({ type: 'doc', content: blocks.slice(0, visible) }).slice(0, -2);
+    assert.ok(original.startsWith(keptBytes) && after.startsWith(keptBytes), `${id}: stored bytes before the appended block unchanged`);
+    const appendedBlocks = JSON.parse(lib.documentFromText(addition.replace('\\*\\*dosłownie', '\u200b\u200b\\*\\*dosłownie'), true)).content;
+    assert.equal(appendedBlocks[2].attrs.notibleLayout, 'literal', 'escaped text is stored as the app stores it');
+    assert.deepEqual(JSON.parse(after).content, [...blocks.slice(0, visible), { type: 'paragraph' }, ...appendedBlocks, ...blocks.slice(visible)],
+      `${id}: only the appended part is new, in the app's own format; trailing blank lines stay at the end`);
+    assert.equal(applied.text, `${read.text}\n\n${addition}`, `${id}: one blank line, then the Markdown`);
+    assert.ok(applied.historyId > 0);
+    // Undo restores the exact bytes.
+    const undone = restoreMcpChange(rw, { objectId: id, historyId: applied.historyId, expectedUpdatedAt: applied.updated_at });
+    assert.equal(storedOf(id), original, `${id}: undo restores the stored bytes`);
+    assert.equal(undone.text, read.text);
+    rw.prepare('DELETE FROM objects WHERE id = ?').run(id);
+  }
+  // Empty and old plain-text bodies.
+  rw.prepare(`INSERT INTO objects (id, type, title, content, props, created_at, updated_at) VALUES ('appendEmpty', 'note', 'E', '', '{}', 1, 1), ('appendText', 'note', 'T', 'old plain body', '{}', 1, 1)`).run();
+  assert.equal(applyObjectUpdate(rw, lib.appendToNote(rw, { id: 'appendEmpty', markdown: 'Pierwsza linia' })).text, 'Pierwsza linia');
+  assert.equal(applyObjectUpdate(rw, lib.appendToNote(rw, { id: 'appendText', markdown: 'nowa' })).text, 'old plain body\n\nnowa');
+  // A stale lock: at proposal time, and when the note changes before apply.
+  const stale = getNote(rw, 'appendText');
+  assert.throws(() => lib.appendToNote(rw, { id: 'appendText', markdown: 'x', expectedUpdatedAt: 1 }), /Conflict/);
+  const late = lib.appendToNote(rw, { id: 'appendText', markdown: 'x', expectedUpdatedAt: stale.updated_at });
+  rw.prepare("UPDATE objects SET content = ?, updated_at = ? WHERE id = 'appendText'").run(lib.documentFromText('edited in the app'), Number(stale.updated_at) + 1);
+  assert.throws(() => applyObjectUpdate(rw, late), /Conflict/, 'apply refuses a note changed after the proposal');
+  assert.equal(getNote(rw, 'appendText').text, 'edited in the app', 'nothing written');
+  // Refused: protected, trashed, archived, finance, missing, non-note, empty addition.
+  rw.prepare(`INSERT INTO objects (id, type, title, content, props, created_at, updated_at) VALUES ('appendGuarded', 'note', 'G', '', '{"_protected":true}', 1, 1), ('appendTask', 'task', 'T', '', '{}', 1, 1)`).run();
+  assert.throws(() => lib.appendToNote(rw, { id: 'appendGuarded', markdown: 'x' }), /protected from AI/);
+  for (const hidden of ['n4', 'n5', 'n6', 'nope']) assert.throws(() => lib.appendToNote(rw, { id: hidden, markdown: 'x' }), /^Error: Object not found\.$/, `${hidden} reads as missing`);
+  assert.throws(() => lib.appendToNote(rw, { id: 'appendTask', markdown: 'x' }), /notes only/);
+  assert.throws(() => lib.appendToNote(rw, { id: 'appendText', markdown: ' \n\n ' }), /Nothing to append/);
+  // A proposal made before the user protected the note is refused at apply.
+  const beforeGuard = lib.appendToNote(rw, { id: 'appendText', markdown: 'late' });
+  rw.prepare(`UPDATE objects SET props = '{"_protected":true}' WHERE id = 'appendText'`).run();
+  assert.throws(() => applyObjectUpdate(rw, beforeGuard), /protected from AI/);
+  rw.prepare("DELETE FROM objects WHERE id IN ('appendEmpty', 'appendText', 'appendGuarded', 'appendTask')").run();
+}
+
+const createdLiteral = createObjectViaMcp(rw, {
+  type: 'note', title: 'Escaped text', content: '\\*\\*raw\\*\\*\n```\n\\*\\*code\\*\\*\n```',
+});
+assert.equal(createdLiteral.text, '\\*\\*raw\\*\\*\n```\n\\*\\*code\\*\\*\n```');
+const createdBody = JSON.parse(rw.prepare('SELECT content FROM objects WHERE id = ?').get(createdLiteral.id).content);
+assert.deepEqual(createdBody.content[0], JSON.parse(currentLayoutDocument).content[0]);
+assert.equal(createdBody.content[2].attrs, undefined, 'escaped code stays code');
+rw.prepare('DELETE FROM objects WHERE id = ?').run(createdLiteral.id);
 const proposal = proposeObjectUpdate(rw, {
   id: 'n3', propsPatch: { status: 'closed', tags: ['reporting'] },
 });
@@ -201,6 +304,7 @@ assert.ok(relatedIds(getNote(rw, 'n2'), 'outgoing').includes('n6') && relatedIds
 setting('include_finance', '0');
 setting('allow_edits', '0');
 const blocked = proposeObjectUpdate(rw, { id: 'n2', title: 'Proposed only' });
+assert.throws(() => lib.appendToNote(rw, { id: 'n2', markdown: 'x' }), /turned off/, 'edits off: append_to_note refused');
 assert.throws(() => applyObjectUpdate(rw, blocked), /turned off/, 'edits off: apply refused at call time');
 assert.throws(() => createObjectViaMcp(rw, { type: 'task', title: 'No' }), /turned off/);
 assert.throws(() => restoreMcpChange(rw, { objectId: 'n3', historyId: edited.historyId }), /turned off/);
@@ -446,6 +550,22 @@ assert.equal(getNote(rw, queued.id), null, 'the reserved ID is invisible until t
 assert.equal(lib.getWriteStatus(rw, queued.requestId).status, 'queued');
 rw.prepare('UPDATE mcp_write_requests SET response = ? WHERE id = ?').run('{"error":"Conflict"}', queued.requestId);
 assert.equal(lib.getWriteStatus(rw, queued.requestId).status, 'failed');
+// NO-192: an append goes through the same app queue (NO-150); nothing is written directly.
+{
+  rw.prepare("INSERT INTO objects (id, type, title, content, props, created_at, updated_at) VALUES ('queueNote', 'note', 'Q', ?, '{}', 5, 5)").run(document099(legacyMarkdown));
+  const before = rw.prepare("SELECT content, updated_at FROM objects WHERE id = 'queueNote'").get();
+  const appended = await applyObjectUpdate(rw, lib.appendToNote(rw, { id: 'queueNote', markdown: 'Dopisane offline' }));
+  assert.equal(appended.queued, true);
+  const request = JSON.parse(rw.prepare('SELECT request FROM mcp_write_requests WHERE id = ?').get(appended.requestId).request);
+  assert.equal(request.action, 'update');
+  assert.equal(request.expectedUpdatedAt, Number(before.updated_at), 'the lock travels with the request');
+  const visibleEnd = before.content.lastIndexOf('{"type":"text","text":"Koniec"}]}') + '{"type":"text","text":"Koniec"}]}'.length;
+  assert.equal(request.content.slice(0, visibleEnd), before.content.slice(0, visibleEnd), 'queued body keeps the stored bytes');
+  assert.equal(tiptapToText(request.content), `${tiptapToText(before.content)}\n\nDopisane offline`);
+  assert.equal(rw.prepare("SELECT content FROM objects WHERE id = 'queueNote'").get().content, before.content, 'not written until the app drains it');
+  rw.prepare('DELETE FROM mcp_write_requests WHERE id = ?').run(appended.requestId);
+  rw.prepare("DELETE FROM objects WHERE id = 'queueNote'").run();
+}
 
 for (const timing of ['before', 'at', 'never']) {
   let time = Date.now();
@@ -467,6 +587,158 @@ const disconnected = await lib.submitWrite(rw, { action: 'update', id: 'existing
   now: () => stoppedAt, pause: async () => { stoppedAt += 5000; },
 });
 assert.equal(disconnected.queued, true, 'an app that stopped responding leaves a durable request');
+
+// MCP-NOTE-FORMAT (NO-191): get_note in markdown (default, unchanged), plain and json.
+{
+  const t = (text, marks) => (marks ? { type: 'text', text, marks } : { type: 'text', text });
+  const p = (...content) => ({ type: 'paragraph', content });
+  const structured = {
+    type: 'doc',
+    content: [
+      { type: 'heading', attrs: { level: 1 }, content: [t('Plan tygodnia')] },
+      p(t('Zażółć '), t('gęślą', [{ type: 'bold' }]), t(' jaźń, '), t('zobacz', [{ type: 'link', attrs: { href: 'https://notible.app/pl' } }]), t(' i '), t('kod', [{ type: 'code' }]), t('.')),
+      { type: 'taskList', content: [
+        { type: 'taskItem', attrs: { checked: true }, content: [p(t('Kupić mleko'))] },
+        { type: 'taskItem', attrs: { checked: false }, content: [p(t('Napisać raport'))] },
+      ] },
+      { type: 'bulletList', content: [{ type: 'listItem', content: [p(t('punkt'))] }] },
+      { type: 'orderedList', content: [{ type: 'listItem', content: [p(t('pierwszy'))] }, { type: 'listItem', content: [p(t('drugi'))] }] },
+      { type: 'codeBlock', attrs: { language: 'js' }, content: [t('const x = **a**; // [b](c)')] },
+      { type: 'blockquote', content: [p(t('cytat'))] },
+      { type: 'image', attrs: { src: 'media/zrzut.png', alt: 'Zrzut ekranu' } },
+      { type: 'table', content: [
+        { type: 'tableRow', content: [{ type: 'tableHeader', content: [p(t('Imię'))] }, { type: 'tableHeader', content: [p(t('Kwota'))] }] },
+        { type: 'tableRow', content: [{ type: 'tableCell', content: [p(t('Łukasz'))] }, { type: 'tableCell', content: [p(t('1 000 zł'))] }] },
+      ] },
+    ],
+  };
+  // The app keeps Markdown in its paragraphs (documentFromText, as Core writes it).
+  const appMarkdown = [
+    '## Zakupy na środę', 'Ważne: **chleb**, *masło* i [przepis](https://example.com/przepis).',
+    '- [x] Mleko', '- [ ] Jajka', '- zwykły punkt', '  - zagnieżdżony', '1. raz', '2. dwa',
+    '| Produkt | Cena |', '| --- | --- |', '| Śliwki | 7,50 zł |',
+    '```', 'echo "**nie pogrubione**"', '```', '![Paragon](media/paragon.jpg)', '> notatka', '',
+    'Ścieżka snake_case_name, 2*3*4 i \\#nie-nagłówek.',
+  ].join('\n');
+  insObject.run('fmtStructured', 'note', 'Struktura', JSON.stringify(structured), '{"tag":"pl"}');
+  insObject.run('fmtApp', 'note', 'Notatka aplikacji', documentFromText(appMarkdown), '{}');
+  const plainOf = (id) => getNote(rw, id, { format: 'plain' }).text;
+  assert.equal(plainOf('fmtStructured'), [
+    'Plan tygodnia', 'Zażółć gęślą jaźń, zobacz (https://notible.app/pl) i kod.',
+    '[x] Kupić mleko', '[ ] Napisać raport', 'punkt', 'pierwszy', 'drugi',
+    'const x = **a**; // [b](c)', 'cytat', 'Zrzut ekranu', 'Imię\tKwota', 'Łukasz\t1 000 zł',
+  ].join('\n'), 'plain: structured TipTap');
+  assert.equal(plainOf('fmtApp'), [
+    'Zakupy na środę', 'Ważne: chleb, masło i przepis (https://example.com/przepis).',
+    '[x] Mleko', '[ ] Jajka', 'zwykły punkt', '  zagnieżdżony', 'raz', 'dwa',
+    'Produkt\tCena', 'Śliwki\t7,50 zł', 'echo "**nie pogrubione**"', 'Paragon', 'notatka', '',
+    'Ścieżka snake_case_name, 2*3*4 i #nie-nagłówek.',
+  ].join('\n'), 'plain: app Markdown paragraphs');
+  assert.equal(plainOf('n3'), 'not JSON, just plain text', 'plain: old plain-text body');
+  assert.equal(lib.markdownToPlain('[https://a.b](https://a.b) <https://c.d> [[Inna]] [[x|Etykieta]] a \\| b ***oba*** ~~stare~~ ==ważne== __pod__'),
+    'https://a.b https://c.d Inna Etykieta a | b oba stare ważne pod');
+  assert.equal(lib.markdownToPlain('| a \\| b | c |\n|:---|---:|'), 'a | b\tc', 'escaped pipe stays in its cell');
+
+  const jsonOf = (id) => getNote(rw, id, { format: 'json' });
+  assert.deepEqual(jsonOf('fmtStructured').content, structured, 'json: the stored TipTap document');
+  assert.equal(jsonOf('fmtStructured').contentType, 'tiptap');
+  assert.deepEqual(jsonOf('fmtApp').content, JSON.parse(documentFromText(appMarkdown)));
+  assert.deepEqual([jsonOf('n3').contentType, jsonOf('n3').content], ['text', 'not JSON, just plain text'], 'json: old body as stored');
+  assert.equal(jsonOf('fmtStructured').text, undefined, 'json has no text field');
+
+  // The default is exactly what it was: same keys, same order, same text.
+  const LEGACY_KEYS = ['id', 'type', 'title', 'text', 'props', 'created_at', 'updated_at', 'archived_at', 'trashed_at', 'relations'];
+  for (const id of ['fmtStructured', 'fmtApp', 'n1', 'n2', 'n3', 'p1', 'guarded']) {
+    const byDefault = getNote(rw, id);
+    assert.deepEqual(Object.keys(byDefault), LEGACY_KEYS, `${id}: default keys unchanged`);
+    assert.equal(byDefault.text, tiptapToText(rw.prepare('SELECT content FROM objects WHERE id = ?').get(id).content));
+    assert.equal(JSON.stringify(getNote(rw, id, { format: 'markdown' })), JSON.stringify(byDefault), `${id}: markdown = default`);
+  }
+  assert.throws(() => getNote(rw, 'n1', { format: 'html' }), /Unknown format/);
+
+  // Every filter holds in every format.
+  rw.prepare('INSERT INTO relations VALUES (?,?,?)').run('fmtStructured', 'n6', 'link');
+  rw.prepare('INSERT INTO relations VALUES (?,?,?)').run('fmtStructured', 'n5', 'link');
+  for (const format of lib.NOTE_FORMATS) {
+    for (const hidden of ['n4', 'n5', 'n6', 'nope']) assert.equal(getNote(rw, hidden, { format }), null, `${format}: ${hidden} hidden`);
+    const note = getNote(rw, 'fmtStructured', { format });
+    assert.ok(!relatedIds(note, 'outgoing').includes('n6') && !relatedIds(note, 'outgoing').includes('n5'), `${format}: no finance or trashed relation`);
+    assert.ok(!/Confidential cost|Deleted note about milk/.test(JSON.stringify(note)), `${format}: hidden titles appear nowhere`);
+    assert.deepEqual(getNote(rw, 'p1', { format }).props, { owner: 'Ann' }, `${format}: budget props hidden`);
+    assert.ok(getNote(rw, 'guarded', { format }), `${format}: protected items stay readable`);
+    setting('include_finance', '1');
+    assert.equal(getNote(rw, 'n6', { format }).title, 'Confidential cost', `${format}: finance on shows it`);
+    assert.ok(relatedIds(getNote(rw, 'fmtStructured', { format }), 'outgoing').includes('n6'));
+    setting('include_finance', '0');
+  }
+  console.log('get_note formats: markdown, plain, json checked');
+}
+
+// MCP-ANNOTATIONS (NO-190): the real server over stdio announces the current
+// protocol, its instructions and each tool's title and annotations.
+{
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
+  const { LATEST_PROTOCOL_VERSION } = await import('@modelcontextprotocol/sdk/types.js');
+  const connect = async (env = {}) => {
+    const client = new Client({ name: 'notible-test', version: '0' });
+    let protocolVersion;
+    const request = client.request.bind(client);
+    client.request = async (req, ...rest) => {
+      const result = await request(req, ...rest);
+      if (req.method === 'initialize') protocolVersion = result.protocolVersion;
+      return result;
+    };
+    await client.connect(new StdioClientTransport({
+      command: process.execPath, args: [path.join(import.meta.dirname, 'index.js')],
+      env: { ...process.env, NOTIBLE_DB_PATH: dbPath, ...env }, stderr: 'pipe',
+    }));
+    return { client, protocolVersion, tools: (await client.listTools()).tools };
+  };
+  const READ = { readOnlyHint: true, openWorldHint: false };
+  const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+  const expected = {
+    search_notes: READ, list_notes: READ, get_note: READ, list_types: READ, list_changes: READ,
+    propose_object_update: READ, append_to_note: READ, apply_object_update: WRITE, create_object: WRITE, undo_mcp_update: WRITE,
+    get_write_status: READ, preview_trash_notes: READ, request_trash_notes: WRITE, get_trash_request_status: READ,
+  };
+  setting('allow_edits', '1');
+  const on = await connect();
+  assert.equal(on.protocolVersion, LATEST_PROTOCOL_VERSION);
+  assert.equal(on.client.getServerVersion().version, JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url))).version);
+  const instructions = on.client.getInstructions();
+  for (const needle of ['propose_object_update', 'apply_object_update', 'CREATE', 'queued: true', 'Protect from AI', 'Finance', 'Settings → MCP server']) {
+    assert.ok(instructions.includes(needle), `instructions mention ${needle}`);
+  }
+  assert.deepEqual(on.tools.map((t) => t.name).sort(), Object.keys(expected).sort());
+  for (const tool of on.tools) {
+    assert.ok(tool.title, `${tool.name} has a title`);
+    assert.deepEqual(tool.annotations, expected[tool.name], `${tool.name} annotations`);
+  }
+  // NO-191 over the wire: no format = the same bytes as before; plain and json; bad format refused.
+  const call = async (args) => (await on.client.callTool({ name: 'get_note', arguments: args }));
+  assert.equal((await call({ id: 'fmtApp' })).content[0].text, JSON.stringify(getNote(rw, 'fmtApp'), null, 2));
+  assert.equal(JSON.parse((await call({ id: 'fmtApp', format: 'plain' })).content[0].text).text, getNote(rw, 'fmtApp', { format: 'plain' }).text);
+  assert.deepEqual(JSON.parse((await call({ id: 'fmtStructured', format: 'json' })).content[0].text).content, getNote(rw, 'fmtStructured', { format: 'json' }).content);
+  assert.ok((await call({ id: 'n6', format: 'json' })).isError, 'finance hidden over the wire too');
+  assert.ok((await call({ id: 'fmtApp', format: 'html' })).isError, 'unknown format refused');
+  // NO-192 over the wire: append_to_note returns a proposal; apply_object_update takes it (queued here: the app is closed).
+  const appendReply = await on.client.callTool({ name: 'append_to_note', arguments: { id: 'fmtApp', markdown: 'Przez MCP' } });
+  const appendProposal = JSON.parse(appendReply.content[0].text);
+  assert.ok(appendProposal.proposalId && appendProposal.after.content.length > appendProposal.before.content.length);
+  const appliedReply = JSON.parse((await on.client.callTool({ name: 'apply_object_update', arguments: { proposalId: appendProposal.proposalId } })).content[0].text);
+  assert.equal(appliedReply.queued, true);
+  rw.prepare('DELETE FROM mcp_write_requests WHERE id = ?').run(appliedReply.requestId);
+  assert.ok((await on.client.callTool({ name: 'append_to_note', arguments: { id: 'guarded', markdown: 'x' } })).isError, 'protected refused over the wire');
+  await on.client.close();
+  // Edits off in the app: the write tools are not listed; the reads keep their hints.
+  setting('allow_edits', '0');
+  const off = await connect();
+  assert.deepEqual(off.tools.map((t) => t.name).sort(),
+    Object.keys(expected).filter((n) => !['apply_object_update', 'create_object', 'undo_mcp_update', 'append_to_note'].includes(n)).sort());
+  await off.client.close();
+  setting('allow_edits', '1');
+}
 rw.close();
 fs.unlinkSync(dbPath);
 console.log('\nAll tests passed.');

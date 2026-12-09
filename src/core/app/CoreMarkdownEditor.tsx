@@ -1,22 +1,26 @@
 import { tCore, tr, useCoreI18n } from "./core-i18n.ts";
-import { forwardRef, useEffect, useMemo, useRef, useState, type KeyboardEvent, type UIEvent } from "react";
+import { forwardRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type UIEvent } from "react";
+import { flushSync } from "react-dom";
 import type { CodeBlockEditorBridge } from "./codeBlockMounts.ts";
 import { detectCodeLanguage } from "./codeLanguage.ts";
 import { highlightEditorCode } from "./codeHighlight.ts";
 import { CODE_FORMAT_ACTIONS, formatCode, type CodeFormatAction } from "./codeFormat.ts";
+import { HEADING_LEVELS } from "./coreCommands.ts";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { escapeHtml, FOOTNOTE_DEFINITION, footnoteDefinitionLabels, footnoteMarkerLabels, HIGHLIGHT_COLOURS, inlineHtml, insertFootnote, LINK_URL, MARK_DELIMITERS, orphanedFootnotes, markdownOpenFor, toggleHeading, toggleInlineMark, wrapLink, type HighlightColour, type InlineMarkKind } from "./coreMarkdownMarks.ts";
-import { Heading2, Link2 } from "lucide-react";
+import { escapeHtml, FOOTNOTE_DEFINITION, footnoteDefinitionLabels, footnoteMarkerLabels, HIGHLIGHT_COLOURS, imageHtml, inlineHtml, inlineMarkAtInputEnd, insertFootnote, LINK_URL, MARKDOWN_IMAGE_LINE, MARK_DELIMITERS, orphanedFootnotes, markdownOpenFor, toggleHeading, toggleInlineMark, wrapLink, type HighlightColour, type InlineMarkKind } from "./coreMarkdownMarks.ts";
+import { ChevronDown, Ellipsis, Heading2, Link2, MoveDiagonal2, Trash2 } from "lucide-react";
 import { isDevMockActive } from "../data/dev-mock-invoke.ts";
 import { saveMedia } from "../data/core-data-api.ts";
-import { collapseMediaReference, expandMediaReference, mediaDirectoryKnown, MEDIA_READY_EVENT } from "./mediaRef.ts";
+import { collapseMediaReference, mediaDirectoryKnown, MEDIA_READY_EVENT } from "./mediaRef.ts";
+import { EMPTY_EDITOR_PARAGRAPH, LITERAL_PARAGRAPH_PREFIX, MARKDOWN_PUNCTUATION, documentFromText, escapeLiteralParagraph, parseFlatDocument, spliceFlatDocument, textFromDocument, unescapeLiteralParagraph } from "./coreDocument.ts";
 
 const ZERO_WIDTH_SPACE = new RegExp(String.fromCharCode(0x200b), "gu");
 /** A `[text](url)` link that ends exactly where the caret is. */
 /** Blocks with no text line of their own for the caret to end on. */
-const TRAILING_BLOCKS = "pre.core-code-block, hr, table, .core-md-block, p.core-md-picture";
-const LINK_AT_END =/\[[^[\]]+\]\((?:https?:\/\/|mailto:)[^\s()]+\)$/u;
+const IMAGE_BLOCK = "figure.core-md-picture";
+const TRAILING_BLOCKS = `pre.core-code-block, hr, table, .core-md-block, ${IMAGE_BLOCK}`;
+const LINK_AT_END = /\[(?:\\.|[^\\[\]])+\]\((?:https?:\/\/|mailto:)[^\s()]+\)$/u;
 /** Link text taken from a selection or a page: brackets would end it early. */
 function linkLabel(value: string, url: string): string {
   return value.replace(/[[\]]/gu, "").replace(/\s+/gu, " ").trim() || url;
@@ -26,13 +30,22 @@ function linkLabel(value: string, url: string): string {
  * same delimited markdown text, so bold/italic/underline/strike/highlight
  * marks the user applies actually round-trip through the stored Markdown
  * string instead of being silently flattened to plain text on save. */
+function markdownImage(image: HTMLImageElement) {
+  const source = collapseMediaReference(image.getAttribute("src") ?? "");
+  const alt = image.alt.replace(/[\\[\]]/gu, "\\$&");
+  const width = image.getAttribute("width");
+  const title = width ? ` 'notible-width=${width}'` : "";
+  return `![${alt}](${source}${title})`;
+}
+
 function inlineMarkdownOf(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) return (node.textContent ?? "").replace(ZERO_WIDTH_SPACE, "");
   if (!(node instanceof HTMLElement)) return "";
   if (node.classList.contains("core-md-task-box") || node.classList.contains("core-code-toolbar") || node.classList.contains("core-md-block-label")) return "";
   if (node.tagName.toLowerCase() === "br") return "\n";
-  if (node.tagName.toLowerCase() === "img") return `![${(node as HTMLImageElement).alt}](${collapseMediaReference(node.getAttribute("src") ?? "")})`;
+  if (node instanceof HTMLImageElement) return markdownImage(node);
   const inner = Array.from(node.childNodes).map(inlineMarkdownOf).join("");
+  if (node.tagName === "CODE" && !inner) return "";
   const delimiter = MARK_DELIMITERS[node.tagName.toLowerCase()];
   return delimiter ? `${markdownOpenOf(node)}${inner}${delimiter}` : inner;
 }
@@ -57,7 +70,7 @@ function tabularMarkdownFrom(text: string): string | null {
   ].join("\n");
 }
 
-const PASTE_BLOCK_TAGS = new Set(["p", "ul", "ol", "li", "table", "thead", "tbody", "tr", "td", "th", "h1", "h2", "h3", "blockquote", "hr", "img", "pre", "code", "br"]);
+const PASTE_BLOCK_TAGS = new Set(["p", "ul", "ol", "li", "table", "thead", "tbody", "tr", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "hr", "img", "pre", "code", "br"]);
 const PASTE_INLINE_TAGS = new Set(Object.keys(MARK_DELIMITERS));
 
 /** Pasting from Word/Docs/a web page carries real structure (bullets,
@@ -66,9 +79,8 @@ const PASTE_INLINE_TAGS = new Set(Object.keys(MARK_DELIMITERS));
  * `markdownFromCoreHtml`'s own tag-based dispatch by reshaping the pasted
  * markup into the same vocabulary it already understands: unwrap every div/
  * span/font wrapper (Docs' `docs-internal-guid` div, style spans, …) up to
- * its children, drop anything else (script/style/comments/images-as-embeds),
- * and fold h4-h6 down to h3 since that is as deep as this editor's headings
- * go. Returns null when the paste carried no real structure, so the caller
+ * its children and drop script/style/comments and embedded images.
+ * Returns null when the paste lacks structure, so the caller
  * falls back to the plain-text heuristics (tables/code/multi-line). */
 function markdownFromPastedHtml(html: string): string | null {
   if (!/<[a-z][\s\S]*>/iu.test(html)) return null;
@@ -102,12 +114,6 @@ function markdownFromPastedHtml(html: string): string | null {
       const wrapper = node.closest<HTMLElement>("div[style]");
       if (wrapper && /^pre(?:-wrap)?$/u.test(wrapper.style.whiteSpace)) tag = "span";
     }
-    if (/^h[4-6]$/u.test(tag)) {
-      const h3 = doc.createElement("h3");
-      h3.append(...Array.from(node.childNodes));
-      node.replaceWith(h3);
-      return;
-    }
     if (PASTE_BLOCK_TAGS.has(tag) || PASTE_INLINE_TAGS.has(tag)) {
       // Attributes not needed for markdown conversion — a stray leftover
       // `style`/`class` from the source page must never leak into the note.
@@ -129,12 +135,12 @@ function markdownFromPastedHtml(html: string): string | null {
   body.normalize();
   // A fragment of a sentence (no block element at all) is one line: wrap it,
   // or each loose text/bold/italic piece becomes a line of its own.
-  if (!Array.from(body.children).some((child) => child.matches("p, ul, ol, table, h1, h2, h3, blockquote, pre, hr"))) {
+  if (!Array.from(body.children).some((child) => child.matches("p, ul, ol, table, h1, h2, h3, h4, h5, h6, blockquote, pre, hr"))) {
     const paragraph = doc.createElement("p");
     paragraph.append(...Array.from(body.childNodes));
     body.append(paragraph);
   }
-  const hasStructure = linked || body.querySelector("ul, ol, table, h1, h2, h3, blockquote, hr, strong, b, em, i, u, s, strike, del");
+  const hasStructure = linked || body.querySelector("ul, ol, table, h1, h2, h3, h4, h5, h6, blockquote, hr, strong, b, em, i, u, s, strike, del");
   if (!hasStructure) return null;
   const markdown = markdownFromCoreHtml(body);
   return markdown.trim() ? markdown : null;
@@ -149,7 +155,7 @@ function looksLikeCode(text: string): boolean {
   if (!trimmed || /^```/u.test(trimmed)) return false;
   const lines = trimmed.split("\n");
   if (lines.length < 2) return false;
-  const nonHeadingLines = lines.filter((line) => !/^#{1,3} +\S/u.test(line));
+  const nonHeadingLines = lines.filter((line) => !/^#{1,6} +\S/u.test(line));
   const punctLines = nonHeadingLines.filter((line) => /[{};]|=>|^\s*(#|\/\/)/u.test(line)).length;
   const indentLines = lines.filter((line) => /^(\s{2,}|\t)/u.test(line)).length;
   const keyword = /\b(function|const|let|var|def|class|import|export|public|private|static|return|SELECT|INSERT|UPDATE|package|fn)\b|^\s*#include\b/u;
@@ -204,7 +210,7 @@ function markdownBlocksFromPaste(text: string, dashList: boolean, codeLike: bool
     /^(?:---+[ \t]*$|>[ \t]|!\[[^\]]*\]\([^)]+\)$|:::[ \t]+(?:columns|calendar)[ \t]*$)/u.test(line) ||
     (isTableRow(line) && isTableSeparatorRow(sourceLines[index + 1] ?? "")));
   // CCS/1 RULE: Multiline lists can override a code match based on indentation or comments alone.
-  const hasHeading = sourceLines.some((line) => /^#{1,3} +\S/u.test(line));
+  const hasHeading = sourceLines.some((line) => /^#{1,6} +\S/u.test(line));
   const hasOtherBlock = hasDistinctBlock || (!codeLike && hasHeading);
   const listLine = (line: string) => !line.trimStart().includes("\t");
   const hasList = sourceLines.some((line) => listLine(line) && (
@@ -438,14 +444,29 @@ function linkFootnoteUrls(html: string): string {
   return html.replace(/(?<![="'/])\bhttps?:\/\/[^\s<"']*[^\s<"'.,;:!?)]/gu, (url) => `<a class="core-md-fnlink" data-url="${url}">${url}</a>`);
 }
 
-export function renderCoreMarkdown(value: string, options: { dashList?: boolean } = {}) {
+type MarkdownSourceRange = { start: number; end: number };
+
+export function renderCoreMarkdown(value: string, options: { dashList?: boolean; sourceRanges?: MarkdownSourceRange[] } = {}) {
   const dashList = options.dashList ?? true;
+  const bulletPrefix = dashList ? /^\t*[-*][^\S\t]+/u : /^\t*\*[^\S\t]+/u;
   const lines = value.replaceAll("\r\n", "\n").split("\n");
   const html: string[] = [];
   let index = 0;
+  let start = 0;
+  const pushBlock = (block: string, end = index) => {
+    html.push(block);
+    options.sourceRanges?.push({ start, end });
+  };
   while (index < lines.length) {
+    start = index;
     const line = lines[index] ?? "";
     if (line.trim() === "") { index += 1; continue; }
+    if (line.startsWith(LITERAL_PARAGRAPH_PREFIX)) {
+      const literal = unescapeLiteralParagraph(line.slice(LITERAL_PARAGRAPH_PREFIX.length));
+      pushBlock(`<p>${caretHost(escapeHtml(literal))}</p>`, index + 1);
+      index += 1;
+      continue;
+    }
     const fence = /^```\s*([\w+-]*)\s*$/u.exec(line.trim());
     if (fence) {
       const lang = fence[1] ?? "";
@@ -453,37 +474,35 @@ export function renderCoreMarkdown(value: string, options: { dashList?: boolean 
       index += 1;
       while (index < lines.length && lines[index]?.trim() !== "```") { code.push(lines[index] ?? ""); index += 1; }
       if (index < lines.length) index += 1;
-      html.push(`<pre class="core-code-block" data-lang="${escapeHtml(lang)}"><div class="core-code-toolbar" contenteditable="false">${codeLanguagePicker(lang)}${codeFormatButton()}<button type="button" class="core-code-copy">${escapeHtml(tCore("Copy"))}</button></div><code spellcheck="false">${escapeHtml(code.join("\n")) || "&#8203;"}</code></pre>`);
+      pushBlock(`<pre class="core-code-block" data-lang="${escapeHtml(lang)}"><div class="core-code-toolbar" contenteditable="false">${codeLanguagePicker(lang)}${codeFormatButton()}<button type="button" class="core-code-copy">${escapeHtml(tCore("Copy"))}</button></div><code spellcheck="false">${escapeHtml(code.join("\n")) || "&#8203;"}</code></pre>`);
       continue;
     }
     // After a block's mark only spaces are dropped, never tabs: nodeMarkdown
     // keeps leading tabs, so eating them here left the screen one character
     // shorter than the saved text, and every offset after it wrong. That is
     // how a highlight pushed a list item out of its list (E6).
-    const heading = /^(#{1,3})\s[^\S\t]*(.*)$/u.exec(line);
-    if (heading) { html.push(`<h${heading[1].length}>${caretHost(inlineHtml(heading[2]))}</h${heading[1].length}>`); index += 1; continue; }
-    if (/^---+\s*$/u.test(line)) { html.push("<hr>"); index += 1; continue; }
-    const image = /^!\[([^\]]*)\]\(([^)]*)\)$/u.exec(line);
-    // A picture on its own line sits in a paragraph of its own, Word-style.
-    // A bare <img> straight under the editor had no caret position beside it:
-    // a click next to it landed in the following code block's toolbar or
-    // source, a click on it at the very start of the note. In a paragraph
-    // the caret can stand right after the picture and Enter makes a new line.
-    // Serializes the same: a <p> is its inline markdown, `![](…)`.
-    if (image) { html.push(`<p class="core-md-picture"><img class="core-md-image" alt="${escapeHtml(image[1])}" src="${escapeHtml(expandMediaReference(image[2]))}"></p>`); index += 1; continue; }
+    const heading = /^(#{1,6})\s[^\S\t]*(.*)$/u.exec(line);
+    if (heading) { pushBlock(`<h${heading[1].length}>${caretHost(inlineHtml(heading[2]))}</h${heading[1].length}>`, index + 1); index += 1; continue; }
+    if (/^---+\s*$/u.test(line)) { pushBlock("<hr>", index + 1); index += 1; continue; }
+    const image = MARKDOWN_IMAGE_LINE.exec(line);
+    if (image) {
+      pushBlock(`<figure class="core-md-picture" contenteditable="false">${imageHtml(escapeHtml(image[1]), image[2])}</figure>`, index + 1);
+      index += 1;
+      continue;
+    }
     if (/^:::\s+(columns|calendar)\s*$/u.test(line)) {
       const kind = /^:::\s+(columns|calendar)\s*$/u.exec(line)?.[1] ?? "block";
       const content: string[] = [];
       index += 1;
       while (index < lines.length && lines[index]?.trim() !== ":::") { content.push(lines[index] ?? ""); index += 1; }
       if (index < lines.length) index += 1;
-      html.push(`<div class="core-md-block" data-core-block="${kind}"><strong class="core-md-block-label" contenteditable="false">${kind === "columns" ? tCore("Columns") : tCore("Calendar")}</strong>${content.filter(Boolean).map((item) => `<span>${inlineHtml(item)}</span>`).join("")}</div>`);
+      pushBlock(`<div class="core-md-block" data-core-block="${kind}"><strong class="core-md-block-label" contenteditable="false">${kind === "columns" ? tCore("Columns") : tCore("Calendar")}</strong>${content.filter(Boolean).map((item) => `<span>${inlineHtml(item)}</span>`).join("")}</div>`);
       continue;
     }
     if (/^>\s?/u.test(line)) {
       const quote: string[] = [];
       while (index < lines.length && /^>\s?/u.test(lines[index] ?? "")) { quote.push((lines[index] ?? "").replace(/^>\s?/u, "")); index += 1; }
-      html.push(`<blockquote>${caretHost(quote.map(inlineHtml).join("<br>"))}</blockquote>`);
+      pushBlock(`<blockquote>${caretHost(quote.map(inlineHtml).join("<br>"))}</blockquote>`);
       continue;
     }
     // `\s*`, not `\s+`: an empty checkbox serializes as "- [ ]" because
@@ -496,30 +515,30 @@ export function renderCoreMarkdown(value: string, options: { dashList?: boolean 
         if (item) items.push(`<li data-task="true" data-checked="${item[2].toLowerCase() === "x"}"${indentAttribute(item[1])}><span class="core-md-task-box" contenteditable="false">${item[2].toLowerCase() === "x" ? "✓" : ""}</span>${inlineHtml(item[3]) || "&#8203;"}</li>`);
         index += 1;
       }
-      html.push(`<ul class="core-md-list core-md-task-list">${items.join("")}</ul>`);
+      pushBlock(`<ul class="core-md-list core-md-task-list">${items.join("")}</ul>`);
       continue;
     }
     // `dashList: false` (the Typewriter scene profile) — a line that opens with
     // "- " is dialogue, not a bullet. Fall through so it renders as a plain
     // paragraph keeping the literal dash, matching what typing already does.
-    if (dashList && /^\t*-\s+/u.test(line)) {
+    if (bulletPrefix.test(line)) {
       const items: string[] = [];
       // CCS/1 RULE: A checklist line ends a bullet list (NO-127). Saving writes
       // two adjacent lists as "- a\n- [ ] b" with no blank line, and taking
       // the task line in here showed it as a bullet reading "[ ] b".
-      while (index < lines.length && /^\t*-\s+/u.test(lines[index] ?? "") && !TASK_LINE.test(lines[index] ?? "")) {
+      while (index < lines.length && bulletPrefix.test(lines[index] ?? "") && !TASK_LINE.test(lines[index] ?? "")) {
         const item = lines[index] ?? "";
-        items.push(`<li${indentAttribute(/^\t*/u.exec(item)?.[0] ?? "")}>${caretHost(inlineHtmlWithImageLines(item.replace(/^\t*-[^\S\t]*/u, "")))}</li>`);
+        items.push(`<li${indentAttribute(/^\t*/u.exec(item)?.[0] ?? "")}>${caretHost(inlineHtmlWithImageLines(item.replace(bulletPrefix, "")))}</li>`);
         index += 1;
       }
-      html.push(`<ul class="core-md-list">${items.join("")}</ul>`);
+      pushBlock(`<ul class="core-md-list"${dashList ? "" : ' data-bullet="*"'}>${items.join("")}</ul>`);
       continue;
     }
     if (/^\d+\.\s+/u.test(line)) {
       const start = Number(/^(\d+)\./u.exec(line)?.[1] ?? "1");
       const items: string[] = [];
       while (index < lines.length && /^\d+\.\s+/u.test(lines[index] ?? "")) { items.push(`<li>${caretHost(inlineHtmlWithImageLines((lines[index] ?? "").replace(/^\d+\.[^\S\t]*/u, "")))}</li>`); index += 1; }
-      html.push(`<ol class="core-md-list"${start !== 1 ? ` start="${start}"` : ""}>${items.join("")}</ol>`);
+      pushBlock(`<ol class="core-md-list"${start !== 1 ? ` start="${start}"` : ""}>${items.join("")}</ol>`);
       continue;
     }
     if (isTableRow(line) && isTableSeparatorRow(lines[index + 1] ?? "")) {
@@ -535,12 +554,12 @@ export function renderCoreMarkdown(value: string, options: { dashList?: boolean 
       while (index < lines.length && isTableRow(lines[index] ?? "") && !isTableSeparatorRow(lines[index + 1] ?? "")) {
         rows.push(tableCells(lines[index] ?? "")); index += 1;
       }
-      html.push(`<table><thead><tr>${header.map((cell) => `<th>${tableCellHtml(cell)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((cell) => `<td>${tableCellHtml(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
+      pushBlock(`<table><thead><tr>${header.map((cell) => `<th>${tableCellHtml(cell)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((cell) => `<td>${tableCellHtml(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
       continue;
     }
     // `[^1]: source or note` — a footnote definition, set small under the text.
     const paragraph = line.startsWith("\\") && FENCE_LINE.test(line.slice(1).trim()) ? line.slice(1) : line;
-    html.push(FOOTNOTE_DEFINITION.test(line) ? `<p class="core-md-fndef">${linkFootnoteUrls(inlineHtmlWithImageLines(line))}${/\s$/u.test(line) ? "&#8203;" : ""}</p>` : `<p>${inlineHtmlWithImageLines(paragraph)}</p>`);
+    pushBlock(FOOTNOTE_DEFINITION.test(line) ? `<p class="core-md-fndef">${linkFootnoteUrls(inlineHtmlWithImageLines(line))}${/\s$/u.test(line) ? "&#8203;" : ""}</p>` : `<p>${inlineHtmlWithImageLines(paragraph)}</p>`, index + 1);
     index += 1;
   }
   return html.join("");
@@ -569,11 +588,12 @@ function untrimmedNodeMarkdown(node: Element): string {
  * contributes, independent of its (possibly marked-up) content — computed
  * structurally so mark delimiters inside the content are never mistaken for
  * part of the prefix. */
-function listItemPrefix(index: number, ordered: boolean, task: boolean, checked: boolean, startAt = 1, indent = 0): string {
+function listItemPrefix(li: HTMLElement, index: number, ordered: boolean, startAt: number): string {
   if (ordered) return `${startAt + index}. `;
-  const tabs = "\t".repeat(indent);
-  if (task) return `${tabs}- [${checked ? "x" : " "}] `;
-  return `${tabs}- `;
+  const tabs = "\t".repeat(listIndent(li));
+  if (li.dataset.task === "true") return `${tabs}- [${li.dataset.checked === "true" ? "x" : " "}] `;
+  const bullet = li.parentElement?.dataset.bullet === "*" ? "*" : "-";
+  return `${tabs}${bullet} `;
 }
 
 /** A bullet's nesting level (E5): Tab/Shift+Tab change it, Markdown writes it
@@ -589,9 +609,7 @@ function listStartAt(list: HTMLElement): number {
 }
 
 function listItemMarkdown(li: HTMLElement, index: number, ordered: boolean, startAt = 1) {
-  const task = li.dataset.task === "true";
-  const checked = li.dataset.checked === "true";
-  return listItemPrefix(index, ordered, task, checked, startAt, listIndent(li)) + nodeMarkdown(li);
+  return listItemPrefix(li, index, ordered, startAt) + nodeMarkdown(li);
 }
 
 /** Markdown lines produced by one top-level block element, matching the
@@ -603,13 +621,23 @@ function escapeFenceParagraph(line: string) {
   return FENCE_LINE.test(line.trim()) ? "\\" + line : line;
 }
 
+function besideImageBlock(element: HTMLElement) {
+  return element.previousElementSibling?.matches(IMAGE_BLOCK) || element.nextElementSibling?.matches(IMAGE_BLOCK);
+}
+
 function linesForElement(element: HTMLElement): string[] {
   const tag = element.tagName.toLowerCase();
-  if (tag === "h1" || tag === "h2" || tag === "h3") return [`${"#".repeat(Number(tag.slice(1)))} ${nodeMarkdown(element)}`];
-  if (tag === "p" || (tag === "div" && !element.dataset.coreBlock)) return [escapeFenceParagraph(nodeMarkdown(element))];
+  if (/^h[1-6]$/u.test(tag)) return [`${"#".repeat(Number(tag.slice(1)))} ${nodeMarkdown(element)}`];
+  if (tag === "p" || (tag === "div" && !element.dataset.coreBlock)) return [escapeFenceParagraph(
+    besideImageBlock(element) ? untrimmedNodeMarkdown(element).replace(/\u00a0/gu, " ") : nodeMarkdown(element),
+  )];
   if (tag === "blockquote") return nodeMarkdown(element).split(/\r?\n/u).map((line) => QUOTE_PREFIX + line);
   if (tag === "hr") return ["---"];
-  if (tag === "img") return [`![${(element as HTMLImageElement).alt}](${collapseMediaReference(element.getAttribute("src") ?? "")})`];
+  if (element instanceof HTMLImageElement) return [markdownImage(element)];
+  if (element.matches(IMAGE_BLOCK)) {
+    const image = element.querySelector("img");
+    return image ? [markdownImage(image)] : [];
+  }
   if (tag === "pre") { const lang = element.dataset.lang ?? ""; const code = (element.querySelector("code")?.textContent ?? "").replace(ZERO_WIDTH_SPACE, ""); return [`\`\`\`${lang}\n${code}\n\`\`\``]; }
   if (tag === "ul") return Array.from(element.children).map((item, index) => listItemMarkdown(item as HTMLElement, index, false));
   if (tag === "ol") { const startAt = listStartAt(element); return Array.from(element.children).map((item, index) => listItemMarkdown(item as HTMLElement, index, true, startAt)); }
@@ -641,12 +669,109 @@ export function markdownFromCoreHtml(root: HTMLElement) {
   return lines.join("\n").replace(/\n{3,}/gu, "\n\n");
 }
 
+/** Snapshot the current editor layout for a note save. Only use the live
+ * editor once its source matches the draft, since commands commit state
+ * before the editor catches up. Older documents keep their parsing rules. */
+export function documentWithEditorLayout(root: HTMLElement | null, draft: string, dashList: boolean, persisted: string) {
+  const normalise = (value: string) => value.replace(ZERO_WIDTH_SPACE, "").trimEnd();
+  const serialize = (source: string) => documentFromText(source, true, persisted);
+  if (!root || normalise(markdownFromCoreHtml(root)) !== normalise(draft)) return serialize(draft);
+  const template = document.createElement("template");
+  const serializeBlock = (node: ChildNode) => {
+    const lines = linesOfRootChild(node);
+    if (!(node instanceof HTMLParagraphElement) || lines.length !== 1) return lines;
+    const [line] = lines;
+    if (!line) return [EMPTY_EDITOR_PARAGRAPH];
+    if (Array.from(node.childNodes).some((child) => child.nodeType !== Node.TEXT_NODE)) return lines;
+    if (line.startsWith("\\") && FENCE_LINE.test(line.slice(1).trim())) return lines;
+    if (line.search(MARKDOWN_PUNCTUATION) < 0) return lines;
+    template.innerHTML = renderCoreMarkdown(line, { dashList });
+    const block = template.content.firstElementChild;
+    if (block?.tagName === "P" && block.childElementCount === 0 && block.textContent === line) return lines;
+    return [LITERAL_PARAGRAPH_PREFIX + escapeLiteralParagraph(line)];
+  };
+  const current = Array.from(root.childNodes, serializeBlock).filter((lines) => lines.length);
+  const serializeCurrent = () => serialize(current.flat().join("\n"));
+  const flat = parseFlatDocument(persisted);
+  if (!flat) return serializeCurrent();
+  const stored = textFromDocument(persisted, true);
+  if (!stored) return serializeCurrent();
+
+  const sourceRanges: MarkdownSourceRange[] = [];
+  const baseline = document.createElement("template");
+  baseline.innerHTML = renderCoreMarkdown(stored, { dashList, sourceRanges });
+  const previous = Array.from(baseline.content.childNodes, serializeBlock);
+  if (previous.length !== sourceRanges.length || !previous.length || !current.length) return serializeCurrent();
+  const matches = (left: string[], right: string[]) =>
+    left.length === right.length && left.every((line, index) => line === right[index]);
+
+  // Keep the original Markdown outside the changed block span. The source
+  // ranges include the spelling of list markers and preserve skipped blank
+  // lines that the renderer never turned into editor nodes.
+  let first = 0;
+  while (first < previous.length && first < current.length && matches(previous[first], current[first])) first += 1;
+  if (first === previous.length && first === current.length) return persisted;
+  let oldEnd = previous.length;
+  let newEnd = current.length;
+  while (oldEnd > first && newEnd > first && matches(previous[oldEnd - 1], current[newEnd - 1])) {
+    oldEnd -= 1;
+    newEnd -= 1;
+  }
+  if (first === 0 && oldEnd === previous.length && previous.length > 1) return serializeCurrent();
+  const from = sourceRanges[first]?.start ?? sourceRanges[sourceRanges.length - 1].end;
+  const to = oldEnd > first ? sourceRanges[oldEnd - 1].end : from;
+  return spliceFlatDocument(flat, from, to, current.slice(first, newEnd).flat());
+}
+
 function linesOfRootChild(node: ChildNode): string[] {
   if (node.nodeType === Node.TEXT_NODE) {
     const text = (node.textContent ?? "").replace(ZERO_WIDTH_SPACE, "").trim();
     return text ? [escapeFenceParagraph(text)] : [];
   }
   return node instanceof HTMLElement ? linesForElement(node) : [];
+}
+
+/** A slash command's original caret in the live editor and its Markdown
+ * offset. Async commands retain this anchor while their result is pending. */
+export type LocalMarkdownAnchor = {
+  node: Node;
+  offset: number;
+  position: number;
+  caret: number;
+  onApplied: () => void;
+};
+
+function patchMarkdownBlock(
+  root: HTMLElement,
+  before: string,
+  after: string,
+  anchor: LocalMarkdownAnchor,
+  dashList: boolean,
+) {
+  const block = Array.from(root.children).find((child): child is HTMLElement =>
+    child instanceof HTMLElement && child.contains(anchor.node));
+  if (!block) return false;
+
+  const original = linesForElement(block).join("\n");
+  const fragmentStart = anchor.position - markdownOffsetInBlock(block, anchor.node, anchor.offset, true);
+  const fragmentEnd = fragmentStart + original.length;
+  const suffixLength = before.length - fragmentEnd;
+  if (fragmentStart < 0 || suffixLength < 0 || before.slice(fragmentStart, fragmentEnd) !== original) return false;
+  if (after.length < fragmentStart + suffixLength ||
+      !after.startsWith(before.slice(0, fragmentStart)) ||
+      !after.endsWith(before.slice(fragmentEnd))) return false;
+
+  const template = document.createElement("template");
+  template.innerHTML = renderCoreMarkdown(after.slice(fragmentStart, after.length - suffixLength), { dashList });
+  if (!template.content.firstChild) template.innerHTML = "<p><br></p>";
+  const inserted = Array.from(template.content.children).filter((child): child is HTMLElement => child instanceof HTMLElement);
+  const next = block.nextElementSibling;
+  block.replaceWith(template.content);
+  if (anchor.caret > after.length - suffixLength && next instanceof HTMLElement) {
+    placeCaretAtMarkdownOffset(root, 0, [next]);
+  } else placeCaretAtMarkdownOffset(root, anchor.caret - fragmentStart, inserted);
+  anchor.onApplied();
+  return true;
 }
 
 /** Markdown-space offset of a DOM position within one block element, aware
@@ -716,18 +841,24 @@ export function markdownOffsetAt(root: HTMLElement, anchor: Node, anchorOffset: 
   const rootNodes = Array.from(root.childNodes);
   const linesBefore = rootNodes.slice(0, rootNodes.indexOf(topChild)).flatMap(linesOfRootChild);
   const prefix = linesBefore.length ? linesBefore.join("\n") + "\n" : "";
-  let offset = prefix.length;
+  const local = markdownOffsetInBlock(topChild, anchor, anchorOffset, typingMarkdown !== undefined);
+  return topChild.tagName === "P" && typingMarkdown !== undefined
+    ? prefix.replace(/\n{3,}/gu, "\n\n").length + local
+    : prefix.length + local;
+}
 
+function markdownOffsetInBlock(topChild: HTMLElement, anchor: Node, anchorOffset: number, typing: boolean) {
+  let offset = 0;
   const tag = topChild.tagName.toLowerCase();
-  if (tag === "p" && typingMarkdown !== undefined) {
+  if (tag === "p" && typing) {
     // CCS/1 WHY: typing can leave indentation in the DOM that serialization
     // trims, shifting the slash filter into the text after the caret.
     const raw = untrimmedNodeMarkdown(topChild);
+    if (besideImageBlock(topChild)) return markdownOffsetWithin(topChild, anchor, anchorOffset);
     const leading = raw.match(MARKDOWN_LEADING_WHITESPACE)?.[0].length ?? 0;
     const local = markdownOffsetWithin(topChild, anchor, anchorOffset);
     const beforeCaret = raw.trimEnd().slice(leading, Math.max(leading, local));
-    // CCS/1 WHY: the saved Markdown also collapses consecutive blank lines.
-    return (prefix + beforeCaret).replace(/\n{3,}/gu, "\n\n").length;
+    return beforeCaret.length;
   }
   if (tag === "ul" || tag === "ol") {
     const items = Array.from(topChild.children) as HTMLElement[];
@@ -738,13 +869,11 @@ export function markdownOffsetAt(root: HTMLElement, anchor: Node, anchorOffset: 
     const priorLines = items.slice(0, liIndex).map((item, index) => listItemMarkdown(item, index, ordered, startAt));
     offset += priorLines.length ? priorLines.join("\n").length + 1 : 0;
     if (li) {
-      const task = li.dataset.task === "true";
-      const checked = li.dataset.checked === "true";
-      offset += listItemPrefix(liIndex, ordered, task, checked, startAt, listIndent(li)).length + markdownOffsetWithin(li, anchor, anchorOffset);
+      offset += listItemPrefix(li, liIndex, ordered, startAt).length + markdownOffsetWithin(li, anchor, anchorOffset);
     }
     return offset;
   }
-  if (tag === "h1" || tag === "h2" || tag === "h3") {
+  if (/^h[1-6]$/u.test(tag)) {
     offset += Number(tag.slice(1)) + 1 + markdownOffsetWithin(topChild, anchor, anchorOffset);
     return offset;
   }
@@ -970,10 +1099,10 @@ function placeCaretAtMarkdownOffsetWithinElement(element: HTMLElement, targetOff
  * corresponding to an offset into the reconstructed Markdown string, so the
  * cursor lands where a slash command actually inserted text instead of
  * defaulting to the start of the note. */
-export function placeCaretAtMarkdownOffset(root: HTMLElement | null, markdownOffset: number) {
+export function placeCaretAtMarkdownOffset(root: HTMLElement | null, markdownOffset: number, blocks?: HTMLElement[]) {
   if (!root) return;
   root.focus();
-  const children = Array.from(root.children) as HTMLElement[];
+  const children = blocks ?? Array.from(root.children) as HTMLElement[];
   let remaining = markdownOffset;
   for (let index = 0; index < children.length; index += 1) {
     const child = children[index];
@@ -982,6 +1111,12 @@ export function placeCaretAtMarkdownOffset(root: HTMLElement | null, markdownOff
     const isLast = index === children.length - 1;
     if (remaining <= blockText.length || isLast) {
       const tag = child.tagName.toLowerCase();
+      if (child.matches(IMAGE_BLOCK)) {
+        const next = children[index + 1];
+        if (next && !next.matches(IMAGE_BLOCK)) placeCaretAtMarkdownOffsetWithinElement(next, 0);
+        else placeSelection(root, Array.prototype.indexOf.call(root.childNodes, child) + 1);
+        return;
+      }
       if (tag === "ul" || tag === "ol") {
         const items = Array.from(child.children) as HTMLElement[];
         const ordered = tag === "ol";
@@ -992,7 +1127,7 @@ export function placeCaretAtMarkdownOffset(root: HTMLElement | null, markdownOff
           const isLastItem = itemIndex === items.length - 1;
           if (liRemaining <= liLine.length || isLastItem) {
             const item = items[itemIndex];
-            const prefixLen = listItemPrefix(itemIndex, ordered, item.dataset.task === "true", item.dataset.checked === "true", startAt, listIndent(item)).length;
+            const prefixLen = listItemPrefix(item, itemIndex, ordered, startAt).length;
             placeCaretAtMarkdownOffsetWithinElement(item, liRemaining - prefixLen);
             return;
           }
@@ -1034,7 +1169,7 @@ export function placeCaretAtMarkdownOffset(root: HTMLElement | null, markdownOff
         placeCaretAtMarkdownOffsetWithinElement(child, local);
         return;
       }
-      const prefixLen = tag === "h1" || tag === "h2" || tag === "h3" ? Number(tag.slice(1)) + 1 : 0;
+      const prefixLen = /^h[1-6]$/u.test(tag) ? Number(tag.slice(1)) + 1 : 0;
       placeCaretAtMarkdownOffsetWithinElement(child, remaining - prefixLen);
       return;
     }
@@ -1102,6 +1237,7 @@ function blockToExitOnEnter(root: HTMLElement, range: Range): HTMLElement | null
 }
 
 interface CoreMarkdownEditorProps {
+  documentId?: string;
   value: string;
   readOnly?: boolean;
   placeholder?: string;
@@ -1149,6 +1285,7 @@ interface CoreMarkdownEditorProps {
    * note as Markdown): whatever the precise cause, forcing a rebuild here
    * costs one extra `innerHTML` write and closes the whole class of bug. */
   forceRebuildNonce?: number;
+  localMarkdownAnchor?: LocalMarkdownAnchor;
 }
 
 /** Table row/column edits (8): markdown pipe-tables always require a header
@@ -1207,7 +1344,7 @@ const MARK_BUTTONS: { kind: InlineMarkKind; label: string; symbol: string }[] = 
   { kind: "highlight", label: tr("Highlight"), symbol: "H" },
 ];
 
-export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorProps>(function CoreMarkdownEditor({ value, readOnly = false, placeholder, ariaLabel, onWikilinkClick, wikilinkTitle, onChange, onKeyDown, onBlur, onNotice, onScroll, dashList = true, focusMode = false, pageBreaks = false, decorate, decorateNonce, forceRebuildNonce }, ref) {
+export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorProps>(function CoreMarkdownEditor({ documentId, value, readOnly = false, placeholder, ariaLabel, onWikilinkClick, wikilinkTitle, onChange, onKeyDown, onBlur, onNotice, onScroll, dashList = true, focusMode = false, pageBreaks = false, decorate, decorateNonce, forceRebuildNonce, localMarkdownAnchor }, ref) {
   const { t } = useCoreI18n();
   // Without this, the browser's own Enter handling starts a bare <div> (or,
   // inside a heading, another heading) that matches nothing in editor.css —
@@ -1237,7 +1374,8 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
    * a debounce) so undo doesn't need one step per keystroke; anything else
    * (paste, mark toggle, table edit) is pushed immediately. */
   const undoStack = useRef<string[]>([]);
-  const redoStack = useRef<string[]>([]);
+  const redoStack = useRef<Array<{ value: string; caret: number }>>([]);
+  const historyCaret = useRef<number | null>(null);
   const undoBurstStart = useRef<string | null>(null);
   const undoBurstTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   function pushUndoValue(previous: string) {
@@ -1267,6 +1405,20 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
   const codeDetectionTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const currentDocumentId = useRef(documentId);
+  currentDocumentId.current = documentId;
+  // CCS/1 RULE: One editor instance serves every note, so its undo history is per document: drop it the moment the open note changes, or Ctrl+Z restores another note's text into this one and saves it (NO-198, UNDO-PER-NOTE).
+  const historyDocumentId = useRef(documentId);
+  if (historyDocumentId.current !== documentId) {
+    historyDocumentId.current = documentId;
+    clearTimeout(undoBurstTimer.current);
+    undoBurstStart.current = null;
+    undoStack.current = [];
+    redoStack.current = [];
+    historyCaret.current = null;
+    pasteUndo.current = null;
+  }
+  const imagePasteQueue = useRef<{ note: string | undefined; promise: Promise<void> } | null>(null);
 
   function cancelCodeDetection() {
     clearTimeout(codeDetectionTimer.current);
@@ -1319,6 +1471,10 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
     syncFootnotes(root, previous);
     if (!input.isComposing) wrapBareTextAtCaret(root);
     if (input.inputType === "insertParagraph") addMissingTaskBoxes(root);
+    if (!input.isComposing && input.inputType === "insertText" && input.data) {
+      if (input.data === " " && !formatBlockShortcut(root, "space")) formatBareLink(root, true);
+      formatInlineInput(root, input.data);
+    }
     const next = markdownFromCoreHtml(root);
     // Typing the ")" that completes `[text](url)`: leave lastValue stale so
     // the value effect re-renders and the link shows at once (same trick
@@ -1330,6 +1486,122 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
       && LINK_AT_END.test((caretNode.textContent ?? "").slice(0, window.getSelection()?.anchorOffset ?? 0));
     if (!closesLink) lastValue.current = next;
     onChange(next, editorCaretOffset(root, input.isComposing ? undefined : next));
+  }
+
+  function formatBlockShortcut(root: HTMLElement, trigger: "space" | "enter") {
+    const selection = window.getSelection();
+    const node = selection?.anchorNode;
+    if (!selection?.isCollapsed || !node) return false;
+    const element = node instanceof Element ? node : node.parentElement;
+    const paragraph = element?.closest("p, div");
+    const line = paragraph?.parentNode === root ? paragraph : node instanceof Text && node.parentNode === root ? node : null;
+    if (!line) return false;
+    const remaining = document.createRange();
+    remaining.selectNodeContents(line);
+    remaining.setStart(node, selection.anchorOffset);
+    if (remaining.toString().replace(ZERO_WIDTH_SPACE, "")) return false;
+    const raw = (line.textContent ?? "").replace(ZERO_WIDTH_SPACE, "");
+    if (trigger === "space" && !/[ \u00a0]$/u.test(raw)) return false;
+    const text = trigger === "space" ? raw.slice(0, -1) : raw;
+    const fence = /^```([\w+-]*)$/u.exec(text);
+    let markdown: string;
+    if (fence) markdown = "```" + fence[1] + "\n\n```";
+    else if (trigger === "enter" && /^-{3,}$/u.test(text)) markdown = `---\n${EMPTY_EDITOR_PARAGRAPH}`;
+    else if (trigger === "space" && /^#{1,6}$/u.test(text)) markdown = `${text} `;
+    else if (trigger === "space" && text === "*") markdown = `* ${EMPTY_EDITOR_PARAGRAPH}`;
+    else if (trigger === "space" && /^\[[ xX]\]$/u.test(text)) markdown = `- ${text}`;
+    else return false;
+
+    const template = document.createElement("template");
+    template.innerHTML = renderCoreMarkdown(markdown, { dashList });
+    const target = template.content.querySelector("code, li, p") ?? template.content.firstElementChild;
+    if (!target) return false;
+    line.replaceWith(template.content);
+    const textNode = target.lastChild;
+    if (textNode instanceof Text) placeSelection(textNode, textNode.length);
+    else placeSelection(target, 0);
+    return true;
+  }
+
+  function formatBareLink(root: HTMLElement, beforeSpace: boolean) {
+    const selection = window.getSelection();
+    const node = selection?.anchorNode;
+    if (!selection?.isCollapsed || !(node instanceof Text) || !root.contains(node)) return;
+    if (node.parentElement?.closest("pre, code, .core-md-link, .core-md-wikilink, [contenteditable=false]")) return;
+    const offset = selection.anchorOffset;
+    const end = offset - (beforeSpace ? 1 : 0);
+    const match = /(?:^|[\s\u200b])((?:https?:\/\/)[^\s\u200b<>\[\]]+)$/iu.exec(node.data.slice(0, end));
+    if (!match) return;
+    const url = match[1].replace(/[.,;:!?]+$/u, "");
+    if (!LINK_URL.test(url) || !URL.canParse(url)) return;
+    const from = end - match[1].length;
+    const to = from + url.length;
+    const tail = node.splitText(to);
+    const literal = node.splitText(from);
+    const template = document.createElement("template");
+    template.innerHTML = inlineHtml(`[${url}](${url})`);
+    literal.replaceWith(template.content);
+    if (tail.length) placeSelection(tail, offset - to);
+    else {
+      tail.data = EMPTY_EDITOR_PARAGRAPH;
+      placeSelection(tail, 1);
+    }
+  }
+
+  function formatInlineInput(root: HTMLElement, closing: string) {
+    const selection = window.getSelection();
+    const node = selection?.anchorNode;
+    if (!selection?.isCollapsed || !(node instanceof Text) || !root.contains(node)) return;
+    if (node.parentElement?.closest("pre, code, strong, b, em, i, u, s, strike, del, mark, .core-md-link, .core-md-wikilink, [contenteditable=false]")) return;
+    const offset = selection.anchorOffset;
+    const matched = inlineMarkAtInputEnd(node.data, offset, closing);
+    if (!matched) return;
+    const tail = node.splitText(offset);
+    const literal = node.splitText(matched.from);
+    const mark = document.createElement(matched.tag);
+    mark.textContent = matched.text;
+    literal.replaceWith(mark);
+    // At offset zero Chromium treats the boundary as the end of the mark,
+    // extending the mark when the user types again.
+    tail.insertData(0, EMPTY_EDITOR_PARAGRAPH);
+    placeSelection(tail, 1);
+  }
+
+  function toggleInlineCode(root: HTMLElement) {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    const elementOf = (node: Node) => node instanceof Element ? node : node.parentElement;
+    const from = elementOf(range.startContainer);
+    const to = elementOf(range.endContainer);
+    if (!from || !to || !root.contains(from) || !root.contains(to) || from.closest("pre") || to.closest("pre")) return;
+    const blockSelector = "p, h1, h2, h3, h4, h5, h6, li, blockquote, td, th";
+    if (from.closest(blockSelector) !== to.closest(blockSelector)) return;
+    const value = range.toString().replace(ZERO_WIDTH_SPACE, "");
+    if (value.includes("`") || range.cloneContents().querySelector("img, br, [contenteditable=false]")) return;
+
+    commitDiscreteEdit();
+    const code = from.closest("code");
+    const removing = code && code === to.closest("code");
+    const text = document.createTextNode((removing ? code.textContent : value) || EMPTY_EDITOR_PARAGRAPH);
+    if (removing) {
+      code.replaceWith(text);
+    } else {
+      const wrapper = document.createElement("code");
+      wrapper.append(text);
+      range.deleteContents();
+      range.insertNode(wrapper);
+    }
+    if (range.collapsed && !value) placeSelection(text, text.length);
+    else {
+      const next = document.createRange();
+      next.selectNodeContents(text);
+      selection.removeAllRanges();
+      selection.addRange(next);
+    }
+    const next = markdownFromCoreHtml(root);
+    lastValue.current = next;
+    onChange(next, editorCaretOffset(root, next));
   }
   /** A single non-typing edit (paste, mark toggle, table cell change): one
    * undo step, pushed right away. */
@@ -1455,6 +1727,97 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
     onChange(markdown, editorCaretOffset(root));
   }
   const [toolbarPosition, setToolbarPosition] = useState<{ top: number; left: number } | null>(null);
+  const [headingChoicesOpen, setHeadingChoicesOpen] = useState(false);
+  const [selectedImage, setSelectedImage] = useState<{ image: HTMLImageElement; left: number; top: number; width: number; height: number } | null>(null);
+  const [imageOptionsOpen, setImageOptionsOpen] = useState(false);
+  const [imageWidthInvalid, setImageWidthInvalid] = useState(false);
+  const imageWidthErrorId = useId();
+  const imageResize = useRef<{ pointerId: number; initialX: number; width: number; changed: boolean } | null>(null);
+
+  function showImageSelection(image: HTMLImageElement) {
+    const wrap = internalRef.current?.closest(".core-editor-body-wrap");
+    if (!wrap || !wrap.contains(image)) return;
+    const frame = wrap.getBoundingClientRect();
+    const rect = image.getBoundingClientRect();
+    setSelectedImage({ image, left: rect.left - frame.left, top: rect.top - frame.top, width: rect.width, height: rect.height });
+  }
+
+  function clearImageSelection() {
+    setSelectedImage(null);
+    setImageOptionsOpen(false);
+  }
+
+  function imageBesideCaret(root: HTMLElement, backwards: boolean) {
+    const selection = window.getSelection();
+    if (!selection?.isCollapsed || !selection.rangeCount) return null;
+    const range = selection.getRangeAt(0);
+    const node = range.startContainer;
+    if (!root.contains(node)) return null;
+    const element = node instanceof Element ? node : node.parentElement;
+    const figure = element?.closest(IMAGE_BLOCK);
+    if (figure) return figure.querySelector("img");
+    const asImage = (candidate: Node | null | undefined) => {
+      if (candidate instanceof HTMLImageElement && candidate.matches(".core-md-image")) return candidate;
+      return candidate instanceof HTMLElement && candidate.matches(IMAGE_BLOCK) ? candidate.querySelector("img") : null;
+    };
+    const offset = range.startOffset;
+    if (node instanceof Element) {
+      const adjacent = asImage(node.childNodes[offset - (backwards ? 1 : 0)]);
+      if (adjacent) return adjacent;
+    } else if (node instanceof Text && offset === (backwards ? 0 : node.length)) {
+      const adjacent = asImage(backwards ? node.previousSibling : node.nextSibling);
+      if (adjacent) return adjacent;
+    }
+    let block = element;
+    while (block && block !== root && block.parentElement !== root) block = block.parentElement;
+    if (!block || block === root) return null;
+    const text = document.createRange();
+    text.selectNodeContents(block);
+    if (backwards) text.setEnd(node, offset);
+    else text.setStart(node, offset);
+    if (text.toString().replace(ZERO_WIDTH_SPACE, "")) return null;
+    return asImage(backwards ? block.previousElementSibling : block.nextElementSibling);
+  }
+
+  function commitImageEdit(root: HTMLElement) {
+    const next = markdownFromCoreHtml(root);
+    lastValue.current = next;
+    onChange(next, editorCaretOffset(root, next));
+  }
+
+  function deleteSelectedImage(image: HTMLImageElement) {
+    const root = internalRef.current;
+    if (!root || !root.contains(image)) return;
+    commitDiscreteEdit();
+    pasteUndo.current = null;
+    const block = image.closest(IMAGE_BLOCK);
+    root.focus({ preventScroll: true });
+    if (block) {
+      const sibling = block.nextElementSibling;
+      if (sibling instanceof HTMLElement && sibling.matches("p")) placeCaretAtMarkdownOffsetWithinElement(sibling, 0);
+      else {
+        const paragraph = document.createElement("p");
+        paragraph.append(document.createTextNode(EMPTY_EDITOR_PARAGRAPH));
+        block.after(paragraph);
+        placeSelection(paragraph.firstChild!, 1);
+      }
+      block.remove();
+    } else {
+      const parent = image.parentNode!;
+      const index = Array.prototype.indexOf.call(parent.childNodes, image);
+      image.remove();
+      placeSelection(parent, index);
+    }
+    clearImageSelection();
+    commitImageEdit(root);
+  }
+
+  function setImageWidth(image: HTMLImageElement, width: number) {
+    const root = internalRef.current;
+    if (!root || !Number.isFinite(width)) return;
+    image.width = Math.round(Math.max(32, Math.min(4096, root.clientWidth, width)));
+    showImageSelection(image);
+  }
   const [tableMenu, setTableMenu] = useState<{ x: number; y: number; cell: HTMLTableCellElement } | null>(null);
   // Right-click on a rendered code block (diagram, query). Shares the table
   // menu's ref and styling; only one of the two is ever open.
@@ -1576,7 +1939,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
   wikilinkTitleRef.current = wikilinkTitle;
   useEffect(() => { labelWikilinks(internalRef.current, wikilinkTitle); }, [wikilinkTitle]);
   const lastForceRebuildNonce = useRef(forceRebuildNonce);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!internalRef.current) return;
     const mediaArrived = mediaReady && !rebuiltForMedia.current;
     if (mediaArrived) rebuiltForMedia.current = true;
@@ -1597,8 +1960,14 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
       // rebuild after pasting a screenshot), remember where and put it back —
       // otherwise the next ArrowDown starts from line 1, not from the picture.
       const hadFocus = internalRef.current.contains(document.activeElement);
-      const caretBefore = hadFocus ? editorCaretOffset(internalRef.current) : null;
-      internalRef.current.innerHTML = renderCoreMarkdown(value, { dashList });
+      const appliedLocally = forced && !mediaArrived && !dashListChanged && localMarkdownAnchor
+        && patchMarkdownBlock(internalRef.current, lastValue.current, value, localMarkdownAnchor, dashList);
+      const caretBefore = historyCaret.current ?? (hadFocus && !appliedLocally ? editorCaretOffset(internalRef.current) : null);
+      historyCaret.current = null;
+      if (!appliedLocally) {
+        clearImageSelection();
+        internalRef.current.innerHTML = renderCoreMarkdown(value, { dashList });
+      }
       lastValue.current = value;
       // Runs after the HTML is in place and only after a real re-render, so a
       // decorator never fights the caret while the user types. Whatever it adds
@@ -1610,12 +1979,12 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
       // Synchronously, so an open block doesn't collapse for a frame on rebuild.
       syncEditingCodeBlock(internalRef.current);
     }
-  }, [value, decorate, mediaReady, forceRebuildNonce, dashList]);
+  }, [value, decorate, mediaReady, forceRebuildNonce, dashList, localMarkdownAnchor]);
 
   useEffect(() => {
     const root = internalRef.current;
     if (root) return highlightEditorCode(root);
-  }, [value, decorate, mediaReady, forceRebuildNonce, dashList]);
+  }, [value, decorate, mediaReady, forceRebuildNonce, dashList, localMarkdownAnchor]);
 
   useEffect(() => {
     const sync = () => syncEditingCodeBlock(internalRef.current);
@@ -1687,6 +2056,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
       const selection = window.getSelection();
       if (!root || !selection || selection.isCollapsed || selection.rangeCount === 0 || !root.contains(selection.anchorNode) || insidePluginRender(selection.anchorNode)) {
         setToolbarPosition(null);
+        setHeadingChoicesOpen(false);
         return;
       }
       const rect = selection.getRangeAt(0).getBoundingClientRect();
@@ -1929,9 +2299,18 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
     {pageRules.length > 0 && <div className="core-page-rules" aria-hidden="true">
       {pageRules.map((rule, index) => <span key={index} className="core-page-rule" style={{ top: rule.y, left: rule.left, width: rule.width }} />)}
     </div>}
-    {toolbarPosition && <div className="core-selection-toolbar" style={{ top: toolbarPosition.top, left: toolbarPosition.left }} onMouseDown={(event) => event.preventDefault()}>
+    {toolbarPosition && <div className="core-selection-toolbar" style={{ top: toolbarPosition.top, left: toolbarPosition.left }} onMouseDown={(event) => event.preventDefault()} onKeyDown={(event) => { if (event.key === "Escape") setHeadingChoicesOpen(false); }}>
       {MARK_BUTTONS.map((button) => <button key={button.kind} type="button" className={`core-selection-toolbar-btn core-selection-toolbar-${button.kind}`} title={t(button.label)} aria-label={t(button.label)} onClick={() => applyMark(button.kind)}>{button.symbol}</button>)}
       <button type="button" className="core-selection-toolbar-btn core-selection-toolbar-heading" title={t("Heading")} aria-label={t("Heading")} onClick={() => applyEdit(toggleHeading)}><Heading2 size={15} /></button>
+      <div className="core-selection-toolbar-heading-levels">
+        <button type="button" className="core-selection-toolbar-btn" title={t("Heading level")} aria-label={t("Heading level")} aria-expanded={headingChoicesOpen} onClick={() => setHeadingChoicesOpen((open) => !open)}><ChevronDown size={14} /></button>
+        {headingChoicesOpen && <div className="core-selection-toolbar-heading-options" role="group" aria-label={t("Heading level")}>
+          {HEADING_LEVELS.map(({ level, name }) => <button key={level} type="button" onClick={() => {
+            setHeadingChoicesOpen(false);
+            applyEdit((body, start, end) => toggleHeading(body, start, end, level));
+          }}>{t(name)}</button>)}
+        </div>}
+      </div>
       <button type="button" className="core-selection-toolbar-btn core-selection-toolbar-link" title={t("Link")} aria-label={t("Link")} onClick={() => applyEdit(wrapLink)}><Link2 size={15} /></button>
       <button type="button" className="core-selection-toolbar-btn core-selection-toolbar-footnote" title={FOOTNOTE_BUTTON.label} aria-label={FOOTNOTE_BUTTON.label} onClick={addFootnote}>{FOOTNOTE_BUTTON.symbol}</button>
       {/* The pens, minus yellow: the H button already is yellow, and a second
@@ -1975,6 +2354,17 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
       onClick={(event) => {
         if (insidePluginRender(event.target)) return; // E14B-ISOLATE
         const element = event.target instanceof HTMLElement ? event.target : null;
+        if (!readOnly && element instanceof HTMLImageElement && element.matches(".core-md-image")) {
+          event.preventDefault();
+          event.currentTarget.focus({ preventScroll: true });
+          const block = element.closest(IMAGE_BLOCK) ?? element;
+          const parent = block.parentNode!;
+          placeSelection(parent, Array.prototype.indexOf.call(parent.childNodes, block) + 1);
+          setImageOptionsOpen(false);
+          showImageSelection(element);
+          return;
+        }
+        clearImageSelection();
         // A click in the empty space under a trailing code block.
         const lastBlock = event.currentTarget.lastElementChild;
         if (event.target === event.currentTarget && lastBlock && event.clientY > lastBlock.getBoundingClientRect().bottom && !readOnly) {
@@ -2125,76 +2515,74 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
           .find((item) => item.kind === "file" && item.type.startsWith("image/"))
           ?.getAsFile();
         if (imageFile && root && selection && selection.rangeCount > 0) {
-          commitDiscreteEdit();
-          const range = selection.getRangeAt(0);
-          // A picture can't live inside a code block, a table or a Columns/
-          // Calendar block — it was spliced into them as text, at an offset
-          // that is wrong inside those blocks (into the code mid-line; a table
-          // cut in two at its header). It goes on the line right under them.
-          const startElement = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
-          const enclosing = startElement?.closest<HTMLElement>("pre.core-code-block, .core-md-block, table");
-          const enclosingTop = enclosing && root.contains(enclosing) ? Array.from(root.children).find((child) => child === enclosing || child.contains(enclosing)) : undefined;
-          const afterBlock = !wholeNote && enclosingTop ? Array.from(root.children).slice(0, Array.from(root.children).indexOf(enclosingTop) + 1).flatMap((child) => linesForElement(child as HTMLElement)).join("\n").length : null;
-          const offset = afterBlock ?? startOf(range);
-          const end = afterBlock ?? selectionEnd(range, offset);
-          // Captured now (selection can change once the async save below
-          // resolves): pasting inside a list item should attach the image
-          // to that item — Word-style "picture as part of this point" —
-          // instead of consuming the next number/bullet.
-          let listItem: HTMLLIElement | null = null;
-          let node: Node | null = range.startContainer;
-          while (!wholeNote && node && node !== root) { if (node instanceof HTMLLIElement) { listItem = node; break; } node = node.parentNode; }
-          // In a list item the picture goes in through the DOM, so a selection
-          // it replaces has to be removed there too.
-          if (listItem && !range.collapsed) range.deleteContents();
-          const insertionNode = range.startContainer;
-          const insertionOffset = range.startOffset;
-          // Snapshot before anything is written, so Ctrl+Z can restore it.
-          pasteUndo.current = { value: lastValue.current, caret: offset };
-          void (async () => {
+          const initialRange = selection.getRangeAt(0).cloneRange();
+          const note = currentDocumentId.current;
+          const previous = imagePasteQueue.current;
+          const queued = previous && previous.note === note ? previous.promise : undefined;
+          const pasteImage = async () => {
+            if (!root.isConnected || currentDocumentId.current !== note) return;
+            const active = window.getSelection();
+            const range = queued && active?.rangeCount ? active.getRangeAt(0).cloneRange() : initialRange;
+            if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return;
             const bytes = new Uint8Array(await imageFile.arrayBuffer());
             let binary = "";
             const chunk = 0x8000;
             for (let i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
             const ext = (imageFile.type.split("/")[1] || "png").toLowerCase();
             const path = await saveMedia(btoa(binary), ext);
-            // Two forms, on purpose: `src` is what the DOM loads now, `ref`
-            // is what gets stored. Writing `src` into the note is what made
-            // pasted images machine-specific in the first place.
-            const src = isDevMockActive() ? path : convertFileSrc(path);
-            const ref = collapseMediaReference(path);
-            if (listItem && listItem.isConnected) {
+            if (!root.isConnected || currentDocumentId.current !== note ||
+                !root.contains(range.startContainer) || !root.contains(range.endContainer)) return;
+
+            // Images belong below a code block, table, or layout block. A
+            // list item can contain its own image and keep its list marker.
+            const startElement = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+            const enclosing = startElement?.closest<HTMLElement>("pre.core-code-block, .core-md-block, table");
+            const blocks = Array.from(root.children) as HTMLElement[];
+            const enclosingTop = enclosing && blocks.find((child) => child.contains(enclosing));
+            const afterBlock = !wholeNote && enclosingTop
+              ? blocks.slice(0, blocks.indexOf(enclosingTop) + 1).flatMap(linesForElement).join("\n").length
+              : null;
+            const offset = afterBlock ?? startOf(range);
+            const end = afterBlock ?? selectionEnd(range, offset);
+            const listItem = wholeNote ? null : startElement?.closest("li");
+            commitDiscreteEdit();
+            pasteUndo.current = { value: lastValue.current, caret: offset };
+            if (listItem && root.contains(listItem)) {
+              range.deleteContents();
               const img = document.createElement("img");
               img.className = "core-md-image";
-              img.src = src;
-              const insertRange = document.createRange();
-              insertRange.setStart(insertionNode, insertionOffset);
-              insertRange.collapse(true);
-              insertRange.insertNode(img);
-              const after = document.createRange();
-              after.setStartAfter(img);
-              after.collapse(true);
-              const insertSelection = window.getSelection();
-              insertSelection?.removeAllRanges();
-              insertSelection?.addRange(after);
-              const nextMarkdown = markdownFromCoreHtml(root);
-              lastValue.current = nextMarkdown;
-              onChange(nextMarkdown, editorCaretOffset(root));
+              img.draggable = false;
+              img.src = isDevMockActive() ? path : convertFileSrc(path);
+              range.insertNode(img);
+              range.setStartAfter(img);
+              range.collapse(true);
+              active?.removeAllRanges();
+              active?.addRange(range);
+              const next = markdownFromCoreHtml(root);
+              lastValue.current = next;
+              onChangeRef.current(next, editorCaretOffset(root));
               return;
             }
             const body = lastValue.current;
-            // Always land the image on its own line — pasting mid-sentence
-            // (or mid-list-item) must not corrupt an existing block.
             const before = body.slice(0, offset);
             const after = body.slice(end);
             const leading = before.length > 0 && !before.endsWith("\n") ? "\n" : "";
-            const trailing = after.length > 0 && !after.startsWith("\n") ? "\n" : "";
-            const markdown = `${leading}![](${ref})${trailing}`;
-            const next = before + markdown + after;
-            const caret = offset + markdown.length;
-            onChange(next, caret);
-            requestAnimationFrame(() => placeCaretAtMarkdownOffset(root, caret));
-          })();
+            const image = `${leading}![](${collapseMediaReference(path)})`;
+            const startsExistingLine = after && !after.startsWith("\n") && (offset === 0 || before.endsWith("\n"));
+            const trailing = startsExistingLine ? `\n${EMPTY_EDITOR_PARAGRAPH}\n`
+              : !after ? `\n${EMPTY_EDITOR_PARAGRAPH}` : after.startsWith("\n") ? "" : "\n";
+            const next = before + image + trailing + after;
+            const caret = offset + image.length + 1;
+            // CCS/1 RULE: Commit the image and its caret together before the next queued paste reads the selection.
+            historyCaret.current = caret;
+            flushSync(() => onChangeRef.current(next, caret));
+          };
+          const promise = (queued ? queued.then(pasteImage) : pasteImage())
+            .catch((error) => { if (currentDocumentId.current === note) onNotice?.(String(error)); });
+          imagePasteQueue.current = { note, promise };
+          void promise.then(() => {
+            if (imagePasteQueue.current?.promise === promise) imagePasteQueue.current = null;
+          });
           return;
         }
         // A page's <ul>/<li> markup is caught by markdownFromPastedHtml
@@ -2386,6 +2774,29 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
         // in a code block Enter added a line instead of picking (Hive #35).
         if (["Enter", "ArrowUp", "ArrowDown"].includes(event.key)) { onKeyDown(event); if (event.defaultPrevented) return; }
         const mod = event.ctrlKey || event.metaKey;
+        if (!readOnly && !mod && !event.altKey && !event.shiftKey && ["Backspace", "Delete"].includes(event.key)) {
+          const active = selectedImage?.image;
+          if (active && event.currentTarget.contains(active)) {
+            event.preventDefault();
+            deleteSelectedImage(active);
+            return;
+          }
+          const adjacent = imageBesideCaret(event.currentTarget, event.key === "Backspace");
+          if (adjacent) {
+            event.preventDefault();
+            showImageSelection(adjacent);
+            return;
+          }
+        }
+        if (selectedImage && !mod && !["Shift", "Alt"].includes(event.key)) {
+          clearImageSelection();
+          if (event.key === "Escape") { event.preventDefault(); return; }
+        }
+        if (mod && !event.altKey && !event.shiftKey && !readOnly && event.key.toLowerCase() === "e") {
+          event.preventDefault();
+          toggleInlineCode(event.currentTarget);
+          return;
+        }
         if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "a") { selectAllActive.current = true; return; }
         if (selectAllActive.current && !["Shift", "Control", "Alt", "Meta"].includes(event.key)) {
           // AltGr (Polish ą, ę, …) reports as Ctrl+Alt on Windows.
@@ -2459,10 +2870,10 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
           flushUndoBurst();
           const previous = undoStack.current.pop();
           if (previous !== undefined && previous !== lastValue.current) {
-            redoStack.current.push(lastValue.current);
             const root = internalRef.current;
-            const caret = Math.min(root ? editorCaretOffset(root) : previous.length, previous.length);
-            onChange(previous, caret);
+            const caret = root ? editorCaretOffset(root, lastValue.current) : lastValue.current.length;
+            redoStack.current.push({ value: lastValue.current, caret });
+            onChange(previous, Math.min(caret, previous.length));
           }
           return;
         }
@@ -2470,10 +2881,9 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
           event.preventDefault();
           const next = redoStack.current.pop();
           if (next !== undefined) {
-            undoStack.current.push(lastValue.current);
-            const root = internalRef.current;
-            const caret = Math.min(root ? editorCaretOffset(root) : next.length, next.length);
-            onChange(next, caret);
+            pushUndoValue(lastValue.current);
+            historyCaret.current = next.caret;
+            onChange(next.value, next.caret);
           }
           return;
         }
@@ -2552,28 +2962,21 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
           const root = internalRef.current;
           const selection = window.getSelection();
           if (root && selection?.isCollapsed && selection.rangeCount > 0) {
+            if (!event.nativeEvent.isComposing && formatBlockShortcut(root, "enter")) {
+              event.preventDefault();
+              noteTypingEdit();
+              const next = markdownFromCoreHtml(root);
+              lastValue.current = next;
+              onChange(next, editorCaretOffset(root, next));
+              return;
+            }
+            if (!event.nativeEvent.isComposing) formatBareLink(root, false);
             // Enter in a quote starts a normal paragraph below it, taking the
             // text after the caret along; Shift+Enter adds a line inside the
             // quote. Before, Enter kept adding quote lines, and a new user
             // wrote a whole page inside one without noticing.
             const caretRange = selection.getRangeAt(0);
             const anchorElement = caretRange.startContainer instanceof Element ? caretRange.startContainer : caretRange.startContainer.parentElement;
-            const paragraph = anchorElement?.closest("p, div");
-            const fenceTarget = paragraph?.parentNode === root ? paragraph :
-              caretRange.startContainer.parentNode === root && caretRange.startContainer instanceof Text ? caretRange.startContainer : null;
-            if (!event.nativeEvent.isComposing && fenceTarget && (fenceTarget.textContent ?? "").replace(ZERO_WIDTH_SPACE, "").trim() === "```") {
-              event.preventDefault();
-              noteTypingEdit();
-              const template = document.createElement("template");
-              template.innerHTML = renderCoreMarkdown("```\n\n```");
-              const block = template.content.firstElementChild!;
-              fenceTarget.replaceWith(block);
-              placeSelection(block.querySelector("code")!, 0);
-              const next = markdownFromCoreHtml(root);
-              lastValue.current = next;
-              onChange(next, editorCaretOffset(root));
-              return;
-            }
             const quote = anchorElement?.closest<HTMLElement>("blockquote");
             if (quote && root.contains(quote)) {
               event.preventDefault();
@@ -2716,9 +3119,8 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
             }
           }
         }
-        // Typing "#"-"###" or ">" alone on a line, then a space, makes it a
-        // heading or quote at once; "[ ]"/"[x]" alone in a bullet makes it a
-        // task. Before, these only took shape when the note was reopened (E3).
+        // A space after ">" starts a quote. "[ ]"/"[x]" in a bullet
+        // turns it into a task.
         if (event.key === " " && !readOnly) {
           const root = internalRef.current;
           const selection = window.getSelection();
@@ -2735,15 +3137,14 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
             while (top && top.parentNode !== root) top = top.parentNode;
             const line: ChildNode | null = textNode.parentNode === root ? textNode as Text
               : top instanceof HTMLElement && top.tagName === "P" && onlyText(top) ? top : null;
-            const heading = /^(#{1,3})$/u.exec(text);
             const item = parent?.closest<HTMLElement>("li");
             const li = item && item.dataset.task !== "true" && item.parentElement?.parentNode === root && onlyText(item) ? item : null;
             const task = li ? /^\[([ xX])\]$/u.exec(text) : null;
-            if ((line && (heading || text === ">")) || task) {
+            if ((line && text === ">") || task) {
               event.preventDefault();
               noteTypingEdit();
               if (line) {
-                const block = document.createElement(heading ? `h${heading[1].length}` : "blockquote");
+                const block = document.createElement("blockquote");
                 block.appendChild(document.createElement("br"));
                 line.replaceWith(block);
                 placeSelection(block, 0);
@@ -2835,6 +3236,71 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
       }}
       onScroll={onScroll}
     />
+    {selectedImage && <div className="core-image-selection" style={{ left: selectedImage.left, top: selectedImage.top, width: selectedImage.width, height: selectedImage.height }}>
+      <div className="core-image-actions">
+        <button type="button" className="core-selection-toolbar-btn" title={t("Image options")} aria-label={t("Image options")} aria-expanded={imageOptionsOpen} onClick={() => {
+          setImageWidthInvalid(false);
+          setImageOptionsOpen((open) => !open);
+        }}><Ellipsis size={16} /></button>
+        <button type="button" className="core-selection-toolbar-btn" title={t("Delete image")} aria-label={t("Delete image")} onClick={() => deleteSelectedImage(selectedImage.image)}><Trash2 size={15} /></button>
+        {imageOptionsOpen && <form className="core-image-options" noValidate onSubmit={(event) => {
+          event.preventDefault();
+          const root = internalRef.current;
+          if (!root?.contains(selectedImage.image)) return;
+          const fields = new FormData(event.currentTarget);
+          const width = String(fields.get("width") ?? "").trim();
+          if (width && (!/^\d{1,4}$/u.test(width) || Number(width) === 0)) {
+            setImageWidthInvalid(true);
+            return;
+          }
+          commitDiscreteEdit();
+          pasteUndo.current = null;
+          selectedImage.image.alt = String(fields.get("alt") ?? "");
+          if (width) setImageWidth(selectedImage.image, Number(width));
+          else selectedImage.image.removeAttribute("width");
+          showImageSelection(selectedImage.image);
+          setImageOptionsOpen(false);
+          commitImageEdit(root);
+        }}>
+          <label>{t("Alternative text")}<input name="alt" defaultValue={selectedImage.image.alt} /></label>
+          <label>{t("Image width (px)")}<input name="width" defaultValue={selectedImage.image.getAttribute("width") ?? ""} inputMode="numeric"
+            aria-invalid={imageWidthInvalid || undefined} aria-describedby={imageWidthInvalid ? imageWidthErrorId : undefined}
+            onChange={() => setImageWidthInvalid(false)} /></label>
+          {imageWidthInvalid && <p id={imageWidthErrorId} role="alert">{t("Enter a width with up to 4 digits.")}</p>}
+          <button type="submit" className="core-button core-button-primary">{t("Save")}</button>
+        </form>}
+      </div>
+      <button type="button" className="core-image-resize" title={t("Resize image")} aria-label={t("Resize image")}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          imageResize.current = { pointerId: event.pointerId, initialX: event.clientX, width: selectedImage.width, changed: false };
+        }}
+        onPointerMove={(event) => {
+          const drag = imageResize.current;
+          if (!drag || drag.pointerId !== event.pointerId || event.clientX === drag.initialX && !drag.changed) return;
+          if (!drag.changed) {
+            commitDiscreteEdit();
+            pasteUndo.current = null;
+          }
+          drag.changed = true;
+          setImageWidth(selectedImage.image, drag.width + event.clientX - drag.initialX);
+        }}
+        onLostPointerCapture={() => {
+          if (imageResize.current?.changed && internalRef.current) commitImageEdit(internalRef.current);
+          imageResize.current = null;
+        }}
+        onKeyDown={(event) => {
+          const root = internalRef.current;
+          if (!root || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+          event.preventDefault();
+          commitDiscreteEdit();
+          pasteUndo.current = null;
+          setImageWidth(selectedImage.image, selectedImage.width + (event.key === "ArrowRight" ? 16 : -16));
+          commitImageEdit(root);
+        }}><MoveDiagonal2 size={14} /></button>
+    </div>}
     {tableMenu && <div className="core-table-context-menu" role="menu" ref={tableMenuRef} style={{ position: "fixed", left: tableMenu.x, top: tableMenu.y }}>
       <button type="button" role="menuitem" onClick={() => { insertTableRow(tableMenu.cell.closest("tr")!, "before"); syncAfterTableEdit(); }}>{t("Insert row above")}</button>
       <button type="button" role="menuitem" onClick={() => { insertTableRow(tableMenu.cell.closest("tr")!, "after"); syncAfterTableEdit(); }}>{t("Insert row below")}</button>

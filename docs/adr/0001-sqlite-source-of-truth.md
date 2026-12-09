@@ -1,45 +1,45 @@
-# ADR-0001: SQLite jako źródło prawdy
+# ADR-0001: SQLite as the source of truth
 
 Status: **Proposed**  
-Data: 2026-08-07
+Date: 2026-08-07
 
-## Kontekst
+## Context
 
-Notible przechowuje obiekty, typy, relacje, historię, źródła danych,
-automatyzacje i konfigurację synchronizacji. Część elastycznych właściwości
-znajduje się w JSON w kolumnie `props`.
+Notible stores objects, types, relations, history, data sources, automations
+and sync configuration. Some flexible properties live as JSON in the `props`
+column.
 
-## Decyzja
+## Decision
 
-SQLite pozostaje kanonicznym źródłem prawdy. Markdown i JSON są formatami
-importu, eksportu, backupu czy przenośnej projekcji, ale nie drugim miejscem
-autorytatywnego zapisu tych samych danych.
+SQLite stays the canonical source of truth. Markdown and JSON are formats for
+import, export, backup or a portable projection, not a second authoritative
+store of the same data.
 
-Pluginy nie dostają bezpośredniego SQL-a. Używają wersjonowanego Data API.
+Plugins get no direct SQL. They use the versioned Data API.
 
-## Konsekwencje pozytywne
+## Positive consequences
 
-- relacje, transakcje i zapytania są naturalne;
-- można zapewnić atomowość i integralność;
-- synchronizacja może działać na obiektach i operacjach;
-- pluginy nie są związane z prywatnym schematem SQLite.
+- relations, transactions and queries come naturally;
+- atomicity and integrity can be guaranteed;
+- sync can work on objects and operations;
+- plugins are not tied to the private SQLite schema.
 
-## Konsekwencje negatywne
+## Negative consequences
 
-- trzeba utrzymywać migracje i eksporty;
-- przenośność danych wymaga dobrego formatu wymiany;
-- publiczne API musi ukryć szczegóły schematu;
-- JSON `props` będzie wymagał dodatkowych zasad indeksowania i walidacji.
+- migrations and exports have to be maintained;
+- data portability needs a good exchange format;
+- the public API has to hide schema details;
+- the `props` JSON needs extra rules for indexing and validation.
 
-## Alternatywy odrzucone na tym etapie
+## Alternatives rejected at this stage
 
-- Markdown jako główne źródło wszystkiego — nie pasuje do relacji, finansów i
-  transakcyjnych automatyzacji;
-- równoległe SQLite + Markdown — ryzyko dwóch źródeł prawdy;
-- synchronizacja pliku `notible.db` — konflikty binarne, blokady i brak
-  sensownego merge'u.
+- Markdown as the main source of everything: it does not fit relations,
+  finance or transactional automations;
+- SQLite and Markdown side by side: the risk of two sources of truth;
+- syncing the `notible.db` file: binary conflicts, locks and no sensible
+  merge.
 
-## Warunek akceptacji
+## Acceptance condition
 
-Użytkownik akceptuje zasadę, że API i eksport gwarantują dostęp do danych, ale
-bezpośredni format SQLite pozostaje szczegółem implementacji.
+The user accepts that the API and export guarantee access to the data, while
+the SQLite format itself stays an implementation detail.

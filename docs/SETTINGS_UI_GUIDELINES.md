@@ -1,100 +1,90 @@
-# Zasady UI dla ekranów Settings
+# UI rules for Settings screens
 
-Status: przyjęte na podstawie istniejącego wzorca Core Settings
-Referencja: `src/core/app/CoreOnlyApp.tsx` (sekcje `Appearance`, `Editor`, `Files & links`,
-`Hotkeys`) i `src/core/app/core-only.css` (`.core-settings-*`)
+Status: adopted from the existing Core Settings pattern.
+Reference: `src/core/app/CoreOnlyApp.tsx` (the `Appearance`, `Editor`,
+`Files & links` and `Hotkeys` sections) and `src/core/app/core-only.css`
+(`.core-settings-*`).
 
-Ten dokument nie wprowadza nowego designu. Opisuje wzorzec, który już działa w
-`Appearance` i `Editor`, i czyni go obowiązkowym kontraktem dla każdego kolejnego
-ekranu Settings — w tym Plugin Matrix, Plugin settings i przyszłych kart audytu
-13 builtin pluginów (patrz `PLAN_AUDYTU_PLUGINOW_I_TEST_HOST_2026-08-09.md` (dokument wewnętrzny, nieopublikowany)).
+This document introduces no new design. It describes the pattern that already
+works in `Appearance` and `Editor` and makes it the contract for every further
+Settings screen, including plugin settings.
 
-## Zasada 1 — jeden kontener, dwie kolumny
+## Rule 1: one container, two columns
 
-Cały ekran Settings to jeden `.core-settings-shell`: siatka `nav | detail`,
-nigdy osobny, konkurencyjny layout dla pojedynczej sekcji (patrz błąd Plugin
-Matrix opisany w `PLAN_AUDYTU...md` (dokument wewnętrzny, nieopublikowany), już naprawiony przenosinami do wspólnej
-obudowy). Nowa sekcja nie dostaje własnego paddingu, własnej szerokości ani
-własnego tła — dziedziczy je z `.core-settings-section`.
+The whole Settings screen is one `.core-settings-shell`: a `nav | detail`
+grid, never a separate, competing layout for a single section. A new section
+gets no padding, width or background of its own; it inherits them from
+`.core-settings-section`.
 
-## Zasada 2 — nawigacja zostaje w miejscu
+## Rule 2: the navigation stays put
 
-`.core-settings-nav` ma reprezentować pełną listę sekcji przez cały czas
-przeglądania treści. Zaimplementowane: `.core-settings-nav` ma
-`position: sticky; top: 0` (`core-only.css:220`) w obrębie przewijanego
-`.core-main`, więc przy długiej sekcji (np. Recovery z listą backupów) nav
-zostaje widoczny, a rozciągnięcie `align-self: stretch` ogranicza zasięg
-przyklejenia do wysokości treści w danej sekcji. Poniżej 680px (jedna kolumna,
-`core-only.css:320`) sticky jest wyłączone (`position: static`), bo nav i
-treść są wtedy w jednym pionowym stosie — przyklejanie samego nav zajmowałoby
-tam za dużo miejsca.
+`.core-settings-nav` shows the full list of sections while the content
+scrolls. It is `position: sticky; top: 0` inside the scrolling `.core-main`,
+so in a long section (for example Recovery with its list of backups) the nav
+stays visible, and `align-self: stretch` limits the sticky range to the
+section's height. Below 680 px (one column) sticky is off
+(`position: static`), because the nav and the content then share one vertical
+stack and a pinned nav would take too much room.
 
-- Wybór aktywnej sekcji (`is-active`) nie przesuwa się względem viewportu na
-  desktopie i tabletowym breakpoincie — użytkownik klika dowolną pozycję w nav
-  bez przewijania do góry.
-- Nowa sekcja nie może dodawać własnego `overflow`/`position` do
-  `.core-settings-nav` ani do `.core-settings-shell` — zmieniłoby to zachowanie
-  sticky dla wszystkich pozostałych sekcji.
+- The active section (`is-active`) does not move relative to the viewport on
+  desktop and tablet breakpoints: any nav entry can be clicked without
+  scrolling to the top.
+- A new section must not add its own `overflow` or `position` to
+  `.core-settings-nav` or `.core-settings-shell`: that would change the
+  sticky behaviour of every other section.
 
-## Zasada 3 — trzy poziomy czytania szczegółów
+## Rule 3: three levels of reading
 
-Każda sekcja ma dokładnie trzy warstwy informacji, nigdy więcej naraz:
+Each section has exactly three layers of information, never more at once:
 
-1. **Nagłówek** (`.core-settings-section-heading`): `eyebrow` (kategoria),
-   `h2` (nazwa sekcji w języku użytkownika, nie nazwa techniczna), jedno
-   zdanie kontekstu. Ikona w `.core-settings-mark` po prawej — czysto
-   dekoracyjna, nigdy jedyny nośnik znaczenia.
-2. **Wiersz ustawienia** (`.core-setting-row` / `.core-plugin-preference`):
-   `label` + `small` opisujące *co się zmieni*, kontrolka wyrównana do prawej
-   w stałej kolumnie (`190px` w desktopowym układzie). Jeden wiersz = jedna
-   decyzja użytkownika.
-3. **Notatka kontekstowa** (`.core-settings-note`, opcjonalna): dopowiedzenie
-   „dlaczego”, oddzielone akcentowanym lewym obramowaniem, zawsze na końcu
-   sekcji, nigdy między wierszami ustawień.
+1. **Heading** (`.core-settings-section-heading`): an `eyebrow` (category), an
+   `h2` (the section name in the user's language, not a technical name) and
+   one sentence of context. The icon in `.core-settings-mark` on the right is
+   decorative and never the only carrier of meaning.
+2. **Setting row** (`.core-setting-row` / `.core-plugin-preference`): a
+   `label` plus a `small` that says *what will change*, with the control
+   aligned right in a fixed column (`190px` on desktop). One row is one
+   decision.
+3. **Context note** (`.core-settings-note`, optional): the "why", set off by
+   an accent left border, always at the end of the section, never between
+   setting rows.
 
-Zakaz czwartego poziomu: bez zagnieżdżonych tooltipów-w-tooltipach, bez
-rozwijanych paneli wewnątrz wiersza ustawienia. Jeśli sekcja potrzebuje więcej
-głębi (np. Recovery z listą backupów), to dodatkowa treść dostaje własny blok
-(`.core-backup-list`, `.core-trash-list`) z tym samym rytmem: nagłówek listy +
-liczba + wiersze, nie kolejny poziom hierarchii typograficznej.
+No fourth level: no tooltips inside tooltips and no expanding panels inside a
+setting row. If a section needs more depth (Recovery with its backups), the
+extra content gets its own block (`.core-backup-list`, `.core-trash-list`)
+with the same rhythm: a list heading, a count and rows, not another level of
+typographic hierarchy.
 
-## Zasada 4 — prostota nad kontrolą
+## Rule 4: simplicity over control
 
-- Kontrolka odpowiada bezpośrednio za jedną wartość: `select`, `CoreSwitch`,
-  przycisk akcji. Żadnych własnych, jednorazowych komponentów formularza na
-  sekcję.
-- Stan `disabled`, `loading` i `error` używają tych samych klas co reszta
-  aplikacji (`core-button`, `core-plugin-status`) — sekcja nie wymyśla
-  własnego słownictwa wizualnego dla tych stanów.
-- Sekcja diagnostyczna/deweloperska (np. `Core boundary`) zostaje schowana pod
-  `<details>` „Advanced diagnostics”, nie w głównej liście nav — zgodnie z
-  zasadą, że ekrany deweloperskie nie mieszają się ze zwykłym przepływem
-  (patrz `PLAN_POPRAWEK_TEST_HOST...md` (dokument wewnętrzny, nieopublikowany), „Ukryć z normalnego przepływu”).
+- A control is responsible for one value: a `select`, a `CoreSwitch` or an
+  action button. No one-off form components per section.
+- `disabled`, `loading` and `error` states use the same classes as the rest of
+  the app (`core-button`, `core-plugin-status`); a section does not invent its
+  own visual vocabulary for them.
+- Diagnostic and developer sections stay under an "Advanced diagnostics"
+  `<details>`, not in the main nav list: developer screens do not mix with
+  the ordinary flow.
 
-## Zasada 5 — elegancja przez ograniczenie szerokości
+## Rule 5: elegance through limited width
 
-Treść sekcji ma `max-width: 760px` niezależnie od szerokości okna
+Section content has `max-width: 760px` at any window width
 (`.core-settings-section-heading`, `.core-setting-row`, `.core-settings-note`
-— wszystkie już to robią). Settings nigdy nie rozciąga się na pełną szerokość
-dużego monitora — to читelność list ustawień, nie dashboard.
+already do this). Settings never stretches to the full width of a large
+monitor: it is a readable list of settings, not a dashboard.
 
-## Checklist dla nowej sekcji Settings
+## Checklist for a new Settings section
 
-- [ ] Wpis w `.core-settings-nav` z ikoną, `strong` (nazwa) i `small` (jedno
-  zdanie), zgodnie z istniejącym wzorcem przycisków w `CoreOnlyApp.tsx:1216-1223`.
-- [ ] Zawartość w `<article className="core-settings-section">` z
-  `.core-settings-section-heading` (eyebrow + h2 + opis + `.core-settings-mark`).
-- [ ] Każde ustawienie jako `.core-setting-row` lub `.core-plugin-preference`,
-  max-width 760px, bez własnych niestandardowych layoutów.
-- [ ] Stany loading/empty/error używają istniejących klas, nie nowych.
-- [ ] Sekcja mieści się w trzech poziomach czytania z Zasady 3.
-- [ ] Sprawdzone w Paper i Night, przy zwężeniu okna (breakpointy
-  `core-only.css:301`, `:320`) i przy długiej treści — sticky nav (Zasada 2)
-  nie chowa się przy scrollu na desktopie/tablecie.
-
-## Poza zakresem tego dokumentu
-
-Layout `Settings.tsx` (legacy modal, `settings-overlay`/`settings-modal`) ma
-inny, starszy wzorzec i nie jest tu unifikowany — decyzja o ujednoliceniu
-legacy Settings z Core Settings zależy od wyniku migracji Core/plugin opisanej
-w `CORE_PLUGIN_BOUNDARY.md`.
+- [ ] An entry in `.core-settings-nav` with an icon, a `strong` (name) and a
+  `small` (one sentence), following the existing nav buttons.
+- [ ] Content in `<article className="core-settings-section">` with
+  `.core-settings-section-heading` (eyebrow, h2, description,
+  `.core-settings-mark`).
+- [ ] Each setting as a `.core-setting-row` or `.core-plugin-preference`,
+  max-width 760px, with no custom layout.
+- [ ] Loading, empty and error states use the existing classes.
+- [ ] The section fits the three reading levels of Rule 3.
+- [ ] Checked in light and dark themes, with a narrowed window and with long
+  content: the sticky nav (Rule 2) stays visible while scrolling on desktop
+  and tablet.
+- [ ] Every new string is in `locales/en.json` and `locales/pl.json`.

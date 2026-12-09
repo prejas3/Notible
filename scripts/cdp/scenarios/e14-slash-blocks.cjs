@@ -65,9 +65,12 @@ writeFileSync(png, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAA
     await newNote("E14 link");
     await type("/link");
     await pick("Link");
-    await type("Docs");
-    await page.waitForTimeout(300);
-    check((await editor.evaluate((el) => el.textContent)).includes("[Docs](https://)"), "/link leaves the caret on the link text", await editorText());
+    const linkDialog = page.getByRole("dialog", { name: "Insert link" });
+    await linkDialog.getByRole("textbox", { name: "Text", exact: true }).fill("Docs");
+    await linkDialog.getByRole("textbox", { name: "URL", exact: true }).fill("https://example.org/docs");
+    await linkDialog.getByRole("button", { name: "Insert link", exact: true }).click();
+    check(await editor.locator('.core-md-link[data-url="https://example.org/docs"]').count() === 1,
+      "/link inserts the requested link", await editorText());
 
     await newNote("E14 image");
     await type("/image");

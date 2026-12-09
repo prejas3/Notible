@@ -9,12 +9,16 @@
 // takes the #11 screenshots (notice, panel with the "Merge notices" switch) in
 // both themes at SYNC_SIZE (default 1024x700). Needs a fresh
 // `npm run sandbox:build`. Exit code 1 on any failure.
+// For NO-180 set NOTIBLE_099_EXE to a debug build of 4d705b9. A starts on
+// that binary and B starts on the current binary; the same fixture goes both ways.
 const { execFileSync } = require("node:child_process");
 const { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } = require("node:fs");
 const { randomBytes } = require("node:crypto");
 const os = require("node:os");
 const path = require("node:path");
 const { chromium } = require("playwright-core");
+const { document099, legacyMarkdown } = require("./compat-099-fixture.cjs");
+const { openObject } = require("../../demo/lib.cjs");
 
 const repo = path.resolve(__dirname, "../../..");
 const pluginDir = path.join(repo, "plugins/notible-sync-simple");
@@ -27,16 +31,18 @@ const sharedPath = path.join(ROOT, ".shared", SHARED);
 const owned = new Map(); // sandbox name -> pid, once start reported it
 const SIZE = process.env.SYNC_SIZE || "1024x700";
 const SHOTS = process.env.SYNC_SHOTS;
-const sandboxCli = (...args) => execFileSync("node", [path.join(repo, "scripts/cdp/sandbox.cjs"), ...args], { encoding: "utf8" });
+const sandboxCli = (...args) => sandboxCommand(process.env, ...args);
+const sandboxCommand = (env, ...args) => execFileSync(process.execPath, [path.join(repo, "scripts/cdp/sandbox.cjs"), ...args], { encoding: "utf8", env });
 const failures = [];
 const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${message}${ok || !detail ? "" : `\n     ${detail}`}`); if (!ok) failures.push(message); };
 const CREATE = { name: /^(Create a note, folder or project|Utwórz notatkę, folder lub projekt)$/ };
 const doc = (text) => JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
 
-async function open(name) {
+async function open(name, exe) {
   if (existsSync(path.join(ROOT, name))) throw new Error(`sandbox ${name} already exists; not this run's, left alone`);
   owned.set(name, null); // claimed before start, so a half-started instance is cleaned up too
-  const info = JSON.parse(sandboxCli("start", name, "--size", SIZE, "--shared", SHARED));
+  const env = exe ? { ...process.env, NOTIBLE_SANDBOX_EXE: exe } : process.env;
+  const info = JSON.parse(sandboxCommand(env, "start", name, "--size", SIZE, "--shared", SHARED));
   owned.set(name, info.pid);
   const browser = await chromium.connectOverCDP(info.cdp);
   const page = browser.contexts()[0].pages()[0];
@@ -95,14 +101,15 @@ async function shoot(page, file) {
     if (existsSync(sharedPath)) throw new Error(`${sharedPath} already exists; not this run's`);
     mkdirSync(sharedPath, { recursive: true });
     ownShared = true;
-    a = await open(`sync-a-${RUN}`);
+    a = await open(`sync-a-${RUN}`, process.env.NOTIBLE_099_EXE);
     b = await open(`sync-b-${RUN}`);
     check(await invoke(a.page, "sandbox_shared_available", {}), "the shared folder is offered in a sandbox started with --shared");
     await install(a);
     await install(b);
 
     // 1. A → B.
-    const note = await invoke(a.page, "create_object", { type: "note", title: "Made on A", content: doc("hello from A"), props: "{}", parentId: null });
+    const source = document099(legacyMarkdown);
+    const note = await invoke(a.page, "create_object", { type: "note", title: "Made on A", content: source, props: "{}", parentId: null });
     const ranA = await syncNow(a);
     check(ranA.state === "ok", `A synchronises through the folder (${ranA.text})`);
     const files = readdirSync(sharedPath);
@@ -110,13 +117,47 @@ async function shoot(page, file) {
     const ranB = await syncNow(b);
     check(ranB.state === "ok", `B synchronises (${ranB.text})`);
     const onB = await invoke(b.page, "get_object", { id: note.id });
-    check(onB?.title === "Made on A" && /hello from A/.test(JSON.stringify(onB.content)), "A's note arrived on B");
+    check(onB?.title === "Made on A" && onB.content === source, "A's 0.99 fixture arrived on B byte for byte");
+
+    const edited = document099(legacyMarkdown.replace("Koniec", "Koniec!"));
+    await invoke(b.page, "update_object", { id: note.id, content: edited });
+    await syncNow(b);
+    await syncNow(a);
+    check((await invoke(a.page, "get_object", { id: note.id }))?.content === edited, "B's updated fixture arrived on A byte for byte");
 
     // 2. B → A.
     const back = await invoke(b.page, "create_object", { type: "note", title: "Made on B", content: doc("hello from B"), props: "{}", parentId: null });
     await syncNow(b);
     await syncNow(a);
     check((await invoke(a.page, "get_object", { id: back.id }))?.title === "Made on B", "B's note arrived on A");
+
+    if (process.env.NOTIBLE_099_EXE) {
+      const layout = JSON.stringify({ type: "doc", content: [
+        { type: "paragraph", attrs: { notibleLayout: "literal" }, content: [{ type: "text", text: "**raw**" }] },
+        { type: "paragraph", attrs: { notibleLayout: "empty" } },
+        { type: "paragraph", content: [{ type: "text", text: "After" }] },
+      ] });
+      const literal = await invoke(b.page, "create_object", {
+        type: "note", title: "Current editor layout", content: layout, props: "{}", parentId: null,
+      });
+      await syncNow(b);
+      await syncNow(a);
+      const onA = await invoke(a.page, "get_object", { id: literal.id });
+      check(onA?.content === layout && !onA.content.includes("\u200b"), "0.99 receives current layout without invisible or escape markers");
+
+      const historical = await invoke(b.page, "create_object", {
+        type: "note", title: "Historical literal marker", props: "{}", parentId: null,
+        content: document099("\u200b\u200b\\*\\*raw\\*\\*\n\u200b\nAfter"),
+      });
+      await syncNow(b);
+      await syncNow(a);
+      const historicalOnA = await invoke(a.page, "get_object", { id: historical.id });
+      check(historicalOnA?.content === historical.content, "sync preserves existing marker-bearing notes in storage");
+      await openObject({ page: a.page }, historical.title);
+      const editor = a.page.locator(".core-editor-content");
+      await editor.getByText("After", { exact: true }).waitFor();
+      console.log("0.99 historical marker rendering:", JSON.stringify(await editor.textContent()).replaceAll("\u200b", "<U+200B>"));
+    }
 
     // 3. Both edit A's note: B gets the merge notice (Hive #11).
     await invoke(a.page, "update_object", { id: note.id, content: doc("A's edit") });

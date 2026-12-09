@@ -11,6 +11,7 @@ mod cloud_auth;
 mod cloud_oauth;
 mod sandbox;
 mod mcp_cleanup;
+mod mcp_clients;
 mod mcp_writes;
 mod media_import;
 mod markdown_open;
@@ -174,8 +175,16 @@ struct SyncApplyResult {
     stale_objects: Vec<String>,
 }
 
-#[tauri::command]
-fn mcp_info(app: tauri::AppHandle) -> Result<McpInfo, String> {
+/// The installed app's MCP server paths (MCP-CLIENT-SETUP, NO-189: shared
+/// with mcp_clients.rs so a client entry and the copied snippet always agree).
+pub(crate) struct McpServerPaths {
+    pub bundled: bool,
+    pub command: String,
+    pub server_script: String,
+    pub database_path: String,
+}
+
+pub(crate) fn mcp_server_paths(app: &tauri::AppHandle) -> Result<McpServerPaths, String> {
     let resource_dir = app.path().resource_dir().map_err(err_to_string)?;
     let data_dir = app_data_dir(&app)?;
     let command = resource_dir.join("mcp-server").join("runtime").join("node.exe");
@@ -191,7 +200,12 @@ fn mcp_info(app: tauri::AppHandle) -> Result<McpInfo, String> {
             _ => text,
         }
     };
-    let (command, server_script, database_path) = (plain(&command), plain(&server_script), plain(&database_path));
+    Ok(McpServerPaths { bundled, command: plain(&command), server_script: plain(&server_script), database_path: plain(&database_path) })
+}
+
+#[tauri::command]
+fn mcp_info(app: tauri::AppHandle) -> Result<McpInfo, String> {
+    let McpServerPaths { bundled, command, server_script, database_path } = mcp_server_paths(&app)?;
     let config = serde_json::json!({
         "mcpServers": { "notible": {
             "command": command,
@@ -405,7 +419,7 @@ fn upsert_plugin_registry(
 /// fails the build if the two drift. Until 0.46.0 this side said "0.1" long
 /// after the TypeScript side had moved on, so every scaffolded plugin and the
 /// developer pack's own header advertised a version that no longer existed.
-const PLUGIN_API_VERSION: &str = "1.29";
+const PLUGIN_API_VERSION: &str = "1.30";
 
 /// The developer pack, compiled into the binary so it always matches the
 /// build the user is running. Documentation that ships separately from the
@@ -3499,6 +3513,7 @@ pub fn run() {
             app.manage(PendingUpdate(Mutex::new(None)));
             app.manage(OfficialInstalls::default());
             app.manage(mcp_cleanup::McpCleanupState::new());
+            app.manage(mcp_clients::CombworkWorkspace::default());
             mcp_writes::start_worker(app.handle().clone());
 
             if let Some((width, height)) = sandbox::window_size() {
@@ -3596,6 +3611,11 @@ pub fn run() {
             mcp_cleanup::mcp_cleanup_held,
             mcp_cleanup::mcp_settings_get,
             mcp_cleanup::mcp_settings_set,
+            mcp_clients::mcp_clients_status,
+            mcp_clients::mcp_client_pick_combwork,
+            mcp_clients::mcp_client_preview,
+            mcp_clients::mcp_client_install,
+            mcp_clients::mcp_client_open_link,
             list_root_objects,
             backup_database,
             restore_database,

@@ -30,6 +30,8 @@ Inside a note, `/` inserts blocks — see [Writing notes](help:writing-notes#blo
 | `F1` | Help |
 | `Ctrl+,` | Settings |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
+| `Ctrl+B` / `Ctrl+I` / `Ctrl+U` | Bold / italic / underline |
+| `Ctrl+E` | Inline code |
 | `Ctrl+Alt+F` | Add a footnote |
 | `[[` | Link to another note |
 | `Ctrl+click` | Open a link |

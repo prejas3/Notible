@@ -1,5 +1,48 @@
 # Notible release notes
 
+## 1.0.0
+
+Core 1.0.0 · plugin API 1.30 · MCP server 1.5.0 · official plugins: ReportIt 0.1.19.
+
+Notible 1.0 is the first stable release. The plugin API stays compatible across 1.x, and this release concentrates on the editor and on keeping your notes exactly as you wrote them.
+
+### Writing
+
+- **All six heading levels:** `#` to `######` at the start of a line, the / menu, the toolbar and pasted text all give headings 1 to 6, and they stay headings after saving and opening the note again. Printed headings 4 to 6 are never smaller than body text.
+- **More Markdown as you type:** `* ` starts a bullet, `[ ] ` a task, `---` and Enter a divider, and ` ```js ` with Enter a code block in that language. Bold, italic and the other marks apply the moment you type the closing mark, however fast you type. `Ctrl+E` turns selected text into inline code, next to `Ctrl+B`, `Ctrl+I` and `Ctrl+U`.
+- **Text stays literal where it should:** underscores in names such as `file_name`, asterisks in `2*3*4`, and web addresses and file paths are no longer turned into italics. A web address you type becomes a link when you press Space or Enter after it.
+- **Links from the / menu:** **/Link** asks for the text and the address and inserts a real link; with text selected, it becomes the link's text. A slash inside a word, as in `abc/`, stays a slash, and if what you type after `/` matches no command, your typing simply goes on in the note.
+- **The / menu stays put:** it opens beside the cursor and stays there while you filter or scroll, and a command changes only the block you are in, so the paragraphs around it are kept.
+- **Images are blocks:** a pasted or inserted image sits on its own line, and text you type next to it goes above or below. Click an image to select it, drag its handle to resize it, or open **Image options** for its alternative text and width. Backspace next to an image selects it first and deletes it on the second press. Several pasted images keep their order, images stay inside list items, and the cursor lands right after the image you pasted.
+- **Undo is per note:** `Ctrl+Z` in a note you have just opened no longer brings back text from the note you were in before. Redo puts the cursor back after the restored text.
+
+### Your notes stay as they are
+
+- **Opening, renaming and editing never rewrites what you did not touch.** Notes from 0.99 and earlier, notes opened from Windows Explorer, and Typewriter scenes keep their exact text, spacing and bullet style (`*` or `-`) when you open them, rename them, edit another paragraph, download them as Markdown or open them again.
+- **AI edits through MCP keep the rest of the note:** a change proposed by a connected AI assistant leaves the parts it did not change byte for byte as they were, including in older notes.
+
+### Search and views
+
+- Search results show a note's text as you read it, without Markdown marks.
+- Project tables and lists show each item's own fields by its type, and status colours in project views match the timeline.
+
+### MCP server 1.5.0
+
+- **One-click setup for more AI clients:** Settings → MCP server → Connection has a tab for Claude Code, Codex, Claude Desktop, Cursor, VS Code, Windsurf, LM Studio, Combwork and other clients, each with its exact configuration. Where the client has a configuration file, **Add to …** writes only the Notible entry after you confirm, keeps a backup and leaves your other servers and settings alone. Cursor and VS Code get install links.
+- **New tool `append_to_note`:** an assistant can add Markdown to the end of a note. Like every edit, it is a proposal you see before it is applied, and it changes nothing that was already in the note.
+- **`get_note` formats:** besides Markdown, an assistant can read a note as plain text or as the stored JSON.
+- **Clearer for assistants:** every tool has a title and says whether it only reads, and the server tells the assistant its rules (propose before apply, protected items, hidden finance) when it connects. The safety rules themselves are unchanged.
+
+### ReportIt 0.1.19
+
+- Links in a report stay clickable in the exported PDF.
+- Links in the report preview open in your browser.
+
+### For plugin authors
+
+- Plugin API 1.30 adds `ui.openExternalUrl(url)`, which opens an HTTP, HTTPS or mailto address in the user's browser through Notible.
+- `npm run test:editor-behaviour` drives a sandboxed debug build through more than sixty editor scenarios, and every editor fix in this release has a case there.
+
 ## 0.99.0
 
 Core 0.99.0 · plugin API 1.29 · MCP server 1.4.0.

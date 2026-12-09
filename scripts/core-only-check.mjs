@@ -22,11 +22,19 @@ assert(/\.then\(drain\)\s*\.catch\(report\)\s*\.finally\(\(\) => {\s*if \(!dispo
 assert(markdownLaunch.includes("if (!launchOpensSettled || triedFavouriteRef.current || allObjects.length === 0) return;"), "The startup favourite must wait for the drain and yield to an opened Markdown note");
 assert(markdownLaunch.includes("[allObjects, favouriteId, launchOpensSettled]"), "The favourite effect should run again when the Markdown drain settles");
 
-// 16 since 0.95.0: code comparison joined beside Columns.
-assert(commands.CORE_COMMANDS.length === 16, "Core slash registry should expose the 16 baseline commands");
-assert(["table", "link", "image"].every((id) => commands.CORE_COMMANDS.some((command) => command.id === id)), "Table, Link and Image are in the / menu (E14)");
-assert(commands.CORE_COMMANDS.some((command) => command.id === "compare"), "Code comparison is in the / menu");
-assert(new Set(commands.CORE_COMMANDS.map((command) => command.id)).size === commands.CORE_COMMANDS.length, "Core slash command ids must be unique");
+// CCS/1 RULE: Core keeps its writing commands and heading insertions as the registry grows.
+const commandById = new Map(commands.CORE_COMMANDS.map((command) => [command.id, command]));
+assert(commandById.size === commands.CORE_COMMANDS.length, "Core slash command ids must be unique");
+for (const id of ["bullet-list", "numbered-list", "task-list", "quote", "code-block", "columns", "compare", "divider", "table", "link", "image", "mermaid", "query"]) {
+  assert(commandById.has(id), `Core slash registry is missing ${id}`);
+}
+for (let level = 1; level <= 6; level++) {
+  const command = commandById.get(`heading-${level}`);
+  assert(command?.execute() === "#".repeat(level) + " ", `Heading ${level} must insert its Markdown prefix`);
+}
+for (const id of ["link", "image"]) {
+  assert(commandById.get(id).execute() === "", `Core handles ${id} insertion through its own UI`);
+}
 for (const command of commands.CORE_COMMANDS) {
   assert(typeof command.execute() === "string", `Core command ${command.id} should return an insertion`);
 }
@@ -74,7 +82,8 @@ assert(backlinkModel.resolveBacklinks(target, [target, relationSource], [{ from_
 assert(backlinkModel.resolveBacklinks(null, [sourceOne]).length === 0, "Removed backlink target should not produce sources");
 assert(backlinkModel.resolveWikilinkTarget("Current title", [target])?.id === "target", "Exact wikilinks should resolve to a workspace object");
 assert(backlinkModel.resolveWikilinkTarget("Old title", [target])?.id === "target", "Alias wikilinks should resolve to a workspace object");
-assert(markdownEditorSource.includes('html.push(`<h${heading[1].length}>'), "Core Markdown renderer should render headings");
+assert(markdownEditorSource.includes('<h${heading[1].length}>') && markdownEditorSource.includes('</h${heading[1].length}>'),
+  "Core Markdown renderer should emit matching heading tags for the parsed level");
 assert(markdownMarksSource.includes("data-core-wikilink"), "Core Markdown renderer should mark wikilinks as interactive targets");
 for (const delimiter of ["\\*\\*", "__", "~~", "=="]) {
   assert(markdownMarksSource.includes(delimiter), `Core Markdown renderer should recognize the ${delimiter} inline mark delimiter`);

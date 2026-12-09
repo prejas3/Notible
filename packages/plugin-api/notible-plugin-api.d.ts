@@ -3,7 +3,7 @@
  * React or SQLite imports, so an external plugin can type-check against it
  * without depending on Core internals.
  */
-export declare const EXTENSION_API_VERSION: "1.29";
+export declare const EXTENSION_API_VERSION: "1.30";
 /**
  * Can a plugin declaring `declared` run on a host offering `host`?
  *
@@ -215,6 +215,8 @@ export interface ViewMountContext {
   containerId?: string;
   theme: { mode: "paper" | "night"; token(name: string): string };
   openObject(id: string): Promise<void>;
+  /** API 1.30. Requires workspace.ui and a user gesture in this plugin. */
+  openExternalUrl(url: string): Promise<void>;
   /** Tell the host this surface changed data it does not own. */
   notifyChanged(): void;
 }

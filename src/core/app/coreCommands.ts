@@ -21,10 +21,17 @@ export const CORE_COMMAND_SOURCE = "core";
  */
 export const CORE_COMMAND_REQUIRES: Record<string, string> = { query: "notible.queries", mermaid: "notible.editor-extensions", compare: "notible.editor-extensions" };
 
+export const HEADING_LEVELS = [
+  { level: 1, name: tr("Heading 1"), description: tr("Insert a level 1 heading") },
+  { level: 2, name: tr("Heading 2"), description: tr("Insert a level 2 heading") },
+  { level: 3, name: tr("Heading 3"), description: tr("Insert a level 3 heading") },
+  { level: 4, name: tr("Heading 4"), description: tr("Insert a level 4 heading") },
+  { level: 5, name: tr("Heading 5"), description: tr("Insert a level 5 heading") },
+  { level: 6, name: tr("Heading 6"), description: tr("Insert a level 6 heading") },
+] as const;
+
 export const CORE_COMMANDS: CommandRegistration[] = [
-  { id: "heading-1", name: tr("Heading 1"), description: tr("Insert a level 1 heading"), execute: () => "# " },
-  { id: "heading-2", name: tr("Heading 2"), description: tr("Insert a level 2 heading"), execute: () => "## " },
-  { id: "heading-3", name: tr("Heading 3"), description: tr("Insert a level 3 heading"), execute: () => "### " },
+  ...HEADING_LEVELS.map(({ level, name, description }) => ({ id: `heading-${level}`, name, description, execute: () => "#".repeat(level) + " " })),
   { id: "bullet-list", name: tr("Bullet list"), description: tr("Start a bulleted list"), execute: () => "- " },
   { id: "numbered-list", name: tr("Numbered list"), description: tr("Start a numbered list"), execute: () => "1. " },
   { id: "task-list", name: tr("Task list"), description: tr("Start a checklist"), execute: () => "- [ ] " },
@@ -36,7 +43,7 @@ export const CORE_COMMANDS: CommandRegistration[] = [
   // E14: the three blocks people looked for in this menu and did not find.
   // Empty header cells: the caret starts in the first one, so typing names the column.
   { id: "table", name: tr("Markdown table"), description: tr("A small table inside the note"), execute: () => "|  |  |\n| --- | --- |\n|  |  |" },
-  { id: "link", name: tr("Link"), description: tr("Link to a web page"), execute: () => "[](https://)" },
+  { id: "link", name: tr("Link"), description: tr("Link to a web page"), execute: () => "" },
   // Its file picker is opened by CoreOnlyApp (selectSlashCommand), not here.
   { id: "image", name: tr("Image"), description: tr("Insert a picture from a file"), execute: () => "" },
   /* The one way anybody finds embedded queries. The block is inserted already

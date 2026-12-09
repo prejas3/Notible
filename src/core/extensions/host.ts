@@ -747,6 +747,14 @@ export class ExtensionHost {
           permissions.require("workspace.ui");
           return this.overlays.openObject(manifest.id, id);
         },
+        openExternalUrl: async (url) => {
+          permissions.require("workspace.ui");
+          if (typeof url !== "string" || !/^(?:https?:\/\/|mailto:)[^\s\\<>]+$/iu.test(url) || !URL.canParse(url)) {
+            throw new Error("openExternalUrl requires an absolute HTTP, HTTPS or mailto URL");
+          }
+          this.requireUserNavigation(manifest.id, "openExternalUrl");
+          await this.overlays.openExternalUrl(manifest.id, url);
+        },
         // API 1.8. "Did this plugin register this view?" is answered HERE and
         // nowhere else: the host owns `this.records`, so it is the only side
         // that can tell a typo apart from a shell that cannot render views —
@@ -1149,6 +1157,7 @@ export interface CoreOverlayApi {
    * registrations, so an implementation here must not re-check it.
    */
   openView(pluginId: string, ...args: Parameters<UiApi["openView"]>): ReturnType<UiApi["openView"]>;
+  openExternalUrl(pluginId: string, ...args: Parameters<UiApi["openExternalUrl"]>): ReturnType<UiApi["openExternalUrl"]>;
   /** API 1.11. Renders a themed control into `el`; the Disposable removes it. */
   mountSelect(pluginId: string, ...args: Parameters<UiApi["mountSelect"]>): ReturnType<UiApi["mountSelect"]>;
   mountDatePicker(pluginId: string, ...args: Parameters<UiApi["mountDatePicker"]>): ReturnType<UiApi["mountDatePicker"]>;
@@ -1181,6 +1190,7 @@ const unavailableUiApi: CoreOverlayApi = {
   suggest: async () => { throw new Error("Core overlay API is not configured for this ExtensionHost"); },
   openObject: async () => { throw new Error("Core overlay API is not configured for this ExtensionHost"); },
   openView: async () => { throw new Error("Core overlay API is not configured for this ExtensionHost"); },
+  openExternalUrl: async () => { throw new Error("Core overlay API is not configured for this ExtensionHost"); },
   mountSelect: () => { throw new Error("Core overlay API is not configured for this ExtensionHost"); },
   mountDatePicker: () => { throw new Error("Core overlay API is not configured for this ExtensionHost"); },
   exportFile: async () => { throw new Error("Core overlay API is not configured for this ExtensionHost"); },

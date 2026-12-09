@@ -1,124 +1,94 @@
-# Struktura repo, buildy i release — dla Ciebie i dla AI
+# Repository layout, builds and releases
 
-Status: aktualne po kasacji legacy 2026-09-03. To jest pierwszy dokument do
-przeczytania, jeśli pytanie brzmi „co tu jest, i jak to zbudować”.
+The first document to read when the question is "what is in this repository,
+and how do I build it".
 
-> **2026-09-03: legacy usunięte.** Repo trzyma teraz jedną aplikację (Core +
-> pluginy). Stary produkt domenowy (`src/App.tsx`, `src/components/*`, domenowe
-> `src/lib/*`, `tauri.legacy.conf.json`) skasowany — nie był kanałem
-> aktualizacji od 2026-08-10. Referencja: historia git albo
-> `github.com/prejas3/Notible@main`. Praca nad równoważnością per-domena
-> (`docs/CORE_PLUGIN_MIGRATION_MATRIX.md`) toczy się teraz względem tych
-> referencji, nie działającego legacy buildu.
+## 1. The app: Core and plugins
 
-## 1. Aplikacja w tym repo — Core + pluginy
-
-To jest **jedyna wersja**. Minimalny Core (SQLite,
-sync, recovery, host UI) plus 14 builtin pluginów ładowanych przez publiczne
-`@notible/plugin-api` (patrz `docs/CORE_PLUGIN_BOUNDARY.md`,
-`docs/PLUGIN_API_DRAFT.md`). Ma też mechanizm instalowania pluginów spoza
-builtin (folder lub ZIP, `Settings → Plugins`).
+The repository holds one application: a minimal Core (SQLite, sync plumbing,
+recovery, the UI host) plus the built-in plugins, loaded through the public
+`@notible/plugin-api` (see [CORE_PLUGIN_BOUNDARY.md](./CORE_PLUGIN_BOUNDARY.md)
+and [plugin-api/](./plugin-api/)). Further plugins can be installed from a
+folder or a ZIP in Settings → Plugins.
 
 - Frontend: `src/core/`, `src/product/`, `plugins/builtin/`, `packages/plugin-api/`.
-- Punkt wejścia: `src/product/test-host/` (`test-host-main.tsx` →
-  `UnifiedTestHostApp` → `CoreOnlyApp` z podłączonymi slotami: Plugin Matrix,
-  plugin settings, container/properties surfaces).
-- Vite: `vite.test-host.config.ts` (build) — brak osobnego dev-serwera z
-  danymi w przeglądarce, bo wymaga Tauri IPC (`invoke`).
-- Tauri: **`src-tauri/tauri.conf.json`** — to jest teraz config **domyślny**
-  (bez `--config`). Produkt: `Notible`, identyfikator `com.notible.app`,
-  updater i podpisywanie włączone.
-- Domyślnie aktywne pluginy po świeżej instalacji: `notible.properties`,
-  `notible.search`, `notible.whiteboard`, `notible.views`,
-  `notible.work-models`, `notible.editor-extensions` (ustalone
-  2026-08-10, `src/product/matrix-controller.ts` → `DEFAULT_BUILTIN_SELECTION`).
-  Reszta (`planning`, `automations`, `finance`, `calendar`,
-  `import-export`, `themes`) startuje jako `inactive` — user włącza sam w
-  Plugin Matrix.
-- Ustalone dziś: `notible.ai` (`plugins/builtin/ai.ts`) istnieje w kodzie, ale
-  **nie jest** zaimportowany w `plugins/builtin/index.ts` — nie liczy się do
-  14 aktywnych builtinów. Nie zmieniałem tego — to decyzja do podjęcia
-  osobno.
-- Zasady UI dla ekranów Settings: `docs/SETTINGS_UI_GUIDELINES.md`.
-- Otwarte braki funkcjonalne (parity z legacy, audyt 14 pluginów, edytor P0):
-  `PLAN_AUDYTU_PLUGINOW_I_TEST_HOST_2026-08-09.md` (dokument wewnętrzny, nieopublikowany),
-  `PLAN_POPRAWEK_TEST_HOST_2026-08-08.md` (dokument wewnętrzny, nieopublikowany).
+- Entry point: `src/product/test-host/` (`test-host-main.tsx` →
+  `UnifiedTestHostApp` → `CoreOnlyApp` with its slots wired up).
+- Vite: `vite.test-host.config.ts`. There is no dev server with real data in a
+  browser, because the app needs Tauri IPC (`invoke`).
+- Tauri: **`src-tauri/tauri.conf.json`** is the default config (no
+  `--config`). Product name `Notible`, identifier `com.notible.app`, updater
+  and signing enabled.
+- The built-in plugins and the ones active on a fresh install are listed in
+  `plugins/builtin/index.ts` and `src/product/matrix-controller.ts`
+  (`DEFAULT_BUILTIN_SELECTION`).
+- UI rules for Settings screens: [SETTINGS_UI_GUIDELINES.md](./SETTINGS_UI_GUIDELINES.md).
 
-### Legacy — USUNIĘTE 2026-09-03
+**Backend:** Rust (`src-tauri/src/*.rs`: SQLite, sync, recovery, AI, calendar
+OAuth, the MCP bridge), `src-tauri/Cargo.toml`, icons, `mcp-server/` (the
+bundled MCP server), `server/` (the optional Cloudflare Worker for sign-in,
+market and sync), `packages/plugin-api/`.
 
-Poprzednia aplikacja domenowa (Finance/Planning/Gantt wbudowane wprost, bez
-plugin API) została skasowana: `src/App.tsx`, `src/main.tsx`, `index.html`,
-`src/components/*`, 29 domenowych `src/lib/*`, `vite.config.ts`,
-`src-tauri/tauri.legacy.conf.json`, skrypty npm `dev`/`build`/`tauri:legacy:*`,
-~12 testów porównawczych legacy↔plugin. Współdzielone i zachowane:
-`src/lib/{api,i18n,theme,calendarFormatting}.ts`.
+A third config, `src-tauri/tauri.core.conf.json` (`Notible Core Test`,
+`com.notible.app.core-test`), is a separate, smaller diagnostic build: Core
+without any plugins, for testing the Core/plugin boundary. It is not a
+release build.
 
-Jeśli kiedykolwiek potrzebna implementacja referencyjna (kaskada Gantta, eksport
-Finance itd.): `git log` / `git show <commit>:src/lib/gantt.ts` albo snapshot
-`github.com/prejas3/Notible@main`.
+The pre-plugin domain application was removed on 2026-09-03; its code is in
+the git history only.
 
-- Dokumentacja użytkownika w `README.md`, `docs/PODRECZNIK_UZYTKOWNIKA.md`,
-  `docs/SCENARIUSZ_DEMO.md`, `docs/PAKIET_DEMO.md` opisuje **stary** produkt —
-  nie jest jeszcze zaktualizowana do Core+pluginów.
+## 2. Development builds
 
-**Backend wspólny (był i zostaje):** Rust (`src-tauri/src/*.rs` — SQLite, sync,
-recovery, AI, calendar OAuth), `src-tauri/Cargo.toml`, ikony, `mcp-server/`,
-`server/` (Cloudflare Worker do sync), `packages/plugin-api/`.
-
-Trzeci config, `src-tauri/tauri.core.conf.json` (`Notible Core Test`,
-`com.notible.app.core-test`), to osobny, mniejszy build diagnostyczny: Core
-bez żadnych pluginów, do testowania granicy Core/plugin. Nie jest to build do
-wydania.
-
-## 2. Jak zbudować — deweloperka
-
-| Cel | Komenda |
+| Goal | Command |
 |---|---|
-| Podgląd w przeglądarce (bez danych — brak Tauri IPC) | `npm run dev:plugins` |
-| Pełny desktop (Tauri, z danymi) | `npm run tauri:dev` (config domyślny) lub `npm run tauri:test-host:dev` |
-| Core-only (bez pluginów, diagnostyka) | `npm run tauri:core:dev` |
+| Browser preview (no data: no Tauri IPC) | `npm run dev:plugins` |
+| Full desktop app (Tauri, with data) | `npm run tauri:dev` or `npm run tauri:test-host:dev` |
+| Core only (no plugins, diagnostics) | `npm run tauri:core:dev` |
+| Debug exe for sandboxes and scenario tests | `npm run sandbox:build` |
 
-Po świeżym klonie uruchom raz `npm run setup:node-runtime`. Pobiera Node
-v24.21.0 (`win-x64/node.exe` z nodejs.org, sprawdza SHA-256) do
-`mcp-server/runtime/node.exe` — plik jest w `.gitignore`, a bez niego
-`cargo check` / `tauri dev` nie przejdą (`bundle.resources`). Wersja i hash:
-`mcp-server/runtime/README.md` i `scripts/fetch-node-runtime.mjs` (zmieniać
-razem). `scripts/release-build.ps1` uruchamia ten krok sam.
+A plain `npm run tauri:dev` uses the real `%APPDATA%\com.notible.app` data
+and, since 0.98, hands its launch to an installed Notible that is already
+running. Use `NOTIBLE_TEST_APP_DATA_DIR=<temp folder>` or a sandbox
+([AGENT_SANDBOX.md](./AGENT_SANDBOX.md)) for anything that should not touch
+your own data.
 
-## 3. Jak zbudować release (6 plików: setup.exe/.sig, msi/.sig, latest.json, SHA256SUMS)
+After a fresh clone, run `npm run setup:node-runtime` once. It downloads
+Node v24.21.0 (`win-x64/node.exe` from nodejs.org, SHA-256 checked) to
+`mcp-server/runtime/node.exe`. The file is git-ignored, and without it
+`cargo check` / `tauri dev` fail (`bundle.resources`). The version and hash
+live in `mcp-server/runtime/README.md` and `scripts/fetch-node-runtime.mjs`
+(change them together). `scripts/release-build.ps1` runs this step itself.
 
-Release przez `src-tauri/tauri.conf.json` (config domyślny).
+## 3. Building a release (6 files: setup.exe/.sig, msi/.sig, latest.json, SHA256SUMS)
 
-1. Podbij wersję w `package.json` (i `src-tauri/tauri.conf.json` →
-   `version`, muszą się zgadzać — sprawdza to `npm run release:check`).
-2. Dodaj `RELEASE_CHECKLIST_<wersja>.md` w `docs/releases/` (katalog lokalny, poza gitem; kopia poprzedniego
-   jako wzór), wpis w
-   `docs/AKTUALIZACJE.md` (PL, wewnętrzny dziennik zmian) **i** wpis
-   `## <wersja>` w `docs/RELEASE_NOTES.md` — `release:check` wymaga
-   wszystkich trzech. **`docs/RELEASE_NOTES.md` MUSI być zawsze po
-   angielsku** — jest wbudowany do apki i widoczny użytkownikowi
-   (Settings → About → Release notes), `release:check` odrzuca sekcję
-   zawierającą polskie znaki diakrytyczne (ą ć ę ł ń ó ś ź ż).
-3. Upewnij się, że klucz podpisujący jest na miejscu:
-   `%USERPROFILE%\.notible\notible.key` i `notible.key.pub` (hasło znasz
-   Ty, skrypt zapyta o nie interaktywnie — nigdy nie zapisuj go w pliku ani
-   nie podawaj mi go w rozmowie).
-4. Uruchom:
+Releases use `src-tauri/tauri.conf.json` (the default config). This is the
+maintainer's procedure; it needs the private updater key.
+
+1. Bump the version in `package.json`, `src-tauri/tauri.conf.json` and
+   `src-tauri/Cargo.toml`; `npm run release:check` checks they match.
+2. Add the maintainer's release checklist and local changelog entries (kept
+   outside git) **and** a `## <version>` section in `docs/RELEASE_NOTES.md`;
+   `release:check` requires all of them. **`docs/RELEASE_NOTES.md` must always
+   be in English**: it is built into the app and shown to users
+   (Settings → About → Release notes), and `release:check` rejects a section
+   with Polish diacritics.
+3. Make sure the signing key is in place:
+   `%USERPROFILE%\.notible\notible.key` and `notible.key.pub`. The script asks
+   for the key's password interactively; never store it in a file.
+4. Run:
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-build.ps1
    ```
-   Skrypt: sprawdza wersję → buduje przez `npm run tauri:build` (czyli
-   domyślny config = aktualna wersja) → podpisuje → pakuje `latest.json` +
-   `SHA256SUMS` → waliduje kompletność paczki. Wynik ląduje w
-   `release/<wersja>/updater/` — dokładnie 6 plików.
-5. Wgraj zawartość `release/<wersja>/updater/` pod
-   `https://updates.szymonjankiewicz.com/` (poza zakresem tego repo — ręcznie
-   albo Twoim istniejącym procesem wgrywania).
-6. Po wgraniu na R2: wypchnij commit wersji do publicznego repo (`origin`) i
-   utwórz GitHub Release z tego samego katalogu — tylko exe, msi i
-   `SHA256SUMS` (bez `.sig` i `latest.json`):
+   The script checks the version, builds with `npm run tauri:build`, signs,
+   packs `latest.json` and `SHA256SUMS`, and checks the package is complete.
+   The output lands in `release/<version>/updater/`: exactly 6 files.
+5. Upload the contents of `release/<version>/updater/` to
+   `https://updates.szymonjankiewicz.com/` (outside this repository).
+6. After the upload, push the version commit to the public repository and
+   create a GitHub Release from the same folder, with only the exe, the msi
+   and `SHA256SUMS` (no `.sig`, no `latest.json`):
    `gh release create vX.Y.Z --repo prejas3/Notible --target main --title "Notible X.Y.Z" --latest --notes-file <notes.md> Notible_X.Y.Z_x64-setup.exe Notible_X.Y.Z_x64_en-US.msi SHA256SUMS`.
-   Szczegóły: `docs/RELEASE_OPERATIONS.md`, krok 11.
+   Details: [RELEASE_OPERATIONS.md](./RELEASE_OPERATIONS.md), step 11.
 
 Since 0.98 both installers register Notible under **Open with** for `.md` and
 `.markdown` (never as the default app): the NSIS hook
@@ -128,11 +98,6 @@ Since 0.98 both installers register Notible under **Open with** for `.md` and
 Change the two together. After installing a release build, check once that
 Explorer's **Open with → Notible** on a `.md` file opens it as a note in the
 running window, and that uninstalling removes the entry.
-
-`scripts/release-build.ps1` zastępuje poprzednie, ręcznie kopiowane skrypty
-`release-0.24.0.ps1` … `release-0.26.2.ps1` (usunięte — były jednorazowe,
-przypięte do konkretnej wersji i konkretnej ścieżki `CARGO_TARGET_DIR`).
-Jeden uniwersalny skrypt czyta wersję z `package.json` za każdym razem.
 
 ### Windows Authenticode (NO-142)
 
@@ -196,23 +161,10 @@ A valid Authenticode signature lets Windows verify the publisher. SmartScreen al
 
 GitHub Actions builds from the tag with pinned Node and Rust versions, `npm ci`, Cargo `--locked`, and the existing SHA-256-checked runtime download. Runner images and timestamps can change the bytes between runs. The `tauri.release-ci.conf.json` overlay disables bundler signing and updater signature generation during the build. SignPath signs the completed installers. CI verifies Authenticode and the timestamp before generating the detached updater signatures, manifest, and checksums. With `SIGNPATH_ENABLED` disabled, the workflow ends with a `windows-X.Y.Z-unsigned` artifact for CI inspection. Publishing remains manual.
 
-## 4. Klucze i sekrety
+## 4. Keys and secrets
 
-- Klucz podpisujący aktualizacje (minisign/Tauri updater):
-  `%USERPROFILE%\.notible\notible.key` (prywatny) i `notible.key.pub`
-  (publiczny, jego skrót jest już wpisany jako `pubkey` w `tauri.conf.json`).
-  Hasło do klucza zna tylko właściciel klucza — żaden skrypt go nie zapisuje, żaden
-  dokument go nie zawiera.
-- To repo, żaden skrypt AI ani ja nie mamy dostępu do tego katalogu poza
-  odczytem przy buildzie — nie kopiuj klucza nigdzie indziej, nie wklejaj go
-  do czatu ani do commitów.
-
-## 5. Legacy — skasowane 2026-09-03
-
-Kod starej aplikacji domenowej został fizycznie usunięty (patrz sekcja 1).
-Wcześniej żył obok jako „punkt odniesienia dopóki Core+pluginy nie osiągną
-parytetu"; okazał się głównie źródłem pomyłek (design mylił go z shipowanym
-drzewem). Parytet per-domena jest teraz oceniany względem historii git /
-snapshotu `github.com/prejas3/Notible@main` — patrz
-`docs/CORE_PLUGIN_MIGRATION_MATRIX.md` i
-`2026-09-03-core-plugin-boundary-closure-design-CORRECTED.md` (dokument wewnętrzny, nieopublikowany).
+- The updater signing key (minisign/Tauri updater):
+  `%USERPROFILE%\.notible\notible.key` (private) and `notible.key.pub`
+  (public; its value is the `pubkey` in `tauri.conf.json`). Only the key's
+  owner knows its password; no script stores it and no document contains it.
+- Never copy the key anywhere else, paste it into a chat or commit it.

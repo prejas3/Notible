@@ -1,6 +1,6 @@
 # Notible Plugin API — full documentation
 
-Applies to `apiVersion` **1.29** — the contract is frozen on 1.x. Source
+Applies to `apiVersion` **1.30** — the contract is frozen on 1.x. Source
 contract: `packages/plugin-api/src/index.ts`.
 
 Everything below is public and **stable within 1.x**: adding things is a minor
@@ -763,8 +763,14 @@ interface UiApi {
   suggest<T>(items: T[], render: (item: T) => string, options?: { placeholder?: string }): Promise<T | null>;
   openObject(id: string): Promise<void>;   // 1.1
   openView(viewId: string): Promise<boolean>;  // 1.8
+  openExternalUrl(url: string): Promise<void>;  // 1.30
 }
 ```
+
+`openExternalUrl` opens absolute HTTP, HTTPS and mailto URLs in the system
+handler. It needs `workspace.ui` and a user gesture in the calling plugin,
+and is limited to one plugin-driven navigation per second. It rejects invalid
+or unsupported URLs and leaves the Notible window on the current view.
 
 ```js
 context.ui.notice("Saved", { timeoutMs: 2000 });

@@ -1,30 +1,30 @@
-# Aktualizacje pluginów Notible
+# Notible plugin updates
 
-Notible ma **dwa niezależne kanały**: instalator aplikacji (`Notible.exe`) i
-pluginy społecznościowe. Nie mają wspólnego manifestu, wersjonowania ani
-zaufania.
+Notible has **two independent channels**: the application installer
+(`Notible.exe`) and community plugins. They share no manifest, versioning or
+trust.
 
-## Kanał Core (`Notible.exe`)
+## Core channel (`Notible.exe`)
 
-Bez zmian. Updater Tauri czyta `latest.json` spod stałego adresu HTTPS
-(`https://updates.szymonjankiewicz.com/latest.json`), instalator Windows jest
-podpisany kluczem Tauri, a aktualizacja aplikacji nie instaluje ani nie
-aktualizuje żadnych pluginów. Pełny proces publikacji Core opisuje
-`docs/AKTUALIZACJE.md`. Ten kanał nadal ma własny klucz podpisujący i jest to
-jedyne miejsce w projekcie, gdzie coś się podpisuje.
+The Tauri updater reads `latest.json` from a fixed HTTPS address
+(`https://updates.szymonjankiewicz.com/latest.json`). The Windows installer is
+signed with the Tauri updater key, and an application update never installs or
+updates any plugin. This channel has its own signing key and is the only place
+in the project where something is signed. See
+[BUILD_AND_RELEASE.md](./BUILD_AND_RELEASE.md) for the release procedure.
 
-## Kanał pluginów — model społecznościowy (Model A)
+## Plugin channel: the community model
 
-Wzorowany na Obsidianie. **Notible nie hostuje i nie podpisuje pluginów
-społecznościowych.** Autorzy hostują je sami na GitHub Releases, a market to
-moderowany katalog *wskaźników* — nie repozytorium artefaktów.
+Modelled on Obsidian. **Notible does not host or sign community plugins.**
+Authors host them on GitHub Releases, and the market is a moderated catalogue
+of *pointers*, not an artifact repository.
 
-### Katalog
+### Catalogue
 
-Katalog żyje w osobnym **publicznym** repo:
+The catalogue lives in a separate **public** repository:
 [`github.com/prejas3/notible-market`](https://github.com/prejas3/notible-market).
-`catalog.json` (schemat v2) jest tam jedynym zapisem tego, co jest na markecie.
-Każdy wpis to same wskaźniki:
+Its `catalog.json` (schema v2) is the only record of what is on the market.
+Each entry holds pointers only:
 
 ```json
 {
@@ -38,66 +38,67 @@ Każdy wpis to same wskaźniki:
 }
 ```
 
-Zgłoszenie = PR do tego repo. Po merge do `main` GitHub Action waliduje
-`catalog.json`, generuje `index.json` i wgrywa go na
-`https://updates.szymonjankiewicz.com/plugins/index.json` (sekrety
-`CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` w repo `notible-market`).
-`index.json` niesie tylko metadane katalogu i `repo` — żadnych URL-i paczek,
-rozmiarów ani hashy. Aplikacja waliduje pobrany `index.json` własną kopią
-walidatora v2 (`src/core/extensions/update.ts`) — bramka runtime u każdego
-użytkownika.
+A submission is a pull request to that repository. After a merge to `main`, a
+GitHub Action validates `catalog.json`, generates `index.json` and uploads it
+to `https://updates.szymonjankiewicz.com/plugins/index.json`. `index.json`
+carries only catalogue metadata and `repo`: no package URLs, sizes or hashes.
+The app validates the downloaded `index.json` with its own copy of the v2
+validator (`src/core/extensions/update.ts`), a runtime gate on every user's
+machine.
 
-### Hosting po stronie autora
+### Hosting by the author
 
-Autor publikuje **GitHub Release** z dwoma assetami o dokładnych nazwach
-`plugin.json` i `{id}.zip`. Klient czyta je zawsze spod
-`https://github.com/{repo}/releases/latest/download/plugin.json` oraz
-`.../releases/latest/download/{id}.zip` — bez GitHub API, więc bez limitów
-zapytań. „latest" musi wskazywać wydanie, które użytkownicy mają dostać;
-opublikowanie nowszego wydania to aktualizacja, bez ponownej recenzji.
+The author publishes a **GitHub Release** with two assets named exactly
+`plugin.json` and `{id}.zip`. The client always reads them from
+`https://github.com/{repo}/releases/latest/download/plugin.json` and
+`.../releases/latest/download/{id}.zip`, without the GitHub API and so
+without rate limits. "latest" must point at the release users should get;
+publishing a newer release is an update, with no new review.
 
-`plugin.json` to zwykły manifest pluginu (`id`, `name`, `version`,
-`apiVersion`, `minCoreVersion`, `entry`). Nie ma podpisu ani osobnego manifestu
-aktualizacji. `{id}.zip` ma `plugin.json` w katalogu głównym, maks. 50 MiB /
-1000 wpisów / 10 MiB na plik, bez symlinków i ścieżek `..`.
+`plugin.json` is the plugin's ordinary manifest (`id`, `name`, `version`,
+`apiVersion`, `minCoreVersion`, `entry`). There is no signature and no
+separate update manifest. `{id}.zip` has `plugin.json` at its root, at most
+50 MiB, 1000 entries and 10 MiB per file, with no symlinks and no `..` paths.
 
-### Instalacja
+### Installation
 
-Klient rozwiązuje każdy wpis katalogu do wydania GitHuba, porównuje `id` i
-zgodność wersji Core/API, po czym instaluje ZIP komendą Rust
-`install_plugin_zip` **za modalem zaufania**. Modal mówi wprost, że plugin nie
-jest recenzowany przez Notible dla tej wersji i że to kod z pełnym dostępem do
-workspace. W ścieżce instalacji ze społecznościowego marketu nie ma żadnej
-kontroli integralności paczki (ani podpisu, ani hasha). Zakładka **All**
-oznacza taki plugin jako `unsigned`.
+The client resolves each catalogue entry to its GitHub release, checks the
+`id` and Core/API compatibility, and installs the ZIP with the Rust command
+`install_plugin_zip` **behind a trust dialog**. The dialog says plainly that
+Notible has not reviewed this version of the plugin and that it is code with
+full access to the workspace. The community install path has no package
+integrity check (no signature, no hash). The **All** tab marks such a plugin
+as `unsigned`.
 
-Recenzja odbywa się **przed** publikacją, przez PR do
-`github.com/prejas3/notible-market` — pełna procedura w `CONTRIBUTING.md` tego
-repo (skrót też w [`PLUGIN_SUBMISSION.md`](./PLUGIN_SUBMISSION.md) i w sekcji
-„Publishing" Developer Packa).
+Review happens **before** publication, through the pull request to
+`github.com/prejas3/notible-market`. The full procedure is in that
+repository's `CONTRIBUTING.md`; a summary is in
+[PLUGIN_SUBMISSION.md](./PLUGIN_SUBMISSION.md) and in the "Publishing"
+section of the developer pack.
 
-## Czego już nie ma
+## What was removed
 
-Usunięty został cały kod podpisu pluginów: `TRUSTED_RELEASE_KEYS`,
-weryfikacja Ed25519, `verify_package_signature`, podpisane manifesty
-aktualizacji, `VITE_NOTIBLE_PLUGIN_UPDATE_KEYS`, ścieżki R2
-`plugins/<id>/<channel>/manifest.json` oraz skrypty `release:plugin-update` /
-`release:plugin-market` w ich starej roli. Plik klucza
-`~/.notible/notible-plugins.key` może zostać na dysku — jest nieużywany, nie
-wymaga rotacji.
+All plugin signing code is gone: `TRUSTED_RELEASE_KEYS`, Ed25519
+verification, `verify_package_signature`, signed update manifests,
+`VITE_NOTIBLE_PLUGIN_UPDATE_KEYS`, the R2 paths
+`plugins/<id>/<channel>/manifest.json`, and the `release:plugin-update` /
+`release:plugin-market` scripts in their old role. A key file at
+`~/.notible/notible-plugins.key` may remain on disk; it is unused and needs no
+rotation.
 
-## Lokalny development bez sieci
+## Local development without a network
 
-Bez zmian. Plugin można rozwijać jako katalog z `plugin.json` i lokalnym
-entrypointem ESM (`loadLocalPluginDirectory`) albo instalować ręcznie wybrany
-ZIP. Obie ścieżki to jawne zaufanie do kodu JS/TS; extractor wymaga
-`plugin.json` w katalogu głównym, odrzuca traversal / ścieżki absolutne /
-duplikaty / symlinki, ogranicza liczbę wpisów i rozmiary, zapisuje do stagingu
-i wykonuje atomową zmianę do `app_data/plugins/<id>/versions/<version>`, nie
-nadpisując istniejącej wersji.
+A plugin can be developed as a folder with `plugin.json` and a local ESM entry
+point (`loadLocalPluginDirectory`), or installed from a hand-picked ZIP. Both
+paths are explicit trust in JS/TS code. The extractor requires `plugin.json`
+at the root, rejects traversal, absolute paths, duplicates and symlinks, caps
+the entry count and sizes, writes to a staging folder and moves it atomically
+to `app_data/plugins/<id>/versions/<version>`, never overwriting an existing
+version.
 
-## Zaufanie
+## Trust
 
-Plugin to zaufany kod JS/TS z dostępem do Data API. Brak podpisu niczego nie
-zmienia w modelu zagrożeń desktopu — instalacja zawsze była świadomym
-zaufaniem. Modal zaufania i recenzja PR to warstwa proceduralna, nie sandbox.
+A plugin is trusted JS/TS code with access to the Data API. The lack of a
+signature changes nothing in the desktop threat model: installing a plugin
+has always been a conscious act of trust. The trust dialog and the pull
+request review are a procedural layer, not a sandbox.

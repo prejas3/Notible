@@ -14,6 +14,9 @@ const html = printableDocument('Raport "Q3" <b>', '<p>Hi</p><img class="core-md-
 // Options actually reach the stylesheet.
 assert.match(html, /@page \{ margin: 25mm; \}/u);
 assert.match(html, /font: 12pt\/1\.5/u);
+assert.match(html, /h4 \{ font-size: 13\.8pt; \}/u);
+assert.match(html, /h5 \{ font-size: 13\.0pt; \}/u);
+assert.match(html, /h6 \{ font-size: 12pt; \}/u);
 assert.match(html, /img\.core-md-image \{ display: block; width: 100%;/u);
 assert.ok(printableDocument("t", "", { ...options, wideImages: false }).includes("max-width: 100%"));
 assert.ok(!printableDocument("t", "", { ...options, title: false, date: false }).includes("<h1 class=\"core-print-title\""));

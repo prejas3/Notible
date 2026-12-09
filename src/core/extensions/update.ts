@@ -21,7 +21,7 @@ export interface PluginCatalog {
  * Ids withheld from catalog submissions. Intentionally empty under Model A: the
  * catalog is 100% owner-merged by PR, so id impersonation is caught in review,
  * and the owner must be free to (re)list the first-party `notible.*` plugins
- * (see RELEASE_CHECKLIST_0.80.0.md). Kept as a hook for a future
+ * (decided for the 0.80.0 release). Kept as a hook for a future
  * automated-submission model; the `has()` check below is inert until then.
  */
 const RESERVED_CATALOG_IDS = new Set<string>([]);

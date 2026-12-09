@@ -1,4 +1,4 @@
-# ADR-0005: trwały lokalny rejestr pluginów
+# ADR-0005: A durable local plugin registry
 
 - Status: accepted for local implementation
 - Date: 2026-08-07

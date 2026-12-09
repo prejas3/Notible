@@ -875,7 +875,7 @@ pub fn mcp_cleanup_scopes(state: tauri::State<crate::AppState>) -> Result<Vec<St
     list_scopes(&crate::locked(&state.conn)).map_err(|e| e.to_string())
 }
 
-fn confirm_access_widening(app: &tauri::AppHandle, title: &str, body: &str, action: &str) -> Result<(), String> {
+pub(crate) fn confirm_access_widening(app: &tauri::AppHandle, title: &str, body: &str, action: &str) -> Result<(), String> {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
     let approved = crate::sandbox::dialog_answer(title).unwrap_or_else(|| {
         app.dialog()

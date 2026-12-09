@@ -1,6 +1,25 @@
 // Stored note content <-> the Markdown text CoreMarkdownEditor edits.
 // Moved out of CoreOnlyApp.tsx unchanged.
 
+export const EMPTY_EDITOR_PARAGRAPH = "\u200b";
+export const LITERAL_PARAGRAPH_PREFIX = "\u200b\u200b";
+export const MARKDOWN_PUNCTUATION = /[!-/:-@\[-`{-~]/gu;
+const ESCAPED_MARKDOWN_PUNCTUATION = /\\([!-/:-@\[-`{-~])/gu;
+
+export function escapeLiteralParagraph(text: string) {
+  return text.replace(MARKDOWN_PUNCTUATION, "\\$&");
+}
+
+export function unescapeLiteralParagraph(text: string) {
+  return text.replace(ESCAPED_MARKDOWN_PUNCTUATION, "$1");
+}
+
+export function readableDocumentText(text: string) {
+  return text.split("\n").map((line) => line.startsWith(LITERAL_PARAGRAPH_PREFIX)
+    ? unescapeLiteralParagraph(line.slice(LITERAL_PARAGRAPH_PREFIX.length))
+    : line === EMPTY_EDITOR_PARAGRAPH ? "" : line).join("\n");
+}
+
 /** Mark type name (Tiptap's `bold`/`strong`, `italic`/`em`, etc.) -> the
  * Markdown delimiter CoreMarkdownEditor's own dialect uses for it. */
 const MARK_TYPE_DELIMITER: Record<string, string> = { bold: "**", strong: "**", italic: "*", em: "*", underline: "__", u: "__", strike: "~~", s: "~~", del: "~~", highlight: "==", mark: "==" };
@@ -57,10 +76,14 @@ function markdownFromNode(node: unknown, listContext: { ordered: boolean; start:
   switch (value.type) {
     case "text":
       return markdownInline(value);
-    case "paragraph":
-      return markdownInlineChildren(value);
+    case "paragraph": {
+      const text = markdownInlineChildren(value);
+      if (attrs.notibleLayout === "literal") return LITERAL_PARAGRAPH_PREFIX + escapeLiteralParagraph(text);
+      if (attrs.notibleLayout === "empty" && !text) return EMPTY_EDITOR_PARAGRAPH;
+      return text;
+    }
     case "heading": {
-      const level = Math.min(3, Math.max(1, Number(attrs.level) || 1));
+      const level = Math.min(6, Math.max(1, Math.trunc(Number(attrs.level)) || 1));
       return `${"#".repeat(level)} ${markdownInlineChildren(value)}`;
     }
     case "codeBlock": {
@@ -111,7 +134,7 @@ function markdownFromNode(node: unknown, listContext: { ordered: boolean; start:
  * CoreMarkdownEditor's own renderer (renderCoreMarkdown) already knows how
  * to redisplay, so nothing is lost from the user's point of view even
  * though the original Tiptap node types don't survive a round trip. */
-export function textFromDocument(raw: string) {
+export function textFromDocument(raw: string, preserveTrailingWhitespace = false, blockSeparator = "\n") {
   try {
     const document = JSON.parse(raw) as { content?: unknown[] };
     if (!Array.isArray(document.content)) return "";
@@ -120,15 +143,84 @@ export function textFromDocument(raw: string) {
     // used to fabricate a blank line between every stored line, which split
     // each consecutive list run into a separate <ol> — so every reload
     // restarted the numbering and Enter inside a list produced duplicates.
-    return document.content.map((node) => markdownFromNode(node)).join("\n").trimEnd();
+    const markdown = document.content.map((node) => markdownFromNode(node)).join(blockSeparator);
+    return preserveTrailingWhitespace ? markdown : markdown.trimEnd();
   } catch {
     return raw;
   }
 }
 
-export function documentFromText(text: string) {
-  const paragraphs = text.split("\n").map((line) => line
-    ? { type: "paragraph", content: [{ type: "text", text: line }] }
-    : { type: "paragraph" });
-  return JSON.stringify({ type: "doc", content: paragraphs });
+type FlatParagraph = {
+  type: "paragraph";
+  attrs?: { notibleLayout?: unknown };
+  content?: { type: "text"; text: string; marks?: unknown[] }[];
+};
+
+/** CCS/1 RULE: Core and Rust encode the same flat nodes with different JSON key orders. */
+export function parseFlatDocument(raw: string): { type: "doc"; content: FlatParagraph[] } | undefined {
+  try {
+    const doc = JSON.parse(raw) as { type?: unknown; content?: FlatParagraph[] } | null;
+    if (doc?.type !== "doc" || !Array.isArray(doc.content)) return undefined;
+    const flat = doc.content.every((paragraph) => {
+      if (paragraph?.type !== "paragraph") return false;
+      if (paragraph.content === undefined) return true;
+      if (!Array.isArray(paragraph.content) || paragraph.content.length > 1) return false;
+      return paragraph.content.every((node) => node?.type === "text"
+        && typeof node.text === "string" && !node.text.includes("\n")
+        && (node.marks === undefined || (Array.isArray(node.marks) && node.marks.length === 0)));
+    });
+    if (flat) return { ...doc, type: "doc", content: doc.content };
+  } catch { /* Older content can be plain Markdown. */ }
+  return undefined;
+}
+
+export function documentFromText(text: string, encodeEditorLayout = false, previousContent?: string) {
+  let previous: unknown[] | undefined;
+  if (encodeEditorLayout && previousContent?.includes(EMPTY_EDITOR_PARAGRAPH)) {
+    try { previous = JSON.parse(previousContent)?.content; } catch { /* Older content can be plain Markdown. */ }
+  }
+  return JSON.stringify({ type: "doc", content: paragraphsFromLines(text.split("\n"), encodeEditorLayout, previous) });
+}
+
+function paragraphsFromLines(lines: string[], encodeEditorLayout: boolean, previous?: unknown[]): FlatParagraph[] {
+  const legacyMarkers = new Map<string, number>();
+  if (encodeEditorLayout && Array.isArray(previous)) {
+    for (const paragraph of previous) {
+      const line = markdownInlineChildren(paragraph);
+      if (line === EMPTY_EDITOR_PARAGRAPH || line.startsWith(LITERAL_PARAGRAPH_PREFIX)) {
+        legacyMarkers.set(line, (legacyMarkers.get(line) ?? 0) + 1);
+      }
+    }
+  }
+  return lines.map((line) => {
+    const legacyCount = legacyMarkers.get(line) ?? 0;
+    if (legacyCount) legacyMarkers.set(line, legacyCount - 1);
+    if (encodeEditorLayout && !legacyCount && line === EMPTY_EDITOR_PARAGRAPH) {
+      return { type: "paragraph", attrs: { notibleLayout: "empty" } };
+    }
+    if (encodeEditorLayout && !legacyCount && line.startsWith(LITERAL_PARAGRAPH_PREFIX)) {
+      return {
+        type: "paragraph",
+        attrs: { notibleLayout: "literal" },
+        content: [{ type: "text", text: unescapeLiteralParagraph(line.slice(LITERAL_PARAGRAPH_PREFIX.length)) }],
+      };
+    }
+    return line ? { type: "paragraph", content: [{ type: "text", text: line }] } : { type: "paragraph" };
+  });
+}
+
+export function spliceFlatDocument(doc: NonNullable<ReturnType<typeof parseFlatDocument>>, from: number, to: number, lines: string[]) {
+  const previous = doc.content.slice(from, to);
+  const replacement = paragraphsFromLines(lines, true, previous).map((node, index) => {
+    const original = previous[index];
+    if (previous.length !== lines.length || !original) return node;
+    if (markdownFromNode(original) === lines[index]) return original;
+    const text = node.content?.[0];
+    const oldText = original.content?.[0];
+    if (text && oldText && original.attrs?.notibleLayout === node.attrs?.notibleLayout) {
+      return { ...original, content: [{ ...oldText, text: text.text }] };
+    }
+    return node;
+  });
+  return JSON.stringify({ ...doc, content: [...doc.content.slice(0, from), ...replacement, ...doc.content.slice(to)] });
 }

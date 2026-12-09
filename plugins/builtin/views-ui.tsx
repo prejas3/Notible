@@ -24,7 +24,7 @@ import {
   type ViewLayout,
 } from "./views.ts";
 import { tagColor } from "./PropertiesEditor.tsx";
-import { boardStatusesForTypes, defaultStatus, emptyStatusColumns, isClosedStatus, isSimpleStatusSet, schemaField, selectOptions, shownStatuses, statusChoices, statusForType, statusLabel, visibleKanbanColumns } from "./task-statuses.ts";
+import { boardStatusesForTypes, defaultStatus, emptyStatusColumns, isClosedStatus, isSimpleStatusSet, orderStatuses, schemaField, selectOptions, shownStatuses, statusChoices, statusColor, statusForType, statusLabel, visibleKanbanColumns } from "./task-statuses.ts";
 import { appLocale } from "./app-locale.ts";
 import { PluginI18nProvider, tr, useT, type Translate } from "./i18n.tsx";
 import { isObjectConflict, useWorkspaceRefresh } from "./workspace-refresh.ts";
@@ -374,11 +374,12 @@ export function dateLabel(value: string): string {
   return localDay || formatDate(value.slice(0, 10), locale) || value;
 }
 
-function ViewsTable({ objects, view, statusOptions, statusesByType, priorityOptions, onOpenObject, onUpdateProp, addRow, onPersistView }: {
+function ViewsTable({ objects, view, statusOptions, statusesByType, types, priorityOptions, onOpenObject, onUpdateProp, addRow, onPersistView }: {
   objects: PluginObject[];
   view: PluginViewDefinition;
   statusOptions: string[];
   statusesByType: Map<string, string[]>;
+  types: PluginType[];
   priorityOptions: string[];
   onOpenObject: (id: string) => void;
   onUpdateProp: (id: string, key: string, value: string) => void;
@@ -420,23 +421,32 @@ function ViewsTable({ objects, view, statusOptions, statusesByType, priorityOpti
   const columns = useMemo<ColumnDef<PluginObject>[]>(() => [
     { id: "title", header: t("Title"), accessorFn: (o) => o.title || "", size: view.columnWidths?.title ?? 220,
       cell: (ctx) => <button type="button" className="plugin-view-link" onClick={() => actions.current.onOpenObject(ctx.row.original.id)}>{ctx.getValue<string>() || t("Untitled")}</button> },
-    { id: "type", header: t("Type"), accessorFn: (o) => labelOf(o.type), size: view.columnWidths?.type ?? 110 },
+    { id: "type", header: t("Type"), accessorFn: (o) => t(labelOf(o.type)), size: view.columnWidths?.type ?? 110 },
     { id: "status", header: t("Status"), accessorFn: (o) => textProp(o, "status"), size: view.columnWidths?.status ?? 130,
       cell: (ctx) => {
         const { id, type } = ctx.row.original;
         const statuses = statusesByType.get(type);
         const current = ctx.getValue<string>();
         if (!statuses?.length) return statusLabel(current, t);
-        return <Select value={current} ariaLabel={t("Status")} placeholder={statusLabel(current, t) || t("No status")} onChange={(next) => actions.current.onUpdateProp(id, "status", next)} options={statuses.map((value) => ({ value, label: statusLabel(value, t) }))} />;
+        return <Select value={current} ariaLabel={t("Status")} placeholder={statusLabel(current, t) || t("No status")} onChange={(next) => actions.current.onUpdateProp(id, "status", next)} options={orderStatuses(statusChoices(statuses, current)).map((value) => ({ value, label: statusLabel(value, t) }))} />;
       } },
     { id: "priority", header: t("Priority"), accessorFn: (o) => textProp(o, "priority"), size: view.columnWidths?.priority ?? 120,
-      cell: (ctx) => <Select value={ctx.getValue<string>()} ariaLabel={t("Priority")} onChange={(next) => actions.current.onUpdateProp(ctx.row.original.id, "priority", next)} options={priorityOptions.map((v) => ({ value: v, label: t(labelOf(v)) }))} /> },
+      cell: (ctx) => {
+        const { id, type } = ctx.row.original;
+        const options = selectOptions(types, type, "priority");
+        const current = ctx.getValue<string>();
+        return options.length > 0
+          ? <Select value={current} ariaLabel={t("Priority")} onChange={(next) => actions.current.onUpdateProp(id, "priority", next)} options={options.map((v) => ({ value: v, label: t(labelOf(v)) }))} />
+          : current && t(labelOf(current));
+      } },
     { id: "due", header: t("Due"), accessorFn: (o) => dateOf(o).slice(0, 10), size: view.columnWidths?.due ?? 140,
       sortingFn: (a, b, id) => { const x = String(a.getValue(id) ?? ""); const y = String(b.getValue(id) ?? ""); return !x && !y ? 0 : !x ? 1 : !y ? -1 : x.localeCompare(y); },
       filterFn: (row, id, value) => dateLabel(String(row.getValue(id) ?? "")).toLowerCase().includes(String(value).toLowerCase()),
-      cell: (ctx) => <DatePicker value={ctx.getValue<string>()} ariaLabel={t("Due")} onChange={(next) => actions.current.onUpdateProp(ctx.row.original.id, "due", next)} /> },
+      cell: (ctx) => schemaField(types, ctx.row.original.type, "due")
+        ? <DatePicker value={ctx.getValue<string>()} ariaLabel={t("Due")} onChange={(next) => actions.current.onUpdateProp(ctx.row.original.id, "due", next)} />
+        : ctx.getValue<string>() && dateLabel(ctx.getValue<string>()) },
     { id: "tags", header: t("Tags"), accessorFn: (o) => tagsOf(o).join(", "), size: view.columnWidths?.tags ?? 160 },
-  ], [statusesByType, priorityOptions, view.columnWidths, t]);
+  ], [statusesByType, types, view.columnWidths, t]);
 
   const table = useReactTable({
     data: objects,
@@ -595,13 +605,7 @@ function groupByStatus(objects: PluginObject[], statusOptions: string[], everySt
   const schemaCols = everyStatus ? statusOptions : statusOptions.filter((status) => seen.has(status.toLowerCase()));
   const extraCols = [...seen.values()].filter((label) => !schemaByLower.has(label.toLowerCase()));
   const hasUnstatused = objects.some((object) => !textProp(object, "status").trim());
-  const columns = [...schemaCols, ...extraCols];
-  if (everyStatus) {
-    // Imported review states may be outside the built-in task schema.
-    const review = columns.findIndex((status) => /^(?:in[ -])?review$/iu.test(status));
-    const done = columns.findIndex((status) => status.toLowerCase() === "done");
-    if (done >= 0 && review > done) columns.splice(done, 0, ...columns.splice(review, 1));
-  }
+  const columns = orderStatuses([...schemaCols, ...extraCols]);
   if (hasUnstatused) columns.push("__none__");
   const grouped = new Map(columns.map((column) => [column, [] as PluginObject[]]));
   objects.forEach((object) => { grouped.get(colFor(textProp(object, "status")))?.push(object); });
@@ -616,7 +620,7 @@ const hasPriority = (value: string) => Boolean(value) && value.toLowerCase() !==
 function StatusDot({ value }: { value: string }) {
   const t = useT();
   if (!value) return null;
-  return <span className="plugin-view-status"><span className="plugin-view-status-dot" style={{ background: tagColor(value) }} aria-hidden="true" />{statusLabel(value, t)}</span>;
+  return <span className="plugin-view-status"><span className="plugin-view-status-dot" style={{ background: statusColor(value) ?? tagColor(value) }} aria-hidden="true" />{statusLabel(value, t)}</span>;
 }
 
 function MetaRow({ object }: { object: PluginObject }) {
@@ -724,22 +728,22 @@ export function ViewContent({
       {Boolean(statusesByType.get(menuObject.type)?.length) && <div className="plugin-view-submenu" onMouseEnter={() => setCardSub("status")}>
         <button type="button" className="plugin-view-submenu-trigger" aria-haspopup="true" aria-expanded={cardSub === "status"} onClick={() => setCardSub("status")}>{t("Status")}<span aria-hidden="true">›</span></button>
         {cardSub === "status" && <div className="plugin-view-submenu-panel" role="menu">
-          {statusesByType.get(menuObject.type)?.map((value) => <button type="button" role="menuitemradio" aria-checked={value.toLowerCase() === textProp(menuObject, "status").toLowerCase()} key={`s-${value}`} onClick={() => { onUpdateProp(menuObject.id, "status", value); closeCardMenu(); }}>{statusLabel(value, t)}</button>)}
+          {orderStatuses(statusChoices(statusesByType.get(menuObject.type) ?? [], textProp(menuObject, "status"))).map((value) => <button type="button" role="menuitemradio" aria-checked={value.toLowerCase() === textProp(menuObject, "status").toLowerCase()} key={`s-${value}`} onClick={() => { onUpdateProp(menuObject.id, "status", value); closeCardMenu(); }}>{statusLabel(value, t)}</button>)}
         </div>}
       </div>}
-      <div className="plugin-view-submenu" onMouseEnter={() => setCardSub("priority")}>
+      {schemaField(types, menuObject.type, "priority") && <div className="plugin-view-submenu" onMouseEnter={() => setCardSub("priority")}>
         <button type="button" className="plugin-view-submenu-trigger" aria-haspopup="true" aria-expanded={cardSub === "priority"} onClick={() => setCardSub("priority")}>{t("Priority")}<span aria-hidden="true">›</span></button>
         {cardSub === "priority" && <div className="plugin-view-submenu-panel" role="menu">
-          {priorityOptions.map((value) => <button type="button" role="menuitemradio" aria-checked={value.toLowerCase() === textProp(menuObject, "priority").toLowerCase()} key={`p-${value}`} onClick={() => { onUpdateProp(menuObject.id, "priority", value); closeCardMenu(); }}>{t(labelOf(value))}</button>)}
+          {selectOptions(types, menuObject.type, "priority").map((value) => <button type="button" role="menuitemradio" aria-checked={value.toLowerCase() === textProp(menuObject, "priority").toLowerCase()} key={`p-${value}`} onClick={() => { onUpdateProp(menuObject.id, "priority", value); closeCardMenu(); }}>{t(labelOf(value))}</button>)}
         </div>}
-      </div>
-      <div className="plugin-view-submenu" onMouseEnter={() => setCardSub("due")}>
+      </div>}
+      {schemaField(types, menuObject.type, "due") && <div className="plugin-view-submenu" onMouseEnter={() => setCardSub("due")}>
         <button type="button" className="plugin-view-submenu-trigger" aria-haspopup="true" aria-expanded={cardSub === "due"} onClick={() => setCardSub("due")}>{t("Due date")}<span aria-hidden="true">›</span></button>
         {cardSub === "due" && <div className="plugin-view-submenu-panel plugin-view-due-panel" role="menu">
           <DatePicker value={textProp(menuObject, "due").slice(0, 10)} ariaLabel={t("Due date")} onChange={(next) => { onUpdateProp(menuObject.id, "due", next); closeCardMenu(); }} />
           {textProp(menuObject, "due") && <button type="button" onClick={() => { onUpdateProp(menuObject.id, "due", ""); closeCardMenu(); }}>{t("No due date")}</button>}
         </div>}
-      </div>
+      </div>}
       {onTrash && <button type="button" role="menuitem" className="is-danger" onMouseEnter={() => setCardSub(null)} onClick={() => { onTrash(menuObject.id); closeCardMenu(); }}>{t("Move to trash")}</button>}
     </div>
   </>;
@@ -892,7 +896,7 @@ export function ViewContent({
 
   if (layout === "table") {
     if (!view || !onPersistView) return null;
-    return <ViewsTable objects={objects} view={view} statusOptions={statusOptions} statusesByType={statusesByType} priorityOptions={priorityOptions} onOpenObject={onOpenObject} onUpdateProp={onUpdateProp} addRow={addRow} onPersistView={onPersistView} />;
+    return <ViewsTable objects={objects} view={view} statusOptions={statusOptions} statusesByType={statusesByType} types={types} priorityOptions={priorityOptions} onOpenObject={onOpenObject} onUpdateProp={onUpdateProp} addRow={addRow} onPersistView={onPersistView} />;
   }
 
   if (layout === "kanban") {
@@ -991,7 +995,7 @@ export function ViewContent({
             onDoubleClick={(event) => { if ((event.target as HTMLElement).closest(".plugin-view-cal-chip, .plugin-view-cal-more, input")) return; if (onQuickCreate) setCalAdding(cell.iso); else onCreate(undefined, cell.iso); }}>
             <span className="plugin-view-cal-daynum">{cell.iso === today ? <span className="plugin-view-cal-today">{Number(cell.iso.slice(8, 10))}</span> : Number(cell.iso.slice(8, 10))}</span>
             {shown.map((object) => <button type="button" key={object.id} className={`plugin-view-cal-chip${object.id === dragId ? " is-dragging" : ""}`}
-              style={{ borderInlineStartColor: tagColor(textProp(object, "status") || object.type) }}
+              style={{ borderInlineStartColor: statusColor(textProp(object, "status")) ?? tagColor(textProp(object, "status") || object.type) }}
               onPointerDown={(event) => { if (event.button !== 0) return; dragArm.current = { id: object.id, x: event.clientX, y: event.clientY }; didDrag.current = false; }}
               onClick={() => { if (didDrag.current) { didDrag.current = false; return; } onOpenObject(object.id); }}>{object.title || t("Untitled")}</button>)}
             {calAdding === cell.iso && <input className="plugin-view-cal-new" autoFocus placeholder={t("New task…")} aria-label={t("New task on {date}", { date: dateLabel(cell.iso) })}
@@ -1059,7 +1063,7 @@ export function ViewContent({
         </div>
         {excerptOf(object) && <small className="plugin-view-excerpt">{excerptOf(object)}</small>}
       </div>
-      {status ? <span className="plugin-view-list-status-pill" style={{ background: `color-mix(in srgb, ${tagColor(status)} 16%, transparent)` }}><span className="plugin-view-status-dot" style={{ background: tagColor(status) }} aria-hidden="true" />{statusLabel(status, t)}</span> : <span />}
+      {status ? <span className="plugin-view-list-status-pill" style={{ background: `color-mix(in srgb, ${statusColor(status) ?? tagColor(status)} 16%, transparent)` }}><StatusDot value={status} /></span> : <span />}
       {hasPriority(priority) ? <span className="plugin-view-list-priority"><PriorityIcon value={priority} />{t(labelOf(priority))}</span> : <span />}
       <span className="plugin-view-list-due">{due ? dateLabel(due) : ""}</span>
       <button type="button" className="plugin-view-list-row-menu" aria-label={t("Row actions")} onClick={(event) => { event.stopPropagation(); openCardMenu(object.id, event.clientX, event.clientY); }}>
@@ -1231,11 +1235,12 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
   useWorkspaceRefresh(context.events, container && active ? JSON.stringify([container.id, active]) : undefined,
     async (signal) => { await refreshRecords(active, dataSources, container?.id, signal); });
 
-  async function reportEditError(value: unknown) {
+  async function reportEditError(value: unknown, fallback?: string) {
     if (isObjectConflict(value)) {
       if (await refreshRecords()) setError(t("This item was changed elsewhere. The view has been refreshed. Try again."));
+      else if (fallback) setError(fallback);
     } else {
-      setError(value instanceof Error ? value.message : String(value));
+      setError(fallback ?? (value instanceof Error ? value.message : String(value)));
     }
   }
 
@@ -1321,18 +1326,20 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
 
   async function setStatusSet(simple: boolean) {
     if (!container) return;
+    setError("");
     try {
       const current = await context.data.objects.get(container.id) ?? container;
       const updated = await context.data.objects.update(current.id, { props: JSON.stringify({ ...propsOf(current), statusSet: simple ? "simple" : "all" }) }, current.updated_at);
       setContainer(updated);
       host?.notifyChanged();
     } catch (value) {
-      setError(value instanceof Error ? value.message : String(value));
+      await reportEditError(value, t("Could not change which statuses are shown. Try again."));
     }
   }
 
   async function quickCreate(title: string, fields: Record<string, string>) {
     if (!container) return;
+    setError("");
     const type = defaultType;
     try {
       const requestedStatus = fields.status ?? queryDefaults.status;
@@ -1342,7 +1349,7 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
       await refreshRecords();
       host?.notifyChanged();
     } catch (value) {
-      setError(value instanceof Error ? value.message : String(value));
+      await reportEditError(value, t("Could not create the item. Try again."));
     }
   }
 
@@ -1360,13 +1367,14 @@ function ViewsPluginViewInner({ context: rawContext, host, initialContainerId }:
   }
 
   async function trashRecord(id: string) {
+    setError("");
     try {
       await context.data.objects.trash(id);
       setObjects((current) => current.filter((candidate) => candidate.id !== id));
       context.ui.notice(t("Moved to trash. Restore it from Settings → Recovery."));
       host?.notifyChanged();
     } catch (value) {
-      setError(value instanceof Error ? value.message : String(value));
+      await reportEditError(value, t("Could not move the item to Trash. Try again."));
     }
   }
 

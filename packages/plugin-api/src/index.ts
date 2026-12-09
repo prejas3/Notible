@@ -4,7 +4,7 @@
  * without depending on Core internals.
  */
 
-export const EXTENSION_API_VERSION = "1.29";
+export const EXTENSION_API_VERSION = "1.30";
 
 /**
  * Can a plugin declaring `declared` run on a host offering `host`?
@@ -610,6 +610,12 @@ export interface UiApi {
    * Resolves once the object is showing; a missing id is a no-op.
    */
   openObject(id: string): Promise<void>;
+  /**
+   * Open an absolute HTTP, HTTPS or mailto URL in the system handler.
+   * Added in API 1.30. Requires workspace.ui and a user gesture in this plugin.
+   * Rejects unsupported URLs and never navigates the Notible window.
+   */
+  openExternalUrl(url: string): Promise<void>;
   /**
    * Bring the shell to one of *this plugin's* registered views — the same
    * screen the user reaches by clicking its nav entry. Added in API 1.8.

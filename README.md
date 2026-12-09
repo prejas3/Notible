@@ -16,7 +16,7 @@
 - **Offline and private by default.** Everything works without a network connection or an account. Sign-in is only needed for optional extras such as syncing between computers through your own Google Drive.
 - **Starts as a notes app, grows when you need it.** A calm Markdown editor with `[[wiki links]]` and backlinks; turn on projects, tasks, boards, tables, a timeline, a calendar, automations or budgets only when you want them.
 - **Free and open source.** MIT licence, no paid tiers.
-- **Works with AI assistants on your terms.** A bundled MCP server lets tools such as Claude Code or Codex read and edit your notes; anything marked **Protect from AI** stays read-only.
+- **Works with AI assistants on your terms.** A bundled MCP server lets tools such as Claude Code, Codex, Claude Desktop, Cursor or VS Code read your notes and propose edits you approve; Settings → MCP server sets each client up in one click, and anything marked **Protect from AI** stays read-only.
 - **Extensible.** Built-in features are plugins on the same public API third-party authors use; themes and language packs install from the app.
 
 ### How it compares
@@ -30,7 +30,17 @@
 | Storage | Local SQLite database | Notion's cloud | Plain `.md` files in a folder |
 | Platforms | Windows | Web, desktop, mobile | Desktop and mobile |
 
-Honest limits: Notible runs on Windows only for now (no macOS, Linux, mobile or web), it is pre-1.0, and it is built by one person. Notes are stored in a database rather than as loose Markdown files; you can open `.md` files from Explorer and export notes and projects.
+Honest limits: Notible runs on Windows only for now (no macOS, Linux, mobile or web), and it is built by one person. Notes are stored in a database rather than as loose Markdown files; you can open `.md` files from Explorer and export notes and projects.
+
+## What 1.0 means
+
+Notible 1.0 is the first stable release:
+
+- **Your notes are safe across updates.** Opening, renaming or editing a note never rewrites the parts you did not touch, whether the note came from an older version, from a Markdown file opened in Explorer, or from an AI assistant's edit. Backups, version history and the trash keep the rest recoverable.
+- **The plugin API is stable across 1.x.** Plugins written for API 1.x keep loading in every 1.x release; new capabilities only add to it.
+- **The editor is covered by tests.** An automated suite drives the real app through more than sixty editor scenarios (headings, lists, links, images, paste, undo), and every editor fix adds a case to it.
+
+See [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) for what changed in each version.
 
 ## Screenshots
 
@@ -50,7 +60,7 @@ Notible ships as Windows x64 NSIS (`.exe`) and MSI installers (about 34 MB and 5
 
 Notible is useful before any optional domain plugin is loaded. Core provides:
 
-- a Markdown editor with headings, lists, task checkboxes, quotes, tables, code blocks with formatting tools and automatic language detection, images, a `/` insert menu, paste that keeps Markdown and code structure, and print / save as PDF;
+- a Markdown editor with six heading levels, lists, task checkboxes, quotes, tables, code blocks with formatting tools and automatic language detection, resizable images with alternative text, links, footnotes, a `/` insert menu, Markdown shortcuts as you type, paste that keeps Markdown and code structure, and print / save as PDF;
 - opening `.md` files straight from Windows Explorer (**Open with → Notible** imports the file as a note and leaves the file unchanged);
 - `[[wiki links]]` between notes, with backlinks and word count below each note;
 - a nested tree of workspaces, folders, projects, and notes with drag-to-reorder, recently opened notes, and back navigation (Alt+Left);
@@ -61,7 +71,27 @@ Notible is useful before any optional domain plugin is loaded. Core provides:
 - the extension host: manifests, permissions, loading, lifecycle, and registered commands, views, settings, editor extensions, and UI slots;
 - single note / project export and import, also in the minimal Core-only build.
 
-See the [Core/plugin boundary](docs/CORE_PLUGIN_BOUNDARY.md) and completed [migration matrix](docs/CORE_PLUGIN_MIGRATION_MATRIX.md).
+See the [Core/plugin boundary](docs/CORE_PLUGIN_BOUNDARY.md).
+
+### Editor shortcuts
+
+| Type or press | You get |
+| --- | --- |
+| `#` to `######`, then Space | Heading 1 to 6 |
+| `-` or `*`, then Space / `1.`, then Space | Bullet / numbered list |
+| `[ ]` or `- [ ]`, then Space | Task checkbox |
+| `>`, then Space | Quote |
+| `---`, then Enter | Divider |
+| ` ```js `, then Enter | Code block in that language |
+| `**bold**`, `*italic*`, `__underline__`, `~~strike~~`, `==highlight==`, `` `code` `` | The mark, applied as you type the closing characters |
+| `Ctrl+B` / `Ctrl+I` / `Ctrl+U` / `Ctrl+E` | Bold / italic / underline / inline code |
+| `[[` | Link to another note |
+| A web address, then Space or Enter | A link |
+| `/` at the start of a line or after a space | Insert menu: headings, lists, table, code, **Link**, image and more |
+| `Ctrl+Alt+F` | Footnote |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo, per note |
+
+A slash inside a word (`abc/`, `and/or`) stays literal, and underscores in names such as `file_name` never turn into italics. Press `F1` in the app for the full guide.
 
 ### Built-in plugins
 

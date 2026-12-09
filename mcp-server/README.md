@@ -21,10 +21,35 @@ client configuration:
 ```
 
 The optional `NOTIBLE_DB_PATH` environment variable points to a different database.
-Notible shows a ready-made configuration for Claude Code, Codex and other
-clients in Settings → MCP server → Connection.
+Notible shows a ready-made configuration for Claude Code, Codex, Claude
+Desktop, Cursor, VS Code, Windsurf, LM Studio, Combwork and other clients in
+Settings → MCP server → Connection. For the clients with a configuration file
+(all but Claude Code and Codex) an "Add to …" button shows the change, asks
+once more, backs the file up and sets only its `notible` entry; for Combwork
+it writes `<workspace>\.combwork\mcp\notible.json`. Cursor and VS Code also
+get their own install links.
 
-## Settings (version 1.4.0)
+## Protocol, annotations and instructions (version 1.5.0)
+
+The server uses `@modelcontextprotocol/sdk` 1.32 over stdio and answers the
+current MCP protocol revision (2025-11-25), with the older revisions still
+accepted. On `initialize` it sends short `instructions`: the propose → apply
+flow, the `CREATE` confirmation, the app-drained write queue, Protect from AI,
+hidden finance, and that Settings → MCP server decides what it may do.
+
+Every tool has a `title` and annotations (`openWorldHint: false` for all):
+
+- `readOnlyHint: true`: the reads, `propose_object_update` (it writes
+  nothing), `get_write_status`, `preview_trash_notes` and
+  `get_trash_request_status`;
+- `readOnlyHint: false, destructiveHint: false`: `apply_object_update`,
+  `create_object`, `undo_mcp_update` and `request_trash_notes` (the user
+  still approves each note in the app).
+
+Annotations are hints for clients; the rules below are enforced by the server
+and the app whatever a client does with them.
+
+## Settings
 
 What an AI may do beyond reading is set in Notible, Settings → MCP server,
 and stored in the app's `mcp_settings` table on this device only (not synced).
@@ -33,7 +58,7 @@ accepts changes only from its separate MCP settings window, which plugins
 cannot reach.
 
 - **Allow edits** (on by default, as before 1.3.0): `apply_object_update`,
-  `create_object` and `undo_mcp_update`. Turned off, those calls are refused
+  `create_object`, `undo_mcp_update` and `append_to_note`. Turned off, those calls are refused
   at once, and the tools are no longer listed after the client restarts.
   `propose_object_update` always works because it writes nothing.
 - **Include finance data** (off by default): `financial_entry`, `time_entry`
@@ -43,7 +68,7 @@ Environment variables can only narrow these: `NOTIBLE_MCP_APPROVAL_MODE=propose-
 turns edits off (the in-app AI always sets it) and `NOTIBLE_INCLUDE_FINANCE=0`
 hides finance. `NOTIBLE_INCLUDE_FINANCE=1` no longer turns finance on; use the switch.
 
-## What the server hides and refuses (1.4.0)
+## What the server hides and refuses (since 1.4.0)
 
 One readability rule backs `get_note`, `list_changes`, the cleanup preview,
 paths, edits and parents:
@@ -77,6 +102,18 @@ In Hive the server is defined in `../.hive/mcp/notible.json` (using the bundled
 
 Read: `search_notes`, `list_notes`, `get_note`, `list_types`, `list_changes`.
 
+`get_note(id, format)` takes an optional `format` (since 1.5.0):
+
+- `markdown` (default): the content as Markdown in `text`, exactly as before;
+- `plain`: `text` without markup: no heading, list or quote markers,
+  emphasis or code fences; links as `text (url)`, images as their alt text,
+  tables as tab-separated rows, task items as `[ ]` / `[x]`, code as it is;
+- `json`: the stored TipTap document in `content` (`contentType: "tiptap"`),
+  or the stored string of an old plain-text body (`contentType: "text"`).
+
+Every format hides the same things: trashed, archived and (with finance off)
+finance items, their relations, and budget settings.
+
 Notible 0.99 applies writes through its backend while running, including in
 the tray. The backend handles history, recurring work, and automation events.
 On an installation that has run a queue-capable version, closing the app
@@ -87,6 +124,13 @@ look in the MCP log for queued failures. Older installations continue to
 apply writes directly. Reads and update previews work in either case.
 
 - `propose_object_update` prepares a `before/after` preview without writing;
+- `append_to_note(id, markdown)` (since 1.5.0) prepares the same kind of
+  proposal for a note: its body plus one blank line and the new Markdown, so
+  the body is not sent back. Everything already stored stays byte for byte;
+  only the new paragraphs are added, in the app's format. It writes nothing;
+  apply it with `apply_object_update` (lock, queue and undo as for any edit).
+  Notes only; refused for protected, trashed, archived and finance items, and
+  when edits are off;
 - `apply_object_update` applies an unexpired proposal and returns a `historyId`;
 - `undo_mcp_update` restores the previous version, as long as the object has not changed since;
 - `create_object` creates a task, issue or note after the `CREATE` confirmation,
@@ -122,4 +166,6 @@ overwrite a newer change made in the app.
 
 ## Tests
 
-Run `npm test` in the `mcp-server` folder.
+Run `npm test` in the `mcp-server` folder. It also starts `index.js` over
+stdio and checks the protocol version, the instructions and every tool's
+title and annotations, with edits on and off.

@@ -1,8 +1,7 @@
 # UI baseline — mandatory values
 
 The rules every Core and plugin-surface screen follows so the UI stays one
-system instead of drifting screen by screen. Introduced with Feedback
-27.08.26 #1 (spec: `2026-08-27-ui-baseline-controls-design.md` (dokument wewnętrzny, nieopublikowany)).
+system instead of drifting screen by screen. Introduced on 2026-08-27.
 
 ## Tokens
 

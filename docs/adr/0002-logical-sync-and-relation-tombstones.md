@@ -1,31 +1,31 @@
-# ADR-0002: Synchronizacja logiczna i tombstony relacji
+# ADR-0002: Logical sync and relation tombstones
 
 Status: **Proposed**  
-Data: 2026-08-07
+Date: 2026-08-07
 
-## Kontekst
+## Context
 
-Obecny sync przesyła obiekty, relacje i tombstony obiektów. Obiekty mogą być
-scalane przez `updated_at`, lecz usunięcie relacji nie jest osobną operacją,
-która może być później odtworzona na innym urządzeniu.
+Sync currently sends objects, relations and object tombstones. Objects can be
+merged by `updated_at`, but deleting a relation is not a separate operation
+that can later be replayed on another device.
 
-## Decyzja
+## Decision
 
-Synchronizacja działa na logicznych zmianach, nie na pliku SQLite. Relacje mają
-własne operacje `relation.created` i `relation.deleted`, własne identyfikatory
-operacji oraz mechanizm retencji tombstonów.
+Sync works on logical changes, not on the SQLite file. Relations have their
+own `relation.created` and `relation.deleted` operations, their own operation
+ids and a tombstone retention mechanism.
 
-Każda operacja ma być idempotentna i możliwa do ponownego dostarczenia. Outbox
-lokalny zachowuje operacje do czasu potwierdzenia przez serwer.
+Every operation must be idempotent and safe to deliver again. The local
+outbox keeps operations until the server confirms them.
 
-## Pierwszy model konfliktów
+## First conflict model
 
-Zostaje deterministyczny LWW dla całego obiektu, ale z jawną wersją, źródłem,
-identyfikatorem operacji i raportem konfliktu. Merge per-field jest osobną
-decyzją po testach rzeczywistych scenariuszy.
+Deterministic last-writer-wins for the whole object stays, but with an
+explicit version, source, operation id and a conflict report. Per-field merge
+is a separate decision after testing real scenarios.
 
-## Warunek akceptacji
+## Acceptance condition
 
-Testy obejmują offline, retry, duplicate delivery, zmianę kolejności, usunięcie
-obiektu, usunięcie relacji i ponowne utworzenie relacji. Żaden z tych scenariuszy
-nie może odtworzyć usuniętej relacji bez nowej, jawnej operacji użytkownika.
+Tests cover offline work, retries, duplicate delivery, reordering, object
+deletion, relation deletion and relation re-creation. None of these scenarios
+may bring back a deleted relation without a new, explicit user action.

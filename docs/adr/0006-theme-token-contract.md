@@ -1,25 +1,26 @@
-# ADR-0006: jeden kontrakt tokenów wyglądu
+# ADR-0006: One appearance token contract
 
 - Status: accepted for local implementation
 - Date: 2026-08-07
-- Scope: Core and theme/plugin boundary
+- Scope: Core and the theme/plugin boundary
 
 ## Decision
 
-Notible ma jeden semantyczny kontrakt tokenów CSS. Nazwy `--bg`, `--text`,
-`--accent`, `--surface-*`, `--border-*`, `--radius-*` i tokeny gęstości są
-kanoniczne dla Core. Starsza warstwa `--archive-*` pozostaje aliasem
-kompatybilności, ustawianym przez `applyTheme()`, a nie drugą niezależną paletą.
+Notible has one semantic contract of CSS tokens. The names `--bg`, `--text`,
+`--accent`, `--surface-*`, `--border-*`, `--radius-*` and the density tokens
+are canonical for Core. The older `--archive-*` layer stays as a
+compatibility alias set by `applyTheme()`, not as a second, independent
+palette.
 
-Theme/plugin może zmienić tokeny i dołączać własne style przez stabilny kontrakt;
-nie powinien opierać się na przypadkowej hierarchii DOM ani nadpisywać klas
-przypadkowymi selektorami. Migracja plików CSS może być stopniowa, ale każda
-nowa reguła powinna używać tokenów semantycznych.
+A theme or plugin may change tokens and add its own styles through the stable
+contract; it should not rely on an incidental DOM hierarchy or override
+classes with incidental selectors. CSS files can migrate gradually, but every
+new rule should use the semantic tokens.
 
 ## Consequences
 
-- zmiana motywu nie wymaga synchronizowania dwóch źródeł kolorów;
-- istniejące komponenty archiwum zachowują kompatybilność podczas migracji;
-- test statyczny pilnuje, że aliasy pozostają związane z Core;
-- pełne rozdzielenie CSS na Core i theme/plugin nadal wymaga migracji reguł,
-  lecz nie wymaga zmiany kontraktu komponentów przy każdym kroku.
+- changing the theme does not require keeping two colour sources in sync;
+- existing components stay compatible during the migration;
+- a static test checks that the aliases stay bound to Core;
+- fully splitting the CSS into Core and theme/plugin parts still requires
+  migrating rules, but not changing the component contract at each step.

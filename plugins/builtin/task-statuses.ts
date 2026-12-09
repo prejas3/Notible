@@ -21,6 +21,25 @@ export function isClosedStatus(status: unknown): boolean {
   return typeof status === "string" && CLOSED_STATUSES.has(status.trim().toLowerCase());
 }
 
+export function statusColor(status: string): string | undefined {
+  const key = status.trim().toLowerCase().replaceAll(/[ _]+/g, "-");
+  if (isClosedStatus(key)) return "var(--notible-color-green)";
+  if (/^(?:review|in-review)$/u.test(key)) return "var(--notible-color-violet)";
+  if (/^(?:in-progress|doing)$/u.test(key)) return "var(--notible-color-blue)";
+  if (/^(?:blocked|waiting)$/u.test(key)) return "var(--notible-danger)";
+  if (/^(?:todo|to-do)$/u.test(key)) return "var(--notible-muted)";
+  return undefined;
+}
+
+export function orderStatuses(statuses: string[]): string[] {
+  const columns = [...statuses];
+  const closed = columns.findIndex(isClosedStatus);
+  if (closed < 0) return columns;
+  const reviews = columns.filter((status, index) => index > closed && /^(?:in[ _-])?review$/iu.test(status));
+  if (!reviews.length) return columns;
+  return [...columns.slice(0, closed), ...reviews, ...columns.slice(closed).filter((status) => !reviews.includes(status))];
+}
+
 export function schemaField(types: PluginType[], typeName: string, field: string): { options?: unknown } | undefined {
   const type = types.find((candidate) => candidate.name === typeName);
   if (!type) return undefined;
@@ -61,10 +80,10 @@ export function shownStatuses(all: string[], containerProps: Record<string, unkn
 }
 
 export function boardStatusesForTypes(types: PluginType[], itemTypes: string[], containerProps: Record<string, unknown>, primary: string[]): string[] {
-  return [...new Set([
+  return orderStatuses([...new Set([
     ...primary,
     ...[...new Set(itemTypes)].flatMap((type) => shownStatuses(selectOptions(types, type, "status"), containerProps, type)),
-  ])];
+  ])]);
 }
 
 /** A status list for a picker: the shown ones, plus the record's own value if it is outside them. */
@@ -77,6 +96,8 @@ export function statusLabel(value: string, t: (key: string) => string): string {
   switch (value.toLowerCase()) {
     case "open": return t("Open (status)").replace(/ \(status\)$/, "");
     case "todo": return t("To do");
+    case "in-progress": return t("In progress");
+    case "blocked": return t("Blocked");
     case "review": return t("In review");
     default: {
       const words = value.replaceAll(/[-_]/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");

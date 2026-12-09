@@ -33,3 +33,13 @@
 .core-mcp-abilities .core-collection-row > div { display: grid; gap: 2px; }
 .core-mcp-abilities .core-collection-meta { opacity: 1; white-space: normal; line-height: 1.45; }
 .core-mcp-abilities .core-setting-value { flex: none; padding-top: 2px; }
+
+/* MCP-CLIENT-SETUP (NO-189): "Add to <client>" and the change it shows first. */
+.core-mcp-install { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.core-mcp-preview { display: grid; gap: 6px; margin-top: 12px; padding: 14px 16px; border: 1px solid var(--core-line); border-radius: 10px; }
+.core-mcp-preview > strong { color: var(--core-text); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.core-mcp-preview > small { color: var(--core-muted); font-size: 12px; }
+.core-mcp-preview .core-mcp-preview-label { margin-top: 4px; color: var(--core-faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+.core-mcp-preview .core-mcp-snippet { max-block-size: 240px; margin-top: 0; overflow-y: auto; }
+.core-mcp-preview-error { margin: 0; color: var(--core-danger); font-size: 13px; overflow-wrap: anywhere; }
+.core-mcp-preview footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 6px; }

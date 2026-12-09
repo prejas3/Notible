@@ -42,3 +42,19 @@ docs/PLAN_*
 docs/AUDYT_*
 docs/*HANDOFF*
 docs/graph-concepts.html
+# Internal or outdated docs kept locally, not published (NO-186)
+docs/AKTUALIZACJE.md
+docs/PODRECZNIK_UZYTKOWNIKA.md
+docs/PAKIET_DEMO.md
+docs/SCENARIUSZ_DEMO.md
+docs/ZRODLA_DANYCH_0.8.md
+docs/PAKIET_GANTT_NOTIBLE_1_0_BILINGUAL.md
+docs/graph-semantic-evaluation.md
+docs/CORE_PLUGIN_MIGRATION_MATRIX.md
+docs/LLM_PLUGIN_GUIDE.md
+docs/PLUGIN_API_DRAFT.md
+docs/scrollbar-variants.html
+docs/assets/user-guide/
+plugins/notible-plugin-devkit/
+scripts/create-user-guide-demo.mjs
+scripts/sync-notible-project-docs.mjs

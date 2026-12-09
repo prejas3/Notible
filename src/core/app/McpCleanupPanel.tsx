@@ -13,10 +13,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Bot, Copy } from "lucide-react";
+import { Bot } from "lucide-react";
 import type { PluginObject } from "../../../packages/plugin-api/src/index.ts";
 import { getMcpInfo, type McpInfo } from "../../lib/api.ts";
 import { CoreSwitch } from "./CoreSwitch.tsx";
+import { McpClientSetup } from "./McpClientSetup.tsx";
 import { textFromDocument } from "./coreDocument.ts";
 import { useCoreI18n } from "./core-i18n.ts";
 import "./mcp-cleanup.css";
@@ -28,20 +29,12 @@ interface ApplyOutcome { operation_id: string; trashed: number; undo_until: numb
 interface UndoOutcome { restored: string[]; skipped: string[] }
 interface McpSettings { allowEdits: boolean; includeFinance: boolean; heartbeatAt: number | null }
 type McpSettingKey = "allow_edits" | "include_finance";
-type ClientKind = "claude" | "codex" | "other";
 
 const HEARTBEAT_MS = 10_000;
 /** The panel fires this after any change, so the Settings count updates at once. */
 const CHANGED_EVENT = "notible:mcp-cleanup-changed";
 /** Same as CLEANUP_HEARTBEAT_STALE_MS in mcp-server/lib.js. */
 const HEARTBEAT_STALE_MS = 25_000;
-
-/** What to paste into each client. Codex TOML uses literal '...' strings, so Windows paths need no escaping. */
-function clientSnippet(kind: ClientKind, info: McpInfo): string {
-  if (kind === "claude") return `claude mcp add notible --scope user -e NOTIBLE_DB_PATH="${info.databasePath}" -- "${info.command}" "${info.serverScript}"`;
-  if (kind === "codex") return `[mcp_servers.notible]\ncommand = '${info.command}'\nargs = ['${info.serverScript}']\nenv = { NOTIBLE_DB_PATH = '${info.databasePath}' }`;
-  return info.clientConfig;
-}
 
 export const listCleanupRequests = () => invoke<ReviewRequest[]>("mcp_cleanup_list");
 export const listHeldIds = () => invoke<string[]>("mcp_cleanup_held");
@@ -101,7 +94,6 @@ export function McpCleanupPanel({ projects, flush, onTrashed, onError, onNotice 
   const [busy, setBusy] = useState(false);
   const [settings, setSettings] = useState<McpSettings | null>(null);
   const [info, setInfo] = useState<McpInfo | null>(null);
-  const [client, setClient] = useState<ClientKind>("claude");
 
   const problemText: Record<string, string> = {
     "no longer exists": t("No longer exists."),
@@ -152,14 +144,6 @@ export function McpCleanupPanel({ projects, flush, onTrashed, onError, onNotice 
     try { await invoke("mcp_cleanup_set_scope", { scopeId, enabled }); }
     catch (value) { if (!String(value).includes("Cancelled.")) onError(value); }
     await refresh();
-  }
-
-  async function copySnippet() {
-    if (!info) return;
-    try {
-      await navigator.clipboard.writeText(clientSnippet(client, info));
-      onNotice(t("Copied."));
-    } catch (value) { onError(value); }
   }
 
   function toggle(requestId: string, itemId: string, on: boolean) {
@@ -215,14 +199,7 @@ export function McpCleanupPanel({ projects, flush, onTrashed, onError, onNotice 
     <div className="core-settings-group-heading"><h3>{t("Connection")}</h3><p>{t("The AI assistant starts the server itself. Add this to its settings, then restart it.")}</p></div>
     <div className="core-setting-row"><div><label>{t("Notible is open for AI")}</label><small>{t("Cleanup requests need the app open. Queued edits apply the next time Notible opens.")}</small></div><span className="core-setting-value core-mcp-status">{appLive ? <><span className="core-mcp-dot is-live" aria-hidden="true" />{t("Running")}</> : <><span className="core-mcp-dot" aria-hidden="true" />{t("Not seen yet")}</>}</span></div>
     <div className="core-setting-row"><div><label>{t("Server")}</label><small className="core-mcp-path">{info?.serverScript ?? "…"}</small>{info && !info.bundled && <small>{t("This build has no bundled server.")}</small>}</div></div>
-    <div className="core-mcp-config">
-      <div className="core-mcp-tabs" role="tablist" aria-label={t("Client")}>
-        {([["claude", "Claude Code"], ["codex", "Codex"], ["other", t("Other clients")]] as const).map(([kind, name]) => <button key={kind} type="button" role="tab" aria-selected={client === kind} className={client === kind ? "is-active" : ""} onClick={() => setClient(kind)}>{name}</button>)}
-        <button type="button" className="core-secondary-action core-mcp-copy" onClick={() => void copySnippet()} disabled={!info}><Copy size={14} /> {t("Copy")}</button>
-      </div>
-      <pre className="core-mcp-snippet" role="tabpanel">{info ? clientSnippet(client, info) : "…"}</pre>
-      <small className="core-mcp-where">{client === "claude" ? t("Run this in a terminal.") : client === "codex" ? t("Add this to ~/.codex/config.toml.") : t("Add this to the client's MCP configuration.")}</small>
-    </div>
+    <McpClientSetup info={info} onError={onError} onNotice={(text) => onNotice(text)} />
 
     <div className="core-settings-group-heading"><h3>{t("What an AI may do")}</h3><p>{t("For every connected AI assistant. These settings are stored on this computer only and are not synced.")}</p></div>
     <div className="core-collection core-mcp-abilities">

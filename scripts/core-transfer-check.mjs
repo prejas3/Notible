@@ -63,6 +63,38 @@ assert.deepEqual(parseMarkdownTransfer("# Note\n\n- [ ] Keep this", "file"), {
   type: "note", title: "Note", body: "- [ ] Keep this", props: {},
 });
 assert.equal(parseMarkdownTransfer("---\nlayout: default\n---\n# External", "file").body, "---\nlayout: default\n---\n# External");
+const { documentFromText, parseFlatDocument, spliceFlatDocument } = await import("../src/core/app/coreDocument.ts");
+const legacyContent = documentFromText("\n## Zażółć\n\n- first\n- second\n\n");
+const legacyMarkdown = objectToMarkdown({ type: "note", title: "0.99 note", props: "{}", content: legacyContent });
+assert.equal(documentFromText(parseMarkdownTransfer(legacyMarkdown, "file").body), legacyContent);
+const explorerBody = "First paragraph.\n\n## Heading\n\n- first\n- second\n\n";
+const explorerContent = JSON.stringify({ content: explorerBody.split("\n").map((text) => text
+  ? { content: [{ text, type: "text" }], type: "paragraph" }
+  : { type: "paragraph" }), type: "doc" });
+assert.equal(objectToMarkdown({ type: "note", title: "Explorer", props: "{}", content: explorerContent }),
+  `# Explorer\n\n${explorerBody}`, "Explorer's flat JSON key order does not change Markdown spacing");
+const flatExplorer = parseFlatDocument(explorerContent);
+assert.ok(flatExplorer);
+assert.equal(spliceFlatDocument(flatExplorer, 4, 6, ["- first", "- second!"]),
+  explorerContent.replace("- second", "- second!"), "editing one line of a list retains the original JSON shape");
+assert.equal(parseFlatDocument(JSON.stringify({ type: "doc", content: [
+  { type: "paragraph", content: [{ type: "text", text: "two\nlines" }] },
+] })), undefined, "one stored node must represent at most one Markdown source line");
+const structuredContent = JSON.stringify({ type: "doc", content: [
+  { type: "paragraph", content: [{ type: "text", text: "First paragraph." }] },
+  { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Heading" }] },
+  { type: "paragraph", content: [{ type: "text", text: "Second paragraph." }] },
+] });
+assert.equal(objectToMarkdown({ type: "note", title: "Structured", props: "{}", content: structuredContent }),
+  "# Structured\n\nFirst paragraph.\n\n## Heading\n\nSecond paragraph.\n");
+const literalBody = "\u200b\u200b\\*\\*raw\\*\\*";
+const markerContent = documentFromText(literalBody);
+const markerExport = objectToMarkdown({ type: "note", title: "Literal", props: "{}", content: markerContent });
+assert.equal(markerExport, "# Literal\n\n\\*\\*raw\\*\\*");
+assert.equal(documentFromText(parseMarkdownTransfer(markerExport, "file").body, true), documentFromText(literalBody, true));
+const mixedLayout = JSON.parse(documentFromText(`${literalBody}\n\u200b`, true, markerContent));
+assert.equal(mixedLayout.content[0].content[0].text, literalBody);
+assert.deepEqual(mixedLayout.content[1], { type: "paragraph", attrs: { notibleLayout: "empty" } });
 const schema = JSON.stringify({ fields: { status: { options: ["merged"] }, priority: { options: ["high"] } } });
 assert.deepEqual(validateMarkdownWorkProps({ status: " MERGED ", priority: "unknown", due: "2026-12-05" }, schema), { status: "merged", due: "2026-12-05" });
 assert.deepEqual(validateMarkdownWorkProps({ status: "alien", priority: " HIGH " }, schema), { priority: "high" });
