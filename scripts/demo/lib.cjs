@@ -38,11 +38,13 @@ async function openObject(ctx, title) {
 async function enablePlugin(ctx, name) {
   await ctx.page.getByRole("button", { name: /Settings|Ustawienia/, exact: true }).last().click();
   await ctx.page.getByText(/Plugins|Wtyczki/).first().click();
+  const back = ctx.page.locator(".core-plugin-detail-back");
+  if (await back.isVisible()) await back.click();
   const filter = ctx.page.locator('.core-plugin-index-toolbar input[type="search"]');
   if (await filter.count()) await filter.fill(name);
   const row = ctx.page.locator(".core-plugin-index-row", { hasText: name }).first();
   await row.waitFor({ timeout: 8000 }).catch(async () => { throw new Error(`plugin row not found: ${name}; rows=${(await ctx.page.locator(".core-plugin-index-row").allInnerTexts()).join(" | ")}`); });
-  await row.click({ force: true });
+  await row.locator(".core-plugin-index-open").click();
   const toggle = ctx.page.locator(".core-plugins-detail-pane .core-switch").first();
   if (await toggle.count()) {
     const on = await toggle.locator('input[type="checkbox"]').isChecked();
@@ -53,6 +55,8 @@ async function enablePlugin(ctx, name) {
 async function enableAllBuiltinPlugins(ctx, manifests) {
   await ctx.page.getByRole("button", { name: /Settings|Ustawienia/, exact: true }).last().click();
   await ctx.page.getByText(/Plugins|Wtyczki/).first().click();
+  const back = ctx.page.locator(".core-plugin-detail-back");
+  if (await back.isVisible()) await back.click();
   const filter = ctx.page.locator('.core-plugin-index-toolbar input[type="search"]');
   if (await filter.count()) await filter.fill("");
   const rows = ctx.page.locator(".core-plugin-index-row").filter({ has: ctx.page.locator(".core-plugin-index-meta", { hasText: /Built in|Wbudowan/i }) });

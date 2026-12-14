@@ -1,3 +1,4 @@
+import { useActionMenu } from "../../src/core/ui/index.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { BookCopy, BookMarked, ChevronRight, Flame, GripVertical, PenLine } from "lucide-react";
@@ -205,11 +206,13 @@ export default function TypewriterSurface({ context: rawContext, initialContaine
   useEffect(() => {
     const close = () => setMenu(null);
     if (menu) {
-      window.addEventListener("click", close);
       window.addEventListener("resize", close);
-      return () => { window.removeEventListener("click", close); window.removeEventListener("resize", close); };
+      return () => { window.removeEventListener("resize", close); };
     }
   }, [menu]);
+
+  const menuRef = useRef<HTMLDivElement>(null);
+  useActionMenu(menu, menuRef, () => setMenu(null));
 
   const outline = useMemo(
     () => (manuscriptId ? buildOutline(manuscriptId, rows) : []),
@@ -976,7 +979,7 @@ export default function TypewriterSurface({ context: rawContext, initialContaine
           data-tw-id={object.id}
           data-tw-kind={object.type === TYPE.part ? "part" : object.type === TYPE.chapter ? "chapter" : "scene"}
           style={{ paddingLeft: `${depth * 18}px` }}
-          onContextMenu={(event) => openMenu(event, object.id)}
+          onContextMenu={(event) => { event.currentTarget.querySelector<HTMLButtonElement>(".tw-row-title")?.focus(); openMenu(event, object.id); }}
         >
           <span
             className="tw-row-drag"
@@ -1223,7 +1226,7 @@ export default function TypewriterSurface({ context: rawContext, initialContaine
       </div>
 
       {menu && menuRow && (
-        <div className="tw-menu" style={{ top: menu.y, left: menu.x }} onClick={(event) => event.stopPropagation()}>
+        <div role="menu" ref={menuRef} className="tw-menu" style={{ top: menu.y, left: menu.x }} onClick={(event) => event.stopPropagation()}>
           <button type="button" onClick={() => { void context.ui.openObject(menu.id); setMenu(null); }}>{t("Open")}</button>
           {menuRow.type !== TYPE.scene && (
             <button type="button" onClick={() => { void addChild(menu.id, menuRow.type === TYPE.part ? TYPE.chapter : TYPE.scene, menuRow.type === TYPE.part ? "New chapter" : "New scene"); setMenu(null); }}>

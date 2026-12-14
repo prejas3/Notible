@@ -2,7 +2,7 @@ import type { PluginContext, PluginObject } from "../../packages/plugin-api/src/
 import { createBuiltinSurface } from "./scaffold.ts";
 export { objectToMarkdown } from "../../src/core/app/coreMarkdownTransfer.ts";
 
-/** Whole-workspace backup/restore is Core's job (Settings → Recovery →
+/** Whole-workspace backup/restore is Core's job (Settings → Backups and recovery →
  * "Create database backup"), not this plugin's — this plugin exists for
  * exporting/importing one note/project (and its children) at a time, e.g.
  * to hand off or move a single piece of work. */
@@ -76,7 +76,7 @@ export async function importPluginData(context: PluginContext, input?: unknown) 
 }
 
 export const importExportPlugin = createBuiltinSurface({
-  manifest: { id: "notible.import-export", name: "Import and export", version: "0.1.0", apiVersion: "0.1", entry: "index.ts", description: "Export or import a single note/project and its children — whole-workspace backups live in Settings → Recovery.", permissions: ["data.read", "data.write", "workspace.ui" ] },
+  manifest: { id: "notible.import-export", name: "Import and export", version: "0.1.0", apiVersion: "0.1", entry: "index.ts", description: "Export or import a single note/project and its children — whole-workspace backups live in Settings → Backups and recovery.", permissions: ["data.read", "data.write", "workspace.ui" ] },
   capability: "import-export",
   commandName: "Export a note or project",
   viewTitle: "Import and export",

@@ -1,5 +1,7 @@
+import { inWeek, parseDay, matchesDeadline, type DeadlineFilter, type workDeadline } from "./work-deadline.ts";
 import type { Disposable, PluginContext, PluginObject, ViewMount } from "../../packages/plugin-api/src/index.ts";
 import { createBuiltinSurface } from "./scaffold.ts";
+import { workTableHasContent } from "./module-content.ts";
 
 export type ViewLayout = "gallery" | "list" | "table" | "kanban" | "calendar";
 export type PluginViewScope = { kind: "workspace" } | { kind: "container"; id: string } | { kind: "type"; type: string };
@@ -34,11 +36,49 @@ export interface PluginViewDefinition {
   columnSort?: { id: string; desc: boolean };
   columnWidths?: Record<string, number>;
   columnFilters?: Record<string, string>;
-  /** Sort for the non-table layouts. Absent = manual/stored order. */
+  /** Sort for every layout (the Table's own column sort wins while one is set). Absent = manual/stored order. */
   sort?: { field: SortField; dir: "asc" | "desc" };
+  /** The "Filter and sort" quick chips (NO-222). Absent = no quick filter. */
+  quick?: PluginViewQuickFilter;
 }
 
 export type SortField = "title" | "created_at" | "updated_at" | "due" | "priority";
+
+// CCS/1 RULE:VIEW-QUICK-FILTER Quick chips live on the view beside `query`: Due chips OR together,
+// Priority chips OR together, the two groups AND; the Advanced query still applies on top.
+export type QuickDue = DeadlineFilter;
+export const QUICK_DUE: QuickDue[] = ["overdue", "today", "soon", "this_week", "no_date"];
+export interface PluginViewQuickFilter { due?: QuickDue[]; priority?: string[]; }
+
+/** What a quick chip needs to know about one record. */
+export interface QuickFacts { priority: string; deadline: ReturnType<typeof workDeadline>; }
+
+export function isThisWeek(date: string, now = new Date()): boolean {
+  return inWeek(parseDay(date), now);
+}
+
+export function matchesQuickFilter(facts: QuickFacts, quick: PluginViewQuickFilter | undefined): boolean {
+  if (!quick) return true;
+  const due = (quick.due ?? []).filter((value) => QUICK_DUE.includes(value));
+  if (due.length > 0 && !due.some((value) => matchesDeadline(facts.deadline, value))) return false;
+  const priority = (quick.priority ?? []).map((value) => value.toLowerCase());
+  if (priority.length > 0 && !priority.includes(facts.priority.toLowerCase())) return false;
+  return true;
+}
+
+/** How many quick chips are on; an empty filter is stored as absent. */
+export function quickFilterCount(quick: PluginViewQuickFilter | undefined): number {
+  return (quick?.due?.length ?? 0) + (quick?.priority?.length ?? 0);
+}
+
+export function toggleQuick(quick: PluginViewQuickFilter | undefined, key: "due" | "priority", value: string): PluginViewQuickFilter | undefined {
+  const current = (quick?.[key] ?? []) as string[];
+  const nextValues = current.includes(value) ? current.filter((item) => item !== value) : [...current, value];
+  const next: PluginViewQuickFilter = { ...quick, [key]: nextValues.length > 0 ? nextValues : undefined };
+  if (!next.due) delete next.due;
+  if (!next.priority) delete next.priority;
+  return quickFilterCount(next) > 0 ? next : undefined;
+}
 
 export const VIEW_LAYOUTS: ViewLayout[] = ["gallery", "list", "table", "kanban", "calendar"];
 
@@ -140,6 +180,72 @@ const mountWorkspaceDashboard: ViewMount = (context) => {
   };
 };
 
+/**
+ * CCS/1 RULE:CONTAINER-RECORDS A container's records are its children plus what sits in its
+ * folders, at any depth (NO-211: a project's notes in folders showed nowhere). Only folders
+ * are entered: a nested project or workspace keeps its own work. Capped like the flat query.
+ */
+export async function containerRecords(context: PluginContext, containerId: string, limit = 5000): Promise<PluginObject[]> {
+  const out: PluginObject[] = [];
+  const seen = new Set<string>([containerId]);
+  let level = [containerId];
+  for (let depth = 0; level.length > 0 && depth < 12 && out.length < limit; depth += 1) {
+    const children = (await Promise.all(level.map((id) => context.data.objects.query({ parentId: id, limit })))).flat();
+    const next: string[] = [];
+    for (const child of children) {
+      if (seen.has(child.id) || out.length >= limit) continue;
+      seen.add(child.id);
+      out.push(child);
+      if (child.type === "folder") next.push(child.id);
+    }
+    level = next;
+  }
+  return out;
+}
+
+export type NotesSortKey = "changed" | "title" | "folder" | "open";
+export interface NotesRow { id: string; kind: "note" | "folder"; title: string; folder: string; folderId: string | null; open: number; changed: number }
+
+/** Rows for a container's notes and folders, with each one's folder path. Pure; checked in views-parity-check. */
+export function notesRows(containerId: string, records: PluginObject[], openByNote: Map<string, number>): NotesRow[] {
+  const byId = new Map(records.map((record) => [record.id, record]));
+  const path = (parentId: string | null | undefined): string => {
+    const names: string[] = [];
+    let at = parentId ?? null;
+    for (let guard = 0; at && at !== containerId && guard < 12; guard += 1) {
+      const folder = byId.get(at);
+      if (!folder || folder.type !== "folder") break;
+      names.unshift(folder.title || "Untitled");
+      at = folder.parent_id ?? null;
+    }
+    return names.join(" / ");
+  };
+  const notes = records.filter((record) => record.type === "note");
+  const folders = records.filter((record) => record.type === "folder");
+  const underFolder = (folderId: string, note: PluginObject) => {
+    let at = note.parent_id ?? null;
+    for (let guard = 0; at && guard < 12; guard += 1) { if (at === folderId) return true; at = byId.get(at)?.parent_id ?? null; }
+    return false;
+  };
+  return [
+    ...folders.map((folder) => ({ id: folder.id, kind: "folder" as const, title: folder.title, folder: path(folder.parent_id), folderId: folder.parent_id === containerId ? null : folder.parent_id ?? null,
+      open: notes.filter((note) => underFolder(folder.id, note)).reduce((sum, note) => sum + (openByNote.get(note.id) ?? 0), 0),
+      changed: Math.max(folder.updated_at, ...notes.filter((note) => underFolder(folder.id, note)).map((note) => note.updated_at)) })),
+    ...notes.map((note) => ({ id: note.id, kind: "note" as const, title: note.title, folder: path(note.parent_id), folderId: note.parent_id === containerId ? null : note.parent_id ?? null,
+      open: openByNote.get(note.id) ?? 0, changed: note.updated_at })),
+  ];
+}
+
+export function sortNotesRows(rows: NotesRow[], key: NotesSortKey, dir: "asc" | "desc"): NotesRow[] {
+  const sign = dir === "asc" ? 1 : -1;
+  const text = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" });
+  return [...rows].sort((a, b) => {
+    const primary = key === "changed" ? a.changed - b.changed : key === "open" ? a.open - b.open
+      : key === "folder" ? text(a.folder, b.folder) : text(a.title || "", b.title || "");
+    return primary * sign || b.changed - a.changed || text(a.title || "", b.title || "");
+  });
+}
+
 export const viewsPlugin = createBuiltinSurface({
   manifest: { id: "notible.views", name: "Views and Dashboards", version: "0.1.0", apiVersion: "0.1", entry: "index.ts", description: "Persisted list, table, kanban, calendar, gallery and form view definitions.", permissions: ["data.read", "data.write", "workspace.ui"] },
   capability: "views",
@@ -156,12 +262,21 @@ export const viewsPlugin = createBuiltinSurface({
   // recent objects — and that dashboard is written against the PUBLIC plugin
   // contract (`mount`), not Core's privileged React path. See
   // workspace-dashboard-ui.ts for why.
-  extraViews: [{ id: "workspace-dashboard", title: "Workspace dashboard", mount: mountWorkspaceDashboard }],
+  extraViews: [
+    { id: "workspace-dashboard", title: "Workspace dashboard", mount: mountWorkspaceDashboard },
+    // NO-211: a project's or folder's notes and folders, with open checkboxes. Lazy, like the main surface.
+    { id: "notes-view", title: "Notes", render: (context) => ({ kind: "react-loader", loader: () => import("./notes-view-ui"), context }) },
+    // NO-224: the one Calendar of a project: dated work with the Planning calendar's events and sync.
+    { id: "calendar-view", title: "Calendar", render: (context) => ({ kind: "react-loader", loader: () => import("./calendar-view-ui"), context }) },
+  ],
 
   objectTabs: [
-    { id: "tasks", label: "Tasks", description: "A board of this project's tasks; add list, calendar or filtered views alongside it.", objectTypes: ["project", "folder"], defaultFor: ["project", "folder"], order: 0, viewId: "surface" },
-    { id: "table", label: "Table", description: "A flat table of everything across this workspace's containers.", objectTypes: ["space"], order: 1, viewId: "surface" },
-    { id: "overview", label: "Overview", description: "Projects with open/closed counts, this week's work and recent activity.", objectTypes: ["space"], defaultFor: ["space"], order: 0, viewId: "workspace-dashboard" },
+    { id: "tasks", label: "Tasks", description: "A board of this project's tasks; add list, calendar or filtered views alongside it.", objectTypes: ["project", "folder"], defaultFor: ["project", "folder"], order: 0, viewId: "surface", group: "work", savedViews: true, rendersViewPicker: true },
+    { id: "table", label: "Table", description: "A flat table of everything across this workspace's containers.", objectTypes: ["space"], order: 1, viewId: "surface", group: "work", savedViews: true, rendersViewPicker: true, hasContent: workTableHasContent },
+    // Goes with the Tasks module (`module`): every project with Tasks on gets Notes, no data migration.
+    { id: "calendar", label: "Calendar", description: "This project's dated tasks and issues on a month calendar, with its calendar events and external calendars when Planning is on.", objectTypes: ["project"], order: 1, viewId: "calendar-view", group: "work", module: "tasks", rendersViewPicker: true },
+    { id: "notes", label: "Notes", description: "This project's notes and folders, with their open checkboxes and when they last changed.", objectTypes: ["project", "folder"], order: 2, viewId: "notes-view", group: "project", module: "tasks", rendersViewPicker: true },
+    { id: "overview", label: "Overview", description: "The way into this workspace's projects, and work that is overdue or due soon.", objectTypes: ["space"], defaultFor: ["space"], order: 0, viewId: "workspace-dashboard", group: "work" },
   ],
 });
 

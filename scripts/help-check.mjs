@@ -91,6 +91,17 @@ assert.equal(searchHelp(sections, "zzz").length, 0);
     assert.match(page.id, /^[a-z0-9-]+$/u, `${name}: id must be [a-z0-9-]`);
     return [page.id, page];
   }));
+  const plDir = new URL("pl/", dir);
+  assert.deepEqual(readdirSync(plDir).filter(name => name.endsWith(".md")).sort(), [...files].sort());
+  for (const file of files) {
+    const page = parsePage(readFileSync(new URL(file, plDir), "utf8"));
+    assert.equal(file, page.id + ".md");
+    assert.equal(page.plugin, pages.get(page.id).plugin, file);
+    assert.ok(page.body.trim(), file);
+    for (const [, id] of page.body.matchAll(/\(help:([a-z-]+)\)/gu)) assert.ok(pages.has(id), file);
+    const [hit] = searchHelp(splitSections(page), page.title);
+    assert.equal(hit?.pageId, page.id);
+  }
   assert.equal(new Set(HELP_ORDER).size, HELP_ORDER.length, "a page is listed twice in index.ts");
   for (const id of HELP_ORDER) assert.ok(pages.has(id), `index.ts lists "${id}" but src/help/pages/${id}.md is missing`);
   for (const id of pages.keys()) assert.ok(HELP_ORDER.includes(id), `src/help/pages/${id}.md is not listed in index.ts`);

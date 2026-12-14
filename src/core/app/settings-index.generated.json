@@ -1,0 +1,417 @@
+[
+  {
+    "section": "appearance",
+    "group": "",
+    "label": "Theme and size",
+    "hint": ""
+  },
+  {
+    "section": "appearance",
+    "group": "Theme and size",
+    "label": "Theme",
+    "hint": "Light, dark, or whatever Windows is set to.",
+    "anchor": "core-theme-selected"
+  },
+  {
+    "section": "appearance",
+    "group": "Theme and size",
+    "label": "Interface size",
+    "hint": "Bigger or smaller everything. Ctrl and + or − change it anywhere, Ctrl+0 resets it.",
+    "anchor": "core-zoom"
+  },
+  {
+    "section": "appearance",
+    "group": "Theme and size",
+    "label": "Density",
+    "hint": "Change spacing in lists, cards and the editor.",
+    "anchor": "core-density-selected"
+  },
+  {
+    "section": "appearance",
+    "group": "",
+    "label": "Behaviour",
+    "hint": ""
+  },
+  {
+    "section": "appearance",
+    "group": "Behaviour",
+    "label": "Notification sound",
+    "hint": "Played when a reminder or a plugin's notification shows inside Notible. Windows notifications keep their own sound.",
+    "anchor": "core-notice-sound"
+  },
+  {
+    "section": "appearance",
+    "group": "Behaviour",
+    "label": "Sidebar tree",
+    "hint": "Whether opening a note unfolds the folders and projects above it.",
+    "anchor": "core-sidebar-tree"
+  },
+  {
+    "section": "languages",
+    "group": "Available",
+    "label": "Install a pack from GitHub…",
+    "hint": ""
+  },
+  {
+    "section": "editor",
+    "group": "",
+    "label": "Writing",
+    "hint": ""
+  },
+  {
+    "section": "editor",
+    "group": "Writing",
+    "label": "Backlinks and document stats",
+    "hint": "Show backlinks, words and characters below the note."
+  },
+  {
+    "section": "editor",
+    "group": "Writing",
+    "label": "Check spelling",
+    "hint": "Underline misspelled words in notes. Uses the interface language."
+  },
+  {
+    "section": "editor",
+    "group": "",
+    "label": "Code blocks",
+    "hint": ""
+  },
+  {
+    "section": "editor",
+    "group": "Code blocks",
+    "label": "Code font size",
+    "hint": "",
+    "anchor": "core-code-size"
+  },
+  {
+    "section": "editor",
+    "group": "Code blocks",
+    "label": "Code line height",
+    "hint": "",
+    "anchor": "core-code-line-height"
+  },
+  {
+    "section": "editor",
+    "group": "Code blocks",
+    "label": "Long code lines",
+    "hint": "",
+    "anchor": "core-code-wrap-selected"
+  },
+  {
+    "section": "editor",
+    "group": "Code blocks",
+    "label": "Tab width",
+    "hint": "In spaces.",
+    "anchor": "core-code-tab-size"
+  },
+  {
+    "section": "editor",
+    "group": "",
+    "label": "Print and PDF",
+    "hint": ""
+  },
+  {
+    "section": "editor",
+    "group": "Print and PDF",
+    "label": "PDF text size",
+    "hint": "Body size in points for “Print / Save as PDF”. Headings scale with it.",
+    "anchor": "core-print-font"
+  },
+  {
+    "section": "editor",
+    "group": "Print and PDF",
+    "label": "PDF page margin",
+    "hint": "Applied on every side of the printed page.",
+    "anchor": "core-print-margin"
+  },
+  {
+    "section": "editor",
+    "group": "Print and PDF",
+    "label": "PDF title heading",
+    "hint": "Print the note name as a heading on the first page."
+  },
+  {
+    "section": "editor",
+    "group": "Print and PDF",
+    "label": "PDF export date",
+    "hint": "Print today's date under the title."
+  },
+  {
+    "section": "editor",
+    "group": "Print and PDF",
+    "label": "PDF full-width images",
+    "hint": "Stretch every screenshot to the text width instead of its own size."
+  },
+  {
+    "section": "hotkeys",
+    "group": "",
+    "label": "Core shortcuts",
+    "hint": ""
+  },
+  {
+    "section": "hotkeys",
+    "group": "",
+    "label": "Plugin shortcuts",
+    "hint": ""
+  },
+  {
+    "section": "plugins",
+    "group": "",
+    "label": "Corner helper",
+    "hint": "Which plugin sits in the bottom-left corner of your notes.",
+    "anchor": "core-corner-helper"
+  },
+  {
+    "section": "plugins",
+    "group": "",
+    "label": "Access",
+    "hint": ""
+  },
+  {
+    "section": "plugins",
+    "group": "Access",
+    "label": "Let plugins read pasted images",
+    "hint": "Needed to sync pictures between devices and to put them in reports."
+  },
+  {
+    "section": "plugins",
+    "group": "Access",
+    "label": "Let plugins read your calendars",
+    "hint": "Lets a project's Calendar tab show your Google or Outlook calendar."
+  },
+  {
+    "section": "plugins",
+    "group": "",
+    "label": "Linked folders",
+    "hint": ""
+  },
+  {
+    "section": "plugins",
+    "group": "",
+    "label": "Installed package files",
+    "hint": "plugin package files from “Install .zip”, already unpacked and no longer needed."
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "",
+    "label": "Connection",
+    "hint": ""
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "Connection",
+    "label": "Notible is open for AI",
+    "hint": "Cleanup requests need the app open. Queued edits apply the next time Notible opens."
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "Connection",
+    "label": "Server",
+    "hint": "This build has no bundled server."
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "",
+    "label": "What an AI may do",
+    "hint": ""
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "What an AI may do",
+    "label": "Read",
+    "hint": ""
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "What an AI may do",
+    "label": "Suggest edits",
+    "hint": ""
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "What an AI may do",
+    "label": "Edit and create",
+    "hint": ""
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "What an AI may do",
+    "label": "Finance data",
+    "hint": ""
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "What an AI may do",
+    "label": "Ask to move notes to the Trash",
+    "hint": ""
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "What an AI may do",
+    "label": "Allow edits",
+    "hint": "Turning this off works at once. Turning it on takes effect when the AI assistant restarts. Notible's own AI only suggests edits either way."
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "What an AI may do",
+    "label": "Include finance data",
+    "hint": "Lets a connected AI read expenses, time entries, vendors and project budget settings."
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "",
+    "label": "Where the AI may ask",
+    "hint": ""
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "Where the AI may ask",
+    "label": "Whole workspace",
+    "hint": "Every note in this workspace."
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "Where the AI may ask",
+    "label": "Projects",
+    "hint": ""
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "",
+    "label": "Waiting for you",
+    "hint": ""
+  },
+  {
+    "section": "ai-cleanup",
+    "group": "",
+    "label": "Log",
+    "hint": ""
+  },
+  {
+    "section": "recovery",
+    "group": "",
+    "label": "Backup",
+    "hint": ""
+  },
+  {
+    "section": "recovery",
+    "group": "Backup",
+    "label": "Database backup",
+    "hint": "Create a copy of the current database before installing or changing plugins."
+  },
+  {
+    "section": "recovery",
+    "group": "Backup",
+    "label": "Keep newest backups",
+    "hint": "Older backups beyond this count are deleted automatically, on both manual and automatic startup backups.",
+    "anchor": "core-backup-retention"
+  },
+  {
+    "section": "recovery",
+    "group": "",
+    "label": "Backups",
+    "hint": ""
+  },
+  {
+    "section": "recovery",
+    "group": "Backups",
+    "label": "How restoring works",
+    "hint": "Backups stay on this computer. Restoring replaces your current notes with the backup, and the backup is checked before anything is replaced."
+  },
+  {
+    "section": "recovery",
+    "group": "",
+    "label": "Storage cleanup",
+    "hint": ""
+  },
+  {
+    "section": "recovery",
+    "group": "Storage cleanup",
+    "label": "Unused pasted images",
+    "hint": ""
+  },
+  {
+    "section": "recovery",
+    "group": "",
+    "label": "Trash",
+    "hint": ""
+  },
+  {
+    "section": "about",
+    "group": "",
+    "label": "Version",
+    "hint": ""
+  },
+  {
+    "section": "about",
+    "group": "",
+    "label": "Check for updates",
+    "hint": ""
+  },
+  {
+    "section": "about",
+    "group": "",
+    "label": "Launch at startup",
+    "hint": "Starts Notible automatically when you sign in to this machine."
+  },
+  {
+    "section": "about",
+    "group": "",
+    "label": "Your notes are stored",
+    "hint": ""
+  },
+  {
+    "section": "about",
+    "group": "",
+    "label": "Release notes",
+    "hint": "What changed in this version."
+  },
+  {
+    "section": "about",
+    "group": "",
+    "label": "Found a bug?",
+    "hint": "Open a public GitHub issue with your app version and operating system."
+  },
+  {
+    "section": "about",
+    "group": "",
+    "label": "Have an idea?",
+    "hint": "Share an idea or suggestion in a public GitHub issue."
+  },
+  {
+    "section": "about",
+    "group": "",
+    "label": "Technical details",
+    "hint": ""
+  },
+  {
+    "section": "about",
+    "group": "",
+    "label": "Plugin API",
+    "hint": "Contract version every installed plugin is checked against."
+  },
+  {
+    "section": "about",
+    "group": "",
+    "label": "Database",
+    "hint": "Engine that stores your notes."
+  },
+  {
+    "section": "about",
+    "group": "",
+    "label": "Frontend",
+    "hint": "Bundle served by the app shell."
+  },
+  {
+    "section": "about",
+    "group": "",
+    "label": "Plugin API reference",
+    "hint": "For people writing plugins. Opens in your browser."
+  },
+  {
+    "section": "about",
+    "group": "",
+    "label": "Developer pack",
+    "hint": "A working two-file plugin plus the API types and reference docs, saved to a folder you pick."
+  }
+]

@@ -123,16 +123,6 @@
   font-size: 14px;
 }
 
-/* The checkbox itself is visually hidden but stays focusable and reachable —
-   the label text beside it is the control the user actually sees. */
-.automation-status input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-}
-
-.automation-status span,
 .automation-status {
   display: inline-flex;
   align-items: center;
@@ -205,11 +195,7 @@
   font-size: 12px;
   cursor: pointer;
 }
-.automation-toggle input {
-  accent-color: var(--notible-accent);
-  width: 14px;
-  height: 14px;
-}
+
 
 /* Explains the record_created/property_changed/relation_changed scope right
    under the Trigger select it qualifies — same quiet-text register as

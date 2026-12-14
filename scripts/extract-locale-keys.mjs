@@ -23,7 +23,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
  * old gate walked `src/` alone, which is exactly where the hardcoded Polish
  * was not.
  */
-export const SOURCE_ROOTS = ["src/core", "src/product", "plugins/builtin"];
+export const SOURCE_ROOTS = ["src/core", "src/help", "src/product", "plugins/builtin"];
 
 /**
  * Strings `t()` must return untranslated, whatever any locale file says.

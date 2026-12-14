@@ -20,6 +20,35 @@ export function readableDocumentText(text: string) {
     : line === EMPTY_EDITOR_PARAGRAPH ? "" : line).join("\n");
 }
 
+/** A line written as Markdown with every punctuation mark escaped (`\*not a list\*`)
+ * is a literal paragraph: it gets LITERAL_PARAGRAPH_PREFIX so the editor shows it
+ * as typed. Lines inside a fenced code block are code and stay as they are.
+ * Shared by Markdown import and the MCP server's writes (NO-251). */
+export function markLiteralLines(lines: string[]): string[] {
+  let fence: string | undefined;
+  return lines.map((line) => {
+    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
+    if (fence) {
+      if (delimiter && delimiter[1][0] === fence[0] && delimiter[1].length >= fence.length && !delimiter[2].trim()) fence = undefined;
+      return line;
+    }
+    if (delimiter) {
+      fence = delimiter[1];
+      return line;
+    }
+    const literal = unescapeLiteralParagraph(line);
+    return line !== literal && escapeLiteralParagraph(literal) === line ? LITERAL_PARAGRAPH_PREFIX + line : line;
+  });
+}
+
+/** The editor's text without its layout markers: an empty-line marker is an
+ * empty line, a literal paragraph keeps its escapes. The form exported to .md
+ * and shown to AI assistants over MCP. */
+export function withoutLayoutMarkers(text: string): string {
+  return text.split("\n").map((line) => line === EMPTY_EDITOR_PARAGRAPH ? ""
+    : line.startsWith(LITERAL_PARAGRAPH_PREFIX) ? line.slice(LITERAL_PARAGRAPH_PREFIX.length) : line).join("\n");
+}
+
 /** Mark type name (Tiptap's `bold`/`strong`, `italic`/`em`, etc.) -> the
  * Markdown delimiter CoreMarkdownEditor's own dialect uses for it. */
 const MARK_TYPE_DELIMITER: Record<string, string> = { bold: "**", strong: "**", italic: "*", em: "*", underline: "__", u: "__", strike: "~~", s: "~~", del: "~~", highlight: "==", mark: "==" };
@@ -33,14 +62,21 @@ function markdownInline(node: unknown): string {
   if (value.type === "hardBreak") return "\n";
   if (typeof value.text !== "string") return "";
   const delimiters = new Set<string>();
+  let code = false;
+  let href = "";
   if (Array.isArray(value.marks)) {
     for (const mark of value.marks) {
       const markType = mark && typeof mark === "object" ? (mark as { type?: unknown }).type : undefined;
       const delimiter = typeof markType === "string" ? MARK_TYPE_DELIMITER[markType] : undefined;
       if (delimiter) delimiters.add(delimiter);
+      // NO-245 MARKDOWN-CORPUS: code and link marks were dropped (the MCP copy kept them).
+      if (markType === "code") code = true;
+      const markHref = markType === "link" ? (mark as { attrs?: { href?: unknown } }).attrs?.href : undefined;
+      if (typeof markHref === "string" && markHref) href = markHref;
     }
   }
-  return MARK_WRAP_ORDER.filter((delimiter) => delimiters.has(delimiter)).reduce((text, delimiter) => `${delimiter}${text}${delimiter}`, value.text);
+  const marked = MARK_WRAP_ORDER.filter((delimiter) => delimiters.has(delimiter)).reduce((text, delimiter) => `${delimiter}${text}${delimiter}`, code ? `\`${value.text}\`` : value.text);
+  return href ? `[${marked}](${href})` : marked;
 }
 
 function markdownInlineChildren(node: unknown): string {

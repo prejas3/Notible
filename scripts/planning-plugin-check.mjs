@@ -44,18 +44,20 @@ assert.equal(typeof snapshot.views[0].render?.loader, "function");
 assert.equal(snapshot.settings.length, 0);
 assert.ok(snapshot.objectTabs.length > 0);
 // Container-modules inventory: planning tabs are project-scoped work surfaces.
-// Timeline / Planning are project-only; Calendar also runs on a space. Finance is its own plugin's tab since 0.93.3 (D8).
+// Timeline / Planning are project-only; Calendar is workspace-only since NO-224 (a project's one
+// Calendar is the views plugin's, showing these events with its work). Finance is its own plugin's tab since 0.93.3 (D8).
 assert.deepEqual(snapshot.objectTabs.map((tab) => tab.id).sort(), ["calendar", "milestones", "timeline"]);
 for (const tab of snapshot.objectTabs) {
-  assert.ok(tab.objectTypes.includes("project"), `planning tab "${tab.id}" must be offered on project`);
-  const expected = tab.id === "calendar" ? ["project", "space"] : ["project"];
+  const expected = tab.id === "calendar" ? ["space"] : ["project"];
   assert.deepEqual([...tab.objectTypes].sort(), expected, `planning tab "${tab.id}" objectTypes`);
   assert.equal(typeof tab.description, "string", `planning tab "${tab.id}" must have a description`);
 }
 
 const firstInstall = await installPlanning(contextFor(planningPlugin, state.data));
 assert.deepEqual(firstInstall.types, PLANNING_TYPE_DEFINITIONS.map((definition) => definition.name));
-assert.equal(state.types.size, 3);
+// 3 planning models, plus calendar_event, which Planning makes when it turns on (NO-224).
+assert.equal(state.types.size, 4);
+assert.ok(state.types.has("calendar_event"), "Planning makes the calendar_event type on activation");
 
 const customSchema = JSON.parse(state.types.get("cycle").schema);
 customSchema.fields.customField = { type: "text" };
@@ -88,7 +90,7 @@ assert.match(dashboard, /descendantsOf\(context\.data\.objects, containerId\)/);
 assert.match(dashboard, /boardStatusesForTypes\(types, boardWork\.map\(\(item\) => item\.type\), projectProps, statusOptions\)/);
 assert.match(dashboard, /statusColor\(status\)/, "Timeline bars use the shared status colours");
 assert.match(dashboard, /isClosedStatus\(status\) \? \.7 : 1/, "Timeline bars distinguish closed statuses");
-assert.match(dashboard, /dueFilter === "overdue" && \(isClosedStatus\(props\.status\) \|\|/);
+assert.match(dashboard, /matchesDeadline\(deadline, dueFilter\)/);
 for (const marker of ["pd-gantt-resize-start", "pd-gantt-resize-end", 'beginBarEdit(event, item, range, "start")', 'beginBarEdit(event, item, range, "end")']) {
   assert.ok(dashboard.includes(marker), `project-dashboard-ui Gantt must support edge-resize: missing ${marker}`);
 }

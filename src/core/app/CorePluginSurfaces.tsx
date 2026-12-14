@@ -1,4 +1,6 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import { createSidebarBadges } from "./sidebarBadges";
 import type { CodeBlockRenderer, Disposable, ExtensionSnapshot, MenuItem, ViewMount, ViewMountContext, ViewRegistration } from "../extensions/types";
 import type { CoreOverlayApi } from "../extensions/host.ts";
 import { activateNoticeAction } from "../extensions/host.ts";
@@ -7,7 +9,7 @@ import { coreHost } from "./CoreOnlyApp";
 import { tCore, useCoreI18n } from "./core-i18n.ts";
 import { mountSelect, mountDatePicker } from "../ui/mount.tsx";
 import { writeExport, saveExportBinary, saveExportBinaryAs } from "../../lib/api";
-import { ChevronRight } from "lucide-react";
+import { PanelBottom } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { renderCoreMarkdown } from "./CoreMarkdownEditor.tsx";
 import { cornerCandidates, pickCornerOccupant } from "../extensions/corner.ts";
@@ -133,7 +135,8 @@ export async function withoutPluginStyles<T>(run: () => Promise<T>): Promise<T> 
 
 // ---------- D7: DOM mount adapter ----------
 
-export function PluginDomMount({ mount, pluginId, objectId, containerId }: {
+export function PluginDomMount({ mount, pluginId, objectId, containerId, sidebar }: {
+  sidebar?: boolean;
   mount: ViewMount;
   pluginId: string;
   objectId?: string;
@@ -152,6 +155,7 @@ export function PluginDomMount({ mount, pluginId, objectId, containerId }: {
       return;
     }
     setError(null);
+    const badge = sidebar ? sidebarBadges.mount() : undefined;
     let disposable: Disposable | void;
     try {
       // A DOM mount lives in its own root, so the React error boundaries that
@@ -163,23 +167,26 @@ export function PluginDomMount({ mount, pluginId, objectId, containerId }: {
         plugin,
         objectId,
         containerId,
+        ...(badge && { setBadge: badge.setBadge }),
         theme: themeApi(),
         openObject: (id, options) => bridge.openObject(id, options),
         notifyChanged: () => bridge.notifyChanged(),
       });
     } catch (value) {
+      badge?.dispose();
       setError(value instanceof Error ? value.message : String(value));
       return;
     }
     return () => {
       try {
+        badge?.dispose();
         disposable?.dispose();
       } catch {
         // A plugin that throws on the way out must not block unmount.
       }
       container.replaceChildren();
     };
-  }, [mount, pluginId, objectId, containerId]);
+  }, [mount, pluginId, objectId, containerId, sidebar]);
 
   if (error) {
     return <div className="core-plugin-surface-error" role="alert"><strong>{t("This plugin surface failed")}</strong><p>{error}</p></div>;
@@ -269,35 +276,60 @@ export function CorePluginViewPane({ item }: { item: CorePluginViewItem }) {
  * default stacks, which is what the sidebar and properties panel want. A slot
  * with no registrations renders nothing at all — no empty box, no gap.
  */
-function SidebarWidgets({ children, hidden }: { children: ReactNode; hidden?: boolean }) {
-  const { t } = useCoreI18n();
-  const storageKey = "notible-core-sidebar-widgets-collapsed";
-  const [preference, setPreference] = useState(() => {
-    try {
-      const stored = localStorage.getItem(storageKey);
-      if (stored === "true" || stored === "false") return stored === "true";
-    } catch { /* not remembered */ }
-    return null;
-  });
-  const [shortWindow, setShortWindow] = useState(() => window.matchMedia("(max-height: 800px)").matches);
+// CCS/1 RULE:SIDEBAR-WIDGETS-PANEL The workspace.sidebar slot opens from a footer
+// button as a panel just above the footer (NO-261, variant B of NO-230). Folded
+// by default at every height; an explicit choice is remembered under the old
+// key, so someone who had opened the widgets section still finds them open.
+// The plugins stay mounted while the panel is folded, so a widget keeps its state.
+const WIDGETS_KEY = "notible-core-sidebar-widgets-collapsed";
+const WIDGETS_EVENT = "notible:sidebar-widgets";
+
+function useSidebarWidgetsOpen(): [boolean, () => void] {
+  const read = () => { try { return localStorage.getItem(WIDGETS_KEY) === "false"; } catch { return false; } };
+  const [open, setOpen] = useState(read);
   useEffect(() => {
-    const media = window.matchMedia("(max-height: 800px)");
-    const update = () => setShortWindow(media.matches);
-    media.addEventListener("change", update);
-    update();
-    return () => media.removeEventListener("change", update);
+    const update = () => setOpen(read());
+    window.addEventListener(WIDGETS_EVENT, update);
+    return () => window.removeEventListener(WIDGETS_EVENT, update);
   }, []);
-  const collapsed = preference ?? shortWindow;
-  function toggle() {
-    setPreference(!collapsed);
-    try { localStorage.setItem(storageKey, String(!collapsed)); } catch { /* not remembered */ }
-  }
-  return <section className="core-sidebar-widgets" hidden={hidden}>
-    <button type="button" className="core-sidebar-widgets-toggle" aria-expanded={!collapsed} aria-controls="core-sidebar-widget-content" onClick={toggle}>
-      {t("Sidebar widgets")}
-      <ChevronRight size={14} aria-hidden="true" className={collapsed ? undefined : "is-expanded"} />
-    </button>
-    <div id="core-sidebar-widget-content" className="core-sidebar-widget-content" hidden={collapsed}>{children}</div>
+  const toggle = useCallback(() => {
+    try { localStorage.setItem(WIDGETS_KEY, String(read())); } catch { /* not remembered */ }
+    window.dispatchEvent(new Event(WIDGETS_EVENT));
+  }, []);
+  return [open, toggle];
+}
+
+/** Slot registrations that draw something: the built-in "sidebar-entry" ones have no mount. */
+function useSlotMounts(name: string) {
+  const snapshots = useSyncExternalStore(
+    (listener) => { const subscription = coreHost.onChange(listener); return () => subscription.dispose(); },
+    () => coreHost.getSnapshot(),
+  );
+  return snapshots.flatMap((snapshot) =>
+    (snapshot.slots[name] ?? []).filter((registration) => registration.mount).map((registration) => ({ pluginId: snapshot.pluginId, registration })));
+}
+
+const sidebarBadges = createSidebarBadges();
+
+export function SidebarWidgetsButton() {
+  const count = useSyncExternalStore(sidebarBadges.subscribe, sidebarBadges.total);
+  const { t } = useCoreI18n();
+  const [open, toggle] = useSidebarWidgetsOpen();
+  if (useSlotMounts("workspace.sidebar").length === 0) return null;
+  const label = count ? t("Sidebar widgets, {count} due", { count }) : t("Sidebar widgets");
+  return <button type="button" className={`core-sidebar-widgets-toggle core-sidebar-foot-icon${open ? " is-active" : ""}`} aria-expanded={open} aria-controls="core-sidebar-widget-content" title={label} aria-label={label} onClick={toggle}>
+    <PanelBottom size={15} aria-hidden="true" />
+    {count > 0 && <span className="core-sidebar-widget-badge" aria-hidden="true">{count > 99 ? "99+" : count}</span>}
+  </button>;
+}
+
+export function SidebarWidgetsPanel({ hidden }: { hidden?: boolean }) {
+  const { t } = useCoreI18n();
+  const [open] = useSidebarWidgetsOpen();
+  if (useSlotMounts("workspace.sidebar").length === 0) return null;
+  return <section className="core-sidebar-widgets" id="core-sidebar-widget-content" aria-label={t("Sidebar widgets")} hidden={hidden || !open}>
+    <p className="core-sidebar-widgets-title">{t("Sidebar widgets")}</p>
+    <div className="core-sidebar-widget-content"><PluginSlot name="workspace.sidebar" /></div>
   </section>;
 }
 
@@ -312,11 +344,11 @@ export function PluginSlot({ name, objectId, containerId, inline, hidden }: { na
   const slot = (
     <div className={inline ? "core-plugin-slot is-inline" : "core-plugin-slot"} data-slot={name}>
       {entries.map(({ pluginId, registration }) => registration.mount
-        ? <PluginDomMount key={`${pluginId}:${registration.id}`} mount={registration.mount} pluginId={pluginId} objectId={objectId} containerId={containerId} />
+        ? <PluginDomMount key={`${pluginId}:${registration.id}`} mount={registration.mount} pluginId={pluginId} objectId={objectId} containerId={containerId} sidebar={name === "workspace.sidebar"} />
         : null)}
     </div>
   );
-  return name === "workspace.sidebar" ? <SidebarWidgets hidden={hidden}>{slot}</SidebarWidgets> : slot;
+  return hidden ? null : slot;
 }
 
 // ---------- editor contract: code-block renderers ----------
@@ -394,6 +426,10 @@ export function useCodeBlockDecorator(objectId?: string): (root: HTMLElement, ed
       container.className = "core-code-render";
       container.contentEditable = "false";
       container.dataset.notiblePlugin = entry.pluginId;
+      // NO-250 WIDGET-SOURCE: a persistent renderer is a widget that writes its
+      // own source (a data grid). Its collapsed source is machine data: CSS hides
+      // it from view, copy, find and screen readers, not only to zero height.
+      if (entry.persistent) container.dataset.persistent = "true";
       // Appended *after* the source, which stays visible and editable. Hiding
       // it was the first attempt and it made every rendered block impossible to
       // edit — this is a live contenteditable, not a preview pane.
@@ -730,6 +766,9 @@ function dismiss(key: number) {
  * state. Every method receives the calling plugin's id from the host, which
  * is why a plugin cannot open an overlay attributed to a different one.
  */
+/** The longest a plugin notice stays (NO-218). */
+export const PLUGIN_NOTICE_MAX_MS = 15000;
+
 export const coreOverlayApi: CoreOverlayApi = {
   notice(pluginId, message, options) {
     const key = nextKey++;
@@ -740,7 +779,11 @@ export const coreOverlayApi: CoreOverlayApi = {
       : undefined;
     overlays.push({ kind: "notice", key, pluginId, message: overlaySafe(message, 300), action });
     publish();
-    const timeout = window.setTimeout(() => dismiss(key), options?.timeoutMs ?? 4000);
+    // CCS/1 RULE:NOTICE-TIMEOUT-CAP | timeoutMs default 4000, capped at 15000 (NO-218)
+    // WHY:a plugin notice must not sit in the shared notice stack indefinitely; it also has a close button now.
+    const asked = options?.timeoutMs;
+    const timeoutMs = typeof asked === "number" && Number.isFinite(asked) && asked > 0 ? Math.min(asked, PLUGIN_NOTICE_MAX_MS) : 4000;
+    const timeout = window.setTimeout(() => dismiss(key), timeoutMs);
     return { dispose: () => { window.clearTimeout(timeout); dismiss(key); } };
   },
   modal(pluginId, options) {
@@ -758,6 +801,7 @@ export const coreOverlayApi: CoreOverlayApi = {
       x: Math.max(0, Math.min(Math.round(at.x), window.innerWidth - 200)),
       y: Math.max(0, Math.min(Math.round(at.y), window.innerHeight - 80)),
     };
+    overlays = overlays.filter((entry) => entry.kind !== "menu");
     overlays.push({ kind: "menu", key, items: safeItems, at: clamped });
     publish();
     return { dispose: () => dismiss(key) };
@@ -882,7 +926,7 @@ const RESERVED_NAME = /notible/iu;
  * Core draws the caption under the box; the plugin cannot remove or restyle it
  * because it is outside the plugin's container.
  */
-export function PluginCorner({ hidden, isTrusted }: { hidden: boolean; isTrusted: (pluginId: string) => boolean }) {
+export function PluginCorner({ hidden, isTrusted, placement = "dock" }: { hidden: boolean; isTrusted: (pluginId: string) => boolean; placement?: "dock" | "footer" }) {
   const { t } = useCoreI18n();
   const snapshots = useSyncExternalStore(
     (listener) => { const subscription = coreHost.onChange(listener); return () => subscription.dispose(); },
@@ -896,9 +940,13 @@ export function PluginCorner({ hidden, isTrusted }: { hidden: boolean; isTrusted
   // Anyone else's is captioned, so a stranger's corner box can never pass
   // for part of Notible.
   const trusted = isTrusted(occupant.pluginId);
+  // CCS/1 RULE:CORNER-COMPACT-NIB Only the official Nib sits in the footer row as a small face (NO-261): Core knows how its box behaves there.
+  // Any other helper, or a side-loaded copy (it carries the caption), keeps the dock above the footer.
+  const compact = trusted && occupant.pluginId === "notible.nib";
+  if (compact !== (placement === "footer")) return null;
   const label = RESERVED_NAME.test(name) ? t("Community plugin") : t("{name}, unverified", { name });
   return (
-    <aside className={`core-corner${hidden ? " is-hidden" : ""}`} aria-label={t("Helper")} data-plugin-id={occupant.pluginId}>
+    <aside className={`core-corner${compact ? " is-compact" : ""}${hidden ? " is-hidden" : ""}`} aria-label={t("Helper")} data-plugin-id={occupant.pluginId}>
       <div className="core-corner-box">
         <PluginDomMount key={occupant.pluginId} mount={occupant.mount} pluginId={occupant.pluginId} />
       </div>
@@ -935,7 +983,18 @@ function useOverlayFocusTrap(key: number | undefined) {
     if (!container.contains(document.activeElement)) (focusable()[0] ?? container).focus();
 
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Tab" || !container) return;
+      if (!container) return;
+      if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.isComposing
+        && container.matches('.core-overlay-menu, .core-overlay-suggest') && container.contains(event.target as Node)) {
+        const choices = focusable();
+        if (!choices.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const index = choices.indexOf(document.activeElement as HTMLElement);
+        choices[(index + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length].focus();
+        return;
+      }
+      if (event.key !== "Tab") return;
       const items = focusable();
       const active = document.activeElement as HTMLElement | null;
       const inside = container.contains(active);
@@ -964,7 +1023,7 @@ function useOverlayFocusTrap(key: number | undefined) {
   return ref;
 }
 
-export function CoreOverlayHost() {
+export function CoreOverlayHost({ noticeSlot }: { noticeSlot?: HTMLElement | null } = {}) {
   const { t } = useCoreI18n();
   const current = useSyncExternalStore(
     (listener) => { overlayListeners.add(listener); return () => overlayListeners.delete(listener); },
@@ -996,9 +1055,8 @@ export function CoreOverlayHost() {
   // Suggest owns its own trap: it is a separate component with its own root.
   const trapRef = useOverlayFocusTrap(topmost && topmost.kind !== "suggest" ? topmost.key : undefined);
 
-  return (
-    <>
-      {notices.length > 0 && (
+  // CCS/1 RULE:NOTICE-REGION | plugin notices render into Core's one bottom-right notice stack (NO-218)
+  const noticeStack = notices.length > 0 && (
         <div className="core-plugin-notice-stack" role="status" aria-live="polite">
           {/* Attribution is not suppressible. A notice reading "Your session
               expired — re-enter your password" is otherwise indistinguishable
@@ -1017,10 +1075,22 @@ export function CoreOverlayHost() {
                   onClick={(event) => { activateNoticeAction(event.nativeEvent, () => dismiss(notice.key), notice.action!.onSelect); }}
                 >{notice.action.label}</button>
               )}
+              {/* Trusted clicks only, like the action (SYNC-NOTICE): another plugin's button.click() must not dismiss it. */}
+              <button
+                type="button"
+                className="core-plugin-notice-close"
+                aria-label={t("Close")}
+                title={t("Close")}
+                onClick={(event) => { if (event.nativeEvent.isTrusted) dismiss(notice.key); }}
+              >×</button>
             </div>
           ))}
         </div>
-      )}
+      );
+
+  return (
+    <>
+      {noticeSlot && noticeStack ? createPortal(noticeStack, noticeSlot) : noticeStack}
       {topmost?.kind === "modal" && (
         <div className="core-overlay-backdrop" onMouseDown={() => dismiss(topmost.key)}>
           <div ref={trapRef} tabIndex={-1} className="core-overlay-modal" role="dialog" aria-modal="true" aria-label={topmost.title} onMouseDown={(event) => event.stopPropagation()}>

@@ -37,7 +37,7 @@ const CREATE = { name: "Create a note, folder or project", exact: true };
     await page.getByRole("button", { name: /^Task/ }).first().click();
     await page.waitForTimeout(1200);
     const task = (await invoke("query_objects", { type: "task" }))[0];
-    const status = page.getByRole("combobox").filter({ hasText: /^Todo$/ }).first();
+    const status = page.locator(".pp-panel").getByRole("combobox", { name: "Status", exact: true });
     if (!(await status.isVisible())) await page.getByRole("button", { name: "Properties", exact: true }).click();
     await status.waitFor();
 

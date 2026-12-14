@@ -17,6 +17,16 @@ use the real `%APPDATA%` data anyway. A sandbox, or a dev build started with
 `NOTIBLE_TEST_APP_DATA_DIR`, gets its own single-instance key from its data
 folder, so it starts next to the real app and next to other sandboxes.
 
+## Window placement on Windows
+
+Debug builds find Combwork at startup, so Tauri dev, the debug EXE, plugin
+e2e, scenarios and help-media captures all use the same monitor. Windows
+open centred in its work area, keeping the saved size or sandbox `--size`
+where it fits. To override detection, set `NOTIBLE_DEV_MONITOR=x,y,width,height`
+in physical desktop pixels (negative origins are valid). Without a valid
+override or a Combwork window, normal window restoration applies. Release
+builds ignore this setting.
+
 ## 1. One-time setup (the human, or the first agent)
 
 ```sh
@@ -204,6 +214,39 @@ release build refuses even with all three set (`cargo test --release` checks it)
    says the build is missing, ask the human before running `npm run sandbox:build`,
    since another agent may be building at the same time.
 6. Report what you saw, with screenshots, and name the sandbox you used.
+
+## 6a. Editor changes: run `test:editor`
+
+The editor is the most bug-prone part of Notible. **Before every commit that
+touches it** run:
+
+```sh
+npm run test:editor               # builds the sandbox once, then runs the editor scenarios
+npm run test:editor -- --no-build # when the current sandbox build already has your change
+```
+
+"Touches the editor" means any change to `src/core/app/CoreMarkdownEditor.tsx`,
+`coreDocument.ts`, `coreMarkdown*.ts`, `coreCommands.ts`, `codeBlockMounts.ts`,
+`undoRebase.ts`, the paste code, or how `CoreOnlyApp.tsx` loads and saves the
+open note. It runs `editor-behaviour.cjs` (every case, NO-171 and later),
+`note-line-spacing`, `markdown-paste`, `slash-trigger`,
+`e14-slash-blocks` (this one installs Tables from the market, so it needs
+internet) and `note-look-b` (NO-256: the note header, footer and grouped "/" menu; NO-259: a failed save shows one plain message and the header stays put). Each scenario starts and deletes its own sandbox.
+
+Cases marked `known: true` in `editor-behaviour.cjs` are open defects with
+the card that fixes them as their key; they report XFAIL and do not fail the
+run. A card that fixes one removes its flag; an unexpected pass (XPASS) fails
+the run so a fix is never left unrecorded.
+
+Plain `npm test` also runs three editor checks that need no sandbox:
+`test:editor-roundtrip` (render and serialise every Markdown construct in
+jsdom, and save an untouched note byte for byte), `test:undo-rebase`, and
+`test:markdown-corpus` (NO-245: the golden corpus in `tests/markdown-corpus`
+checked through Core, the editor, export/import and the MCP server's copy;
+`cargo test` reads the same files for the Rust paths, `markdown_corpus_*` in
+`db.rs`). A change to any Markdown converter adds its case to the corpus;
+`node scripts/markdown-corpus-check.mjs --write` regenerates the `.doc.json`
+and `.html` goldens, which are reviewed like code.
 
 ## 7. Notes per agent tool
 

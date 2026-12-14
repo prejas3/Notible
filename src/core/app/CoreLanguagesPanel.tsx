@@ -77,7 +77,7 @@ export function CoreLanguagesPanel({ installed, language, onUse, onChanged }: {
 
   return (
     <article className="core-settings-section core-view-in">
-      <div className="core-settings-section-heading"><div><p className="core-eyebrow">{t("Languages")}</p><h2>{t("Interface language")}</h2><p>{t("Install a language pack from the community, then pick it here. A pack is a single file of translated text.")}</p></div><span className="core-settings-mark"><Languages size={21} /></span></div>
+      <div className="core-settings-section-heading"><div><h2>{t("Languages")}</h2><p>{t("Install a language pack from the community, then pick it here. A pack is a single file of translated text.")}</p></div><span className="core-settings-mark"><Languages size={21} /></span></div>
       {problem && <p className="core-alert" role="alert">{problem}</p>}
       {notice && <p className="core-notice" role="status">{notice}</p>}
 
@@ -100,24 +100,28 @@ export function CoreLanguagesPanel({ installed, language, onUse, onChanged }: {
         ))}
       </ul>
 
-      <h3 className="core-lang-heading">{t("Available")}</h3>
-      {available === null ? <p className="core-settings-hint">{t("Loading…")}</p> : toInstall.length === 0
-        ? <p className="core-settings-hint">{t("No language packs are published yet. You can install one directly from GitHub below.")}</p>
-        : <ul className="core-lang-list">
+      {/* NO-262: shown only when there is something to install; an empty "Available" list was there only because it exists. */}
+      {available === null && <p className="core-settings-hint">{t("Loading…")}</p>}
+      {available !== null && toInstall.length > 0 && <>
+        <h3 className="core-lang-heading">{t("Available")}</h3>
+        <ul className="core-lang-list">
           {toInstall.map((entry) => (
             <li key={entry.locale} className="core-lang-row">
               <div><strong>{entry.name}</strong><small>{[entry.locale, entry.version ? `v${entry.version}` : null, entry.author].filter(Boolean).join(" · ")}</small>{entry.description && <small>{entry.description}</small>}</div>
-              <button type="button" className="core-button core-button-primary" disabled={busy === entry.repo} onClick={() => void install(entry.repo, entry.locale)}>{packByTag.has(entry.locale) ? t("Update") : t("Install")}</button>
+              <button type="button" className="core-button" disabled={busy === entry.repo} onClick={() => void install(entry.repo, entry.locale)}>{packByTag.has(entry.locale) ? t("Update") : t("Install")}</button>
             </li>
           ))}
-        </ul>}
+        </ul>
+      </>}
 
-      <h3 className="core-lang-heading">{t("Install from GitHub")}</h3>
+      <details className="core-collection-disclosure core-lang-github-disclosure">
+      <summary>{t("Install a pack from GitHub…")}</summary>
       <div className="core-lang-github">
         <input type="text" aria-label={t("GitHub repository")} placeholder={t("e.g. someone/notible-german")} value={repoInput} onChange={(event) => setRepoInput(event.target.value)} />
         <button type="button" className="core-button core-button-primary" disabled={!repoFromInput(repoInput) || busy !== null} onClick={() => { const repo = repoFromInput(repoInput); if (repo) void install(repo); }}>{t("Install")}</button>
       </div>
       <p className="core-settings-hint">{t("For a translation someone shared with you: paste its GitHub address (the part after github.com/). Its latest release must include a language.json file.")}</p>
+      </details>
     </article>
   );
 }

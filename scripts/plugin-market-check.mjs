@@ -82,4 +82,30 @@ await withFetch(async () => ({ ok: false, status: 404 }), async () => {
   await assert.rejects(resolveGithubRelease(ghSource), /404/);
 });
 
+// CCS/1 RULE:OFFICIAL-PLUGIN (NO-204): one definition for every trust label.
+{
+  const { isOfficialInstall } = await import("../src/core/app/marketSource.ts");
+  assert.equal(isOfficialInstall("notible.nib", "package"), true, "market install of an official plugin is official");
+  assert.equal(isOfficialInstall("notible.reportit", "package"), true);
+  assert.equal(isOfficialInstall("notible.calendar", "builtin"), true);
+  assert.equal(isOfficialInstall("Notible.Graph", "package"), true, "reserved prefix is case-insensitive");
+  assert.equal(isOfficialInstall("notible.nib", "local-file"), false, "a folder claiming a notible. id stays untrusted");
+  assert.equal(isOfficialInstall("example.hello", "package"), false, "third-party package stays community");
+  assert.equal(isOfficialInstall("example.hello", "local-file"), false);
+  assert.equal(isOfficialInstall("notiblex.nib", "package"), false, "prefix needs the dot");
+  assert.equal(isOfficialInstall("notible.nib", undefined), false, "not installed is not official");
+
+  const { readFileSync } = await import("node:fs");
+  const app = readFileSync("src/core/app/CoreOnlyApp.tsx", "utf8");
+  const matrix = readFileSync("src/product/CoreMatrixPanel.tsx", "utf8");
+  const surfaces = readFileSync("src/core/app/CorePluginSurfaces.tsx", "utf8");
+  // NO-261: both corner placements share one trust test.
+  assert.match(app, /const isTrustedHelper = \(pluginId: string\) => [^\n]*isOfficialInstall\(entry\.plugin_id, entry\.source\)/, "corner caption uses isOfficialInstall");
+  assert.equal((app.match(/<PluginCorner\b[\s\S]*?isTrusted=\{isTrustedHelper\}/g) ?? []).length, 2, "both corner placements use that test");
+  assert.doesNotMatch(app, /isTrusted=\{[^\n]*entry\.verified/, "corner caption no longer trusts the legacy verified flag");
+  assert.match(matrix, /const isOfficial = \(row: PluginRow\) => row\.source === "local"\s*&& isOfficialInstall\(/, "Settings rows use isOfficialInstall");
+  assert.match(surfaces, /\{!trusted && <p className="core-corner-caption">/, "an untrusted helper keeps its caption");
+  assert.match(surfaces, /t\("\{name\}, unverified", \{ name \}\)/, "third-party caption text unchanged");
+}
+
 console.log("Plugin market check passed.");

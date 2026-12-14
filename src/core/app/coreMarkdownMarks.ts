@@ -9,6 +9,11 @@ export function escapeHtml(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
+/** escapeHtml's inverse, for the four entities it writes. */
+function unescapeHtml(value: string) {
+  return value.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+}
+
 /** Inline mark syntax this dialect recognizes, checked in this order so
  * `**bold**` matches before the single-star italic pattern does. */
 export const INLINE_MARK_PATTERN = /`([^`]+)`|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|==(.+?)==|\*(.+?)\*|(?<![\\\p{L}\p{N}_/.=:?&#%+@-])_([^_\s](?:[^_\n]*[^_\s])?)_(?![\p{L}\p{N}_/\\])|!\[((?:\\.|[^\\\]])*)\]\(([^)]*)\)|(\[\[([^\]|]+)(?:\|[^\]]+)?\]\])|(\[\^([^\]\s]+)\])|\[((?:\\.|[^\\[\]])+)\]\(((?:https?:\/\/|mailto:)[^\s()]+)\)/gu;
@@ -19,14 +24,45 @@ export const LINK_URL = /^(?:https?:\/\/|mailto:)[^\s()]+$/iu;
 
 export const MARKDOWN_IMAGE_LINE = /^!\[((?:\\.|[^\\\]])*)\]\(([^)]*)\)$/u;
 
+/** A picture on the web: `![alt](https://…)`, as pasted from a page (NO-246). */
+export const REMOTE_IMAGE_SOURCE = /^https?:\/\/[^\s]+$/iu;
+
+/** The remote picture card's words, set by the editor in the app's language. */
+const remoteImageWords = { download: "Download into note", picture: "Picture from the web" };
+export function setRemoteImageWords(words: { download: string; picture: string }) {
+  remoteImageWords.download = words.download;
+  remoteImageWords.picture = words.picture;
+}
+
 /** A resized image uses a standard Markdown image title. The media path
- * remains independently readable by other editors and the media scanner. */
-export function imageHtml(escapedAlt: string, target: string) {
+ * remains independently readable by other editors and the media scanner.
+ *
+ * CCS/1 RULE:REMOTE-IMAGE-CARD (NO-253) | a web picture renders with no src (nothing is fetched, nothing looks broken): the <img> keeps alt and address for the Markdown, hidden; a card beside it shows alt, host and "Download into note" | the card is chrome (.core-md-remote-card): serializers, caret maths and snippets skip it */
+export function imageHtml(escapedAlt: string, escapedTarget: string) {
+  const target = escapedTarget;
   const sized = /^(.*?) 'notible-width=(\d{1,4})'$/u.exec(target);
   const source = sized?.[1] ?? target;
   const width = sized ? ` width="${Number(sized[2])}"` : "";
   const alt = escapedAlt.replace(/\\([\\[\]])/gu, "$1");
-  return `<img class="core-md-image" alt="${alt}" src="${escapeHtml(expandMediaReference(source))}"${width}>`;
+  if (REMOTE_IMAGE_SOURCE.test(source)) {
+    // Both callers pass HTML-escaped text: the address goes into attributes as it is.
+    const address = source;
+    let host = "";
+    try { host = new URL(unescapeHtml(address)).host; } catch { /* no host line */ }
+    return `<img class="core-md-image core-md-remote-image" alt="${alt}" data-remote-src="${address}"${width}>`
+      + `<span class="core-md-remote-card" contenteditable="false" data-remote-src="${address}">`
+      + `<span class="core-md-remote-alt">${alt || escapeHtml(remoteImageWords.picture)}</span>`
+      + `<span class="core-md-remote-host">${escapeHtml(host)}</span>`
+      + `<button type="button" class="core-md-remote-download">${escapeHtml(remoteImageWords.download)}</button></span>`;
+  }
+  return `<img class="core-md-image" alt="${alt}" src="${escapeHtml(expandMediaReference(unescapeHtml(source)))}"${width}>`;
+}
+
+/** Every `![alt](url)` image of `url` now points at the downloaded `media/…` file
+ * (a size title stays). Links to the same address are left alone (REMOTE-IMAGE-CARD). */
+export function replaceRemoteImage(markdown: string, url: string, mediaReference: string) {
+  const address = url.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return markdown.replace(new RegExp(`(!\\[(?:\\\\.|[^\\\\\\]])*\\]\\()${address}(?=\\)| ')`, "gu"), (_match, open: string) => open + mediaReference);
 }
 
 const LIVE_INLINE_MARKS = [
@@ -185,6 +221,26 @@ const MARK_DELIMITER_BY_KIND: Record<InlineMarkKind, string> = { bold: "**", ita
 /** Toggle one inline mark over `body[start:end]`. Wraps plain selections;
  * unwraps a selection that already carries exactly that delimiter on both
  * ends, so clicking the same toolbar button twice is a real toggle. */
+/**
+ * CCS/1 RULE:READER-TEXT (NO-254) counts and snippets read what the reader sees | a code block drawn by a persistent renderer (a widget such as notible-table) hides its source (NO-250 WIDGET-SOURCE), so that source is left out | ordinary code and other rendered blocks (Mermaid) keep their visible, editable source
+ * The "```lang" and closing lines are not on screen either (E9), so they go too.
+ * Fences as the editor reads them: an opening "```lang" line, closed by a bare "```" line or the end of the note.
+ */
+export function readerMarkdown(markdown: string, widgetLanguages: ReadonlySet<string>) {
+  if (!markdown.includes("```")) return markdown;
+  const lines = markdown.split("\n");
+  const kept: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const fence = /^```\s*([\w+-]*)\s*$/u.exec((lines[index] ?? "").trim());
+    if (!fence) { kept.push(lines[index] ?? ""); continue; }
+    const widget = widgetLanguages.has(fence[1].toLowerCase());
+    for (index += 1; index < lines.length && lines[index]?.trim() !== "```"; index += 1) {
+      if (!widget) kept.push(lines[index] ?? "");
+    }
+  }
+  return kept.join("\n");
+}
+
 /** Words in a note's Markdown: tokens with a letter or digit in them, so
  * bullets, task boxes and heading or quote marks are not counted (E18). */
 export function countWords(markdown: string) {

@@ -10,7 +10,10 @@ mod plugins;
 mod cloud_auth;
 mod cloud_oauth;
 mod sandbox;
+#[cfg(all(windows, debug_assertions))]
+mod dev_monitor;
 mod mcp_cleanup;
+mod trash;
 mod mcp_clients;
 mod mcp_writes;
 mod media_import;
@@ -1212,13 +1215,17 @@ fn update_object(
     props: Option<String>,
     expected_updated_at: Option<i64>,
     writer: Option<String>,
+    keep_replaced: Option<bool>,
 ) -> Result<Object, String> {
     let conn = state.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     require_json("content", &content)?;
     require_json("props", &props)?;
     // Only the note editor's autosaves coalesce into sessions; any other value is ignored.
     let writer = writer.as_deref().filter(|value| *value == "editor");
-    db::update_object_as(
+    // KEEP-REPLACED over_cap (NO-255): only the editor's save that wins over
+    // another writer's change asks for it.
+    let keep_replaced = writer.is_some() && keep_replaced == Some(true);
+    db::update_object_keeping(
         &conn,
         &id,
         title.as_deref(),
@@ -1227,6 +1234,7 @@ fn update_object(
         expected_updated_at,
         writer,
         db::HistorySource::Local,
+        keep_replaced,
     )
     .map_err(err_to_string)
 }
@@ -1771,6 +1779,9 @@ fn upsert_type(
 ) -> Result<TypeDef, String> {
     let conn = state.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     db::validate_type_namespace(&name, &schema, plugin_id.as_deref())?;
+    if let Some(id) = plugin_id {
+        return db::upsert_plugin_type(&conn, &name, &schema, icon.as_deref(), color.as_deref(), &id);
+    }
     db::upsert_type(&conn, &name, &schema, icon.as_deref(), color.as_deref()).map_err(err_to_string)
 }
 
@@ -2040,6 +2051,18 @@ async fn pick_media_image(app: tauri::AppHandle, state: tauri::State<'_, AppStat
 /// Write image bytes to a fresh `media/<uuid>.<ext>` (never overwriting) and record
 /// that `plugin_id` owns it, so `plugin_media_read` lets that plugin read it back.
 fn store_plugin_media(app: &tauri::AppHandle, state: &AppState, plugin_id: &str, bytes: &[u8], ext: &str) -> Result<String, String> {
+    let filename = store_media_file(app, bytes, ext)?;
+    let conn = locked(&state.conn);
+    let key = format!("plugin_media_owner:{plugin_id}");
+    let mut owned: Vec<String> = db::get_sync_state(&conn, &key).map_err(err_to_string)?.and_then(|value| serde_json::from_str(&value).ok()).unwrap_or_default();
+    owned.push(filename.clone());
+    owned.sort(); owned.dedup();
+    db::set_sync_state(&conn, &key, &serde_json::to_string(&owned).map_err(err_to_string)?).map_err(err_to_string)?;
+    Ok(format!("media/{filename}"))
+}
+
+/// Write image bytes to a fresh `media/<uuid>.<ext>` (never overwriting), within the folder's size limit; returns the filename.
+fn store_media_file(app: &tauri::AppHandle, bytes: &[u8], ext: &str) -> Result<String, String> {
     let dir = media_dir(app)?;
     if media_dir_size(&dir) + bytes.len() as u64 > MEDIA_MAX_DIR_BYTES {
         return Err("the media folder is at its size limit".into());
@@ -2049,13 +2072,19 @@ fn store_plugin_media(app: &tauri::AppHandle, state: &AppState, plugin_id: &str,
     use std::io::Write;
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(err_to_string)?;
     file.write_all(bytes).map_err(err_to_string)?;
-    let conn = locked(&state.conn);
-    let key = format!("plugin_media_owner:{plugin_id}");
-    let mut owned: Vec<String> = db::get_sync_state(&conn, &key).map_err(err_to_string)?.and_then(|value| serde_json::from_str(&value).ok()).unwrap_or_default();
-    owned.push(filename.clone());
-    owned.sort(); owned.dedup();
-    db::set_sync_state(&conn, &key, &serde_json::to_string(&owned).map_err(err_to_string)?).map_err(err_to_string)?;
-    Ok(format!("media/{filename}"))
+    Ok(filename)
+}
+
+/// CCS/1 RULE:REMOTE-IMAGE-DOWNLOAD (NO-253) | a web picture in a note is fetched only when the user clicks "Download into note" | media_import's checks (https, public IPs pinned, redirects, 15 s, 20 MB, image bytes) with any host | returns `media/<file>` for the note
+/// WHY:no host list here: the address is one the user pasted and chose to download. A plugin in the shared realm
+/// could call this too, but it can already fetch() any URL itself; this adds no reach, only a checked write to media/.
+#[tauri::command]
+async fn download_note_image(app: tauri::AppHandle, url: String) -> Result<String, String> {
+    let (bytes, ext) = match sandbox::test_remote_image(&url) {
+        Some(answer) => answer?,
+        None => media_import::import_any_host(&url, media_import::TIMEOUT, media_import::resolve_host, media_import::fetch_hop).await?,
+    };
+    store_media_file(&app, &bytes, ext).map(|filename| format!("media/{filename}"))
 }
 
 /// Plugin API 1.28 `media.importImageFromUrl`. The hosts and permissions come from the
@@ -3374,7 +3403,16 @@ pub fn run() {
             context,
         )
     };
-    builder
+    let state = tauri_plugin_window_state::Builder::default();
+    #[cfg(all(windows, debug_assertions))]
+    let area = dev_monitor::work_area();
+    #[cfg(all(windows, debug_assertions))]
+    let state = if area.is_some() {
+        state.with_state_flags(tauri_plugin_window_state::StateFlags::SIZE)
+    } else {
+        state
+    };
+    let builder = builder
         // Plugin entry modules are served from their own scheme rather than a
         // `data:` URL, which `script-src 'self'` rejects in any packaged
         // build. A dedicated scheme is narrower than widening `script-src` to
@@ -3456,15 +3494,18 @@ pub fn run() {
         // tauri.conf.json. Test instances keep their own file so closing one
         // never moves the real app's window.
         .plugin(
-            tauri_plugin_window_state::Builder::default()
+            state
                 .with_filename(if sandbox::is_test_instance() {
                     ".window-state.sandbox.json"
                 } else {
                     ".window-state.json"
                 })
                 .build(),
-        )
-        .setup(|app| {
+        );
+    #[cfg(all(windows, debug_assertions))]
+    let (builder, context) = dev_monitor::install(builder, context, area);
+    builder
+        .setup(move |app| {
             let dir = app_data_dir(app.handle()).expect("no app data dir");
             std::fs::create_dir_all(&dir)?;
             let db_path = dir.join("notible.db");
@@ -3516,7 +3557,11 @@ pub fn run() {
             app.manage(mcp_clients::CombworkWorkspace::default());
             mcp_writes::start_worker(app.handle().clone());
 
-            if let Some((width, height)) = sandbox::window_size() {
+            #[cfg(all(windows, debug_assertions))]
+            let placed = area.is_some();
+            #[cfg(not(all(windows, debug_assertions)))]
+            let placed = false;
+            if let Some((width, height)) = sandbox::window_size().filter(|_| !placed) {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.unmaximize();
                     let _ = window.set_size(tauri::LogicalSize::new(width, height));
@@ -3599,6 +3644,9 @@ pub fn run() {
             restore_object,
             list_trash,
             delete_object,
+            trash::move_to_trash,
+            trash::trash_snapshot,
+            trash::apply_trash,
             mcp_cleanup::mcp_cleanup_heartbeat,
             mcp_writes::mcp_take_write_events,
             mcp_cleanup::mcp_cleanup_list,
@@ -3649,6 +3697,7 @@ pub fn run() {
             media_directory,
             pick_media_image,
             plugin_media_import_url,
+            download_note_image,
             plugin_media_read,
             sync_media_missing,
             sync_media_read,

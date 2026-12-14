@@ -1,4 +1,4 @@
-// MCP-CLIENT-SETUP (NO-189): Settings → MCP server → Connection. One tab per
+// MCP-CLIENT-SETUP (NO-189): Settings → AI assistants → Connection. One tab per
 // AI client with what to paste, and for clients with a configuration file an
 // "Add to …" button. Rust (src-tauri/src/mcp_clients.rs) decides the path and
 // the content; this screen names the client, shows the change first, and
@@ -32,11 +32,12 @@ function manualSnippet(kind: "claude" | "codex" | "other", info: McpInfo): strin
 
 interface Props {
   info: McpInfo | null;
-  onError: (value: unknown) => void;
+  onError: (value: unknown, key: string) => void;
+  onSuccess: (key: string) => void;
   onNotice: (text: string) => void;
 }
 
-export function McpClientSetup({ info, onError, onNotice }: Props) {
+export function McpClientSetup({ info, onError, onSuccess, onNotice }: Props) {
   const { t } = useCoreI18n();
   const [client, setClient] = useState<ClientKind>("claude");
   const [statuses, setStatuses] = useState<ClientStatus[]>([]);
@@ -63,13 +64,14 @@ export function McpClientSetup({ info, onError, onNotice }: Props) {
     try {
       await navigator.clipboard.writeText(snippet);
       onNotice(t("Copied."));
-    } catch (value) { onError(value); }
+      onSuccess("copy-snippet");
+    } catch (value) { onError(value, "copy-snippet"); }
   }
 
   async function showChange(kind: FileClient) {
     setBusy(true);
-    try { setPreview(await invoke<Preview>("mcp_client_preview", { client: kind })); }
-    catch (value) { onError(value); }
+    try { setPreview(await invoke<Preview>("mcp_client_preview", { client: kind })); onSuccess(`preview:${kind}`); }
+    catch (value) { onError(value, `preview:${kind}`); }
     finally { setBusy(false); }
   }
 
@@ -79,7 +81,8 @@ export function McpClientSetup({ info, onError, onNotice }: Props) {
       const picked = await invoke<string | null>("mcp_client_pick_combwork");
       await loadStatuses();
       if (picked) setPreview(await invoke<Preview>("mcp_client_preview", { client: "combwork" }));
-    } catch (value) { onError(value); }
+      if (picked) onSuccess("workspace");
+    } catch (value) { onError(value, "workspace"); }
     finally { setBusy(false); }
   }
 
@@ -94,14 +97,15 @@ export function McpClientSetup({ info, onError, onNotice }: Props) {
         : t("Restart {client} to use it.", { client: name(current.client) });
       const backup = written.backup?.split(/[\\/]/).pop();
       onNotice(`${backup ? t("Added Notible to {client}. Backup: {backup}.", { client: name(current.client), backup }) : t("Added Notible to {client}.", { client: name(current.client) })} ${restart}`);
+      onSuccess(`install-client:${current.client}`);
     } catch (value) {
-      if (String(value) !== "Cancelled.") onError(value);
+      if (String(value) !== "Cancelled.") onError(value, `install-client:${current.client}`);
     } finally { setBusy(false); }
   }
 
   async function openLink(kind: FileClient) {
-    try { await invoke("mcp_client_open_link", { client: kind }); }
-    catch (value) { onError(value); }
+    try { await invoke("mcp_client_open_link", { client: kind }); onSuccess(`client-link:${kind}`); }
+    catch (value) { onError(value, `client-link:${kind}`); }
   }
 
   const where = (): string => {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const css = await readFile(new URL("../src/core/app/midnight-theme.css", import.meta.url), "utf8")
+  + await readFile(new URL("../src/core/ui/core-ui.css", import.meta.url), "utf8")
   + await readFile(new URL("../src/core/app/core-only.css", import.meta.url), "utf8");
 const app = await readFile(new URL("../src/core/app/CoreOnlyApp.tsx", import.meta.url), "utf8");
 

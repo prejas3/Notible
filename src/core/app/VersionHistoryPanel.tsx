@@ -16,9 +16,11 @@ const PREVIEW_LIMIT = 200_000;
  * inert, and the CSP has no remote image source, so a synced snapshot still
  * cannot load or run anything.
  */
-export function VersionHistoryPanel({ object, isNote, toText, beforeRestore, t, onRestored, onError, onNotice, onClose }: {
+export function VersionHistoryPanel({ object, isNote, toText, beforeRestore, t, onRestored, onError, onSuccess, onNotice, onClose, initialEntryId = null }: {
   /** The live object (the caller passes the editor's current copy when it is open). */
   object: PluginObject;
+  /** A version to show at once: "Show the other version" after typing won over an outside change (NO-242). */
+  initialEntryId?: number | null;
   isNote: boolean;
   /** Stored note content → the text the editor shows (the editor's own conversion). */
   toText: (content: string) => string;
@@ -26,7 +28,8 @@ export function VersionHistoryPanel({ object, isNote, toText, beforeRestore, t, 
   beforeRestore: () => Promise<void>;
   t: Translate;
   onRestored: (restored: PluginObject) => void;
-  onError: (value: unknown) => void;
+  onError: (value: unknown, key: string) => void;
+  onSuccess: (key: string) => void;
   onNotice: (value: string) => void;
   onClose: () => void;
 }) {
@@ -36,9 +39,10 @@ export function VersionHistoryPanel({ object, isNote, toText, beforeRestore, t, 
   const [armedClear, setArmedClear] = useState(false);
 
   async function refresh() {
-    try { setEntries(await listHistory(object.id)); } catch (value) { onError(value); }
+    try { setEntries(await listHistory(object.id)); onSuccess(`history-list:${object.id}`); } catch (value) { onError(value, `history-list:${object.id}`); }
   }
   useEffect(() => { setSelectedId(null); setPreview(null); void refresh(); }, [object.id]);
+  useEffect(() => { if (initialEntryId !== null) void pick(initialEntryId); }, [object.id, initialEntryId]);
   // Any write (a sync pull, the user typing) can add a version while the panel is open.
   useEffect(() => {
     const onChange = () => { void refresh(); };
@@ -59,12 +63,13 @@ export function VersionHistoryPanel({ object, isNote, toText, beforeRestore, t, 
       if (!entry) return;
       const snap = JSON.parse(entry.patch) as { title?: string; content?: string };
       setPreview({ title: snap.title ?? "", content: snap.content ?? "" });
-    } catch (value) { onError(value); }
+      onSuccess(`history-preview:${object.id}:${id}`);
+    } catch (value) { onError(value, `history-preview:${object.id}:${id}`); }
   }
 
-  const label = (source: HistoryMeta["source"]) => ({
+  const label = (entry: HistoryMeta) => entry.writer === "mcp" ? t("AI") : ({
     local: t("This device"), sync: t("Another device"), restore: t("Restored"), baseline: t("Earlier version"),
-  })[source] ?? source;
+  })[entry.source] ?? entry.source;
   const when = (ts: number) => new Date(ts).toLocaleString();
   const selected = entries?.find((entry) => entry.id === selectedId) ?? null;
   const isCurrent = (entry: HistoryMeta) => entries?.[0]?.id === entry.id && preview !== null && preview.title === object.title && preview.content === object.content;
@@ -78,14 +83,15 @@ export function VersionHistoryPanel({ object, isNote, toText, beforeRestore, t, 
       setSelectedId(null);
       setPreview(null);
       await refresh();
-    } catch (value) { onError(value); }
+      onSuccess(`history-restore:${object.id}:${entry.id}`);
+    } catch (value) { onError(value, `history-restore:${object.id}:${entry.id}`); }
   }
   async function remove(entry: HistoryMeta) {
-    try { await deleteHistoryEntry(object.id, entry.id); setSelectedId(null); setPreview(null); await refresh(); } catch (value) { onError(value); }
+    try { await deleteHistoryEntry(object.id, entry.id); setSelectedId(null); setPreview(null); await refresh(); onSuccess(`history-remove:${object.id}:${entry.id}`); } catch (value) { onError(value, `history-remove:${object.id}:${entry.id}`); }
   }
   async function clearAll() {
     if (!armedClear) { setArmedClear(true); window.setTimeout(() => setArmedClear(false), 2500); return; }
-    try { await clearHistory(object.id); setArmedClear(false); setSelectedId(null); setPreview(null); await refresh(); } catch (value) { onError(value); }
+    try { await clearHistory(object.id); setArmedClear(false); setSelectedId(null); setPreview(null); await refresh(); onSuccess(`history-clear:${object.id}`); } catch (value) { onError(value, `history-clear:${object.id}`); }
   }
 
   const previewBody = preview ? toText(preview.content) : "";
@@ -107,7 +113,7 @@ export function VersionHistoryPanel({ object, isNote, toText, beforeRestore, t, 
             <li key={entry.id}>
               <button type="button" className={entry.id === selectedId ? "is-selected" : undefined} onClick={() => void pick(entry.id)}>
                 <span>{when(entry.ts)}</span>
-                <span className="core-history-source">{label(entry.source)}{isCurrent(entry) ? ` · ${t("Current")}` : ""}</span>
+                <span className="core-history-source">{label(entry)}{isCurrent(entry) ? ` · ${t("Current")}` : ""}</span>
               </button>
             </li>
           ))}

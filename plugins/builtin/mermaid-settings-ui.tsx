@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Select } from "../../src/core/ui/index.ts";
+import { Toggle, Select } from "../../src/core/ui/index.ts";
 import { usePopover, PopoverLayer } from "../../src/core/ui/anchorPopover.ts";
 import type { PluginContext } from "../../packages/plugin-api/src/index.ts";
 import {
@@ -13,14 +13,14 @@ import "./domain-plugin-ui.css";
 // Small on purpose: two nodes, a decision, a group and a labelled edge show
 // every colour the pickers below change.
 // Top to bottom with a side-by-side group: stays readable in the narrow settings column.
-const PREVIEW_SOURCE = [
+const previewSource = (t: Translate) => [
   "flowchart TB",
-  "  A[Idea] -->|draft| B{Ready?}",
-  "  B -->|yes| G",
-  "  B -.->|no| A",
-  "  subgraph G [Group]",
+  `  A[${t("Idea")}] -->|${t("draft")}| B{${t("Ready?")}}`,
+  `  B -->|${t("yes")}| G`,
+  `  B -.->|${t("no")}| A`,
+  `  subgraph G [${t("Group")}]`,
   "    direction LR",
-  "    C[Review] --> D[Done]",
+  `    C[${t("Review")}] --> D[${t("Done")}]`,
   "  end",
 ].join("\n");
 
@@ -83,11 +83,11 @@ function MermaidSettings({ context }: { context: PluginContext }) {
         </div>
         <div className="core-setting-row">
           <div><label htmlFor="mermaid-hand-drawn">{t("Hand-drawn look")}</label><small>{t("Give diagrams a sketch-like style.")}</small></div>
-          <input id="mermaid-hand-drawn" type="checkbox" checked={appearance.handDrawn} onChange={(event) => set(MERMAID_HAND_DRAWN_KEY, event.target.checked)} />
+          <Toggle id="mermaid-hand-drawn" checked={appearance.handDrawn} onChange={(checked) => set(MERMAID_HAND_DRAWN_KEY, checked)} />
         </div>
         <div className="core-setting-row">
           <div><label htmlFor="mermaid-elk">{t("ELK layout")}</label><small>{t("Use the ELK engine, which can arrange larger diagrams more neatly.")}</small></div>
-          <input id="mermaid-elk" type="checkbox" checked={appearance.elk} onChange={(event) => set(MERMAID_ELK_KEY, event.target.checked)} />
+          <Toggle id="mermaid-elk" checked={appearance.elk} onChange={(checked) => set(MERMAID_ELK_KEY, checked)} />
         </div>
       </section>
       <section>
@@ -114,13 +114,13 @@ function MermaidPreview({ context, night, version }: { context: PluginContext; n
   const [state, setState] = useState<{ svg?: string; error?: string }>({});
   useEffect(() => {
     let current = true;
-    mermaidSvg(PREVIEW_SOURCE, night, mermaidAppearance(context))
+    mermaidSvg(previewSource(t), night, mermaidAppearance(context))
       .then((svg) => { if (current) setState({ svg }); })
       .catch((error: unknown) => { if (current) setState({ error: error instanceof Error ? error.message : String(error) }); });
     return () => { current = false; };
-  }, [context, night, version]);
+  }, [context, night, version, t]);
   const appearance = mermaidAppearance(context);
-  const softPanel = mermaidSoftPanel(appearance, night, PREVIEW_SOURCE);
+  const softPanel = mermaidSoftPanel(appearance, night, previewSource(t));
   if (state.error) return <p className="core-mermaid-diagram-error">{state.error}</p>;
   return state.svg
     // Trusted markup: a constant diagram, drawn with securityLevel "strict".

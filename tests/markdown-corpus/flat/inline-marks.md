@@ -1,0 +1,1 @@
+**bold** *italic* __under__ ~~strike~~ ==mark== `code` ==green:pen== ***both***

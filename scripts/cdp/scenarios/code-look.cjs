@@ -1,4 +1,4 @@
-// CODE-LOOK (Hive #32): Settings → Appearance → Code blocks. Defaults are today's look, each control
+// CODE-LOOK (Hive #32): Settings → Editor → Code blocks. Defaults are today's look, each control
 // changes a code block live, the choice survives a reload, Reset brings today's look back, and the
 // caret moves right on a long line in both wrap and scroll mode. Screenshots in both themes.
 //
@@ -39,15 +39,19 @@ const LONG = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
     range.setEnd(selection.anchorNode, selection.anchorOffset);
     return range.toString().replace(/​/g, "").length;
   });
-  const openAppearance = async () => {
+  const openEditor = async () => {
     await page.getByRole("button", { name: "Settings", exact: true }).last().click();
-    await page.locator(".core-settings-nav button", { hasText: "Appearance" }).first().click();
+    await page.locator(".core-settings-nav button", { hasText: "Editor" }).first().click();
     await page.locator("#core-code-size").waitFor();
   };
   const pick = async (id, option) => {
     await page.locator(id).scrollIntoViewIfNeeded();
-    await page.locator(id).click();
-    await page.getByRole("option", { name: option, exact: true }).click();
+    if (id === "#core-theme" || id === "#core-code-wrap") {
+      await page.locator(id).getByRole("button", { name: option, exact: true }).click();
+    } else {
+      await page.locator(id).click();
+      await page.getByRole("option", { name: option, exact: true }).click();
+    }
     await page.waitForTimeout(250);
   };
   const backToNote = async () => {
@@ -93,7 +97,7 @@ const LONG = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
     check(wrapped.endAt !== null && wrapped.endAt <= LONG.length && wrapped.downAt <= LONG.length + 1 + "short line".length && wrapped.upAt <= LONG.length, "wrap: End/Down/Up keep the caret in the block", JSON.stringify(wrapped));
     await shot("01-default");
 
-    await openAppearance();
+    await openEditor();
     check(await page.locator(".core-settings-section input[type=range], .core-settings-section select").count() === 0, "no native range/select controls");
     await pick("#core-code-size", "16 px");
     await pick("#core-code-line-height", "1.9");
@@ -111,8 +115,10 @@ const LONG = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
     check(scrolled.upAt <= LONG.length, "scroll: Up moves back to the long line", JSON.stringify(scrolled));
     await shot("03-scroll-daylight");
 
-    await openAppearance();
+    await openEditor();
+    await page.locator(".core-settings-nav button", { hasText: "Appearance" }).click();
     await pick("#core-theme", "Midnight");
+    await page.locator(".core-settings-nav button", { hasText: "Editor" }).click();
     await page.locator(".core-code-look-heading").scrollIntoViewIfNeeded();
     await shot("04-settings-midnight");
     await backToNote();
@@ -127,7 +133,7 @@ const LONG = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
     const restarted = await look();
     check(JSON.stringify(restarted) === JSON.stringify(changed), "the choice survives a reload", JSON.stringify(restarted));
 
-    await openAppearance();
+    await openEditor();
     await page.locator(".core-code-look-heading").getByRole("button", { name: "Reset" }).click();
     check(await page.locator(".core-code-look-heading").getByRole("button", { name: "Reset" }).isDisabled(), "Reset is disabled at the defaults");
     await backToNote();

@@ -1,8 +1,9 @@
+import { workDeadline } from "../plugins/builtin/work-deadline.ts";
 // scripts/views-parity-check.mjs
 // ponytail: pure CSV parser/serializer + column-state round-trip. No React.
 // Run: node --experimental-strip-types scripts/views-parity-check.mjs
 import assert from "node:assert/strict";
-import { parseDelimited, objectsToCsv, viewsFromObject, passesTypeFilter, viewCreateDefaults, monthGrid, VIEW_LAYOUTS } from "../plugins/builtin/views.ts";
+import { parseDelimited, objectsToCsv, viewsFromObject, passesTypeFilter, viewCreateDefaults, monthGrid, VIEW_LAYOUTS, matchesQuickFilter, quickFilterCount, toggleQuick, isThisWeek, containerRecords, notesRows, sortNotesRows } from "../plugins/builtin/views.ts";
 
 const is = (field, value) => ({ kind: "condition", operator: "equals", field, value });
 assert.deepEqual(viewCreateDefaults({ kind: "group", combinator: "and", children: [
@@ -117,3 +118,55 @@ assert.deepEqual(viewCreateDefaults({ kind: "group", combinator: "and", children
 }
 
 console.log("views-parity-check: OK");
+
+// NO-222 quick chips: Due chips OR, Priority chips OR, groups AND; "No date" = open work without a date.
+{
+  const now = new Date(2026, 11, 10, 12); // Thursday
+  const open = (date, priority = "") => ({ deadline: workDeadline("task", { due: date }, now), priority });
+  const done = (date) => ({ deadline: workDeadline("task", { due: date, status: "done" }, now), priority: "" });
+  assert.equal(open("2026-12-09").deadline.bucket === "overdue", true);
+  assert.equal(done("2026-12-09").deadline.bucket === "overdue", false, "finished work is never overdue");
+  assert.equal(open("2026-12-10").deadline.bucket === "overdue", false, "today is not overdue");
+  assert.equal(open("").deadline.bucket === "overdue", false);
+  assert.equal(isThisWeek("2026-12-07", now), true, "Monday of this week");
+  assert.equal(isThisWeek("2026-12-13", now), true, "Sunday of this week");
+  assert.equal(isThisWeek("2026-12-14", now), false, "next Monday");
+  assert.equal(isThisWeek("2026-12-06", now), false, "last Sunday");
+  assert.equal(matchesQuickFilter(open(""), undefined), true);
+  assert.equal(matchesQuickFilter(open(""), { due: ["no_date"] }), true);
+  assert.equal(matchesQuickFilter(done(""), { due: ["no_date"] }), false, "finished undated work is not 'No date'");
+  assert.equal(matchesQuickFilter(open("2026-12-01"), { due: ["no_date", "overdue"] }), true, "Due chips OR");
+  assert.equal(matchesQuickFilter(open("2026-12-01", "high"), { due: ["overdue"], priority: ["low"] }), false, "groups AND");
+  assert.equal(matchesQuickFilter(open("", "High"), { priority: ["high", "urgent"] }), true, "priority ignores case");
+  assert.equal(quickFilterCount({ due: ["overdue"], priority: ["high", "low"] }), 3);
+  assert.equal(toggleQuick(undefined, "due", "overdue")?.due?.[0], "overdue");
+  assert.equal(toggleQuick({ due: ["overdue"] }, "due", "overdue"), undefined, "last chip off stores no filter");
+  assert.deepEqual(toggleQuick({ due: ["overdue"] }, "priority", "high"), { due: ["overdue"], priority: ["high"] });
+  // Old views without quick keep working, and quick survives the read.
+  const [kept] = viewsFromObject({ id: "p", type: "project", props: JSON.stringify({ _views: [{ id: "v", name: "V", layout: "kanban", quick: { due: ["no_date"] } }] }) });
+  assert.deepEqual(kept.quick, { due: ["no_date"] }, "quick survives viewsFromObject");
+}
+console.log("views quick-filter checks passed");
+
+// NO-211: a container's records reach into its folders (any depth) but not into nested projects.
+{
+  const o = (id, type, parent_id, updated_at = 1, title = id) => ({ id, type, parent_id, title, props: "{}", content: "", created_at: 1, updated_at });
+  const all = [
+    o("n1", "note", "P", 10), o("f1", "folder", "P", 5, "Research"), o("n2", "note", "f1", 30), o("f2", "folder", "f1", 4, "Vendors"),
+    o("n3", "note", "f2", 20), o("t1", "task", "f2"), o("sub", "project", "P"), o("n4", "note", "sub"),
+  ];
+  const context = { data: { objects: { query: async ({ parentId }) => all.filter((x) => x.parent_id === parentId) } } };
+  const records = await containerRecords(context, "P");
+  assert.deepEqual(records.map((x) => x.id).sort(), ["f1", "f2", "n1", "n2", "n3", "sub", "t1"], "folders are entered, a nested project is not");
+  const rows = notesRows("P", records, new Map([["n2", 2], ["n3", 1]]));
+  const row = (id) => rows.find((x) => x.id === id);
+  assert.equal(rows.length, 5, "three notes and two folders");
+  assert.equal(row("n1").folder, ""); assert.equal(row("n1").folderId, null);
+  assert.equal(row("n3").folder, "Research / Vendors"); assert.equal(row("n3").folderId, "f2");
+  assert.equal(row("f1").open, 3, "a folder counts the open checkboxes of every note under it");
+  assert.equal(row("f2").open, 1);
+  assert.equal(row("f1").changed, 30, "a folder changed when a note in it did");
+  assert.deepEqual(sortNotesRows(rows.filter((x) => x.kind === "note"), "changed", "desc").map((x) => x.id), ["n2", "n3", "n1"]);
+  assert.deepEqual(sortNotesRows(rows.filter((x) => x.kind === "note"), "open", "desc").map((x) => x.id), ["n2", "n3", "n1"]);
+  console.log("notes view checks passed");
+}

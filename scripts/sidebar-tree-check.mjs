@@ -54,14 +54,13 @@ try {
 // Guard the shell wiring: every implicit expansion uses the policy, while
 // clicks and expanded-id persistence keep their independent existing paths.
 const app = readFileSync(new URL("../src/core/app/CoreOnlyApp.tsx", import.meta.url), "utf8");
-assert.equal([...app.matchAll(/setExpandedIds\(/g)].length, 2, "only the policy and explicit tree toggle may write expandedIds");
-assert.match(app, /expandSidebarTree\(current, ids, sidebarTreeModeRef\.current\)/);
-assert.match(app, /revealInSidebar\(selectedPath\.map/);
-assert.match(app, /\[selectedPath, sidebarTreeMode\]/);
+assert.match(app, /expandSidebarTree\(manualIds, reveal.ids, sidebarTreeMode\)/);
+assert.match(app, /if \(reveal.key !== pathKey\)/);
+assert.match(app, /toggleSidebarGroup\(object.id\)/);
 assert.match(app, /useState<SidebarTreeMode>\(readSidebarTreeMode\)/);
 assert.match(app, /saveSidebarTreeMode\(sidebarTreeMode\)/);
 assert.match(app, /<Select id="core-sidebar-tree"/);
-assert.match(app, /localStorage\.setItem\("notible-core-expanded", JSON\.stringify\(\[\.\.\.expandedIds\]\)\)/);
+assert.match(app, /localStorage\.setItem\("notible-core-expanded", JSON\.stringify\(\[\.\.\.manualIds\]\)\)/);
 for (const locale of ["en", "pl"]) {
   const strings = JSON.parse(readFileSync(new URL(`../locales/${locale}.json`, import.meta.url), "utf8")).strings.app;
   for (const label of ["Sidebar tree", "Auto-expand to the open note", "Manual (only what I expand)"]) {

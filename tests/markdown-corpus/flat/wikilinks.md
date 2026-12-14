@@ -1,0 +1,1 @@
+Go to [[Other note]] and [[Target|Alias]]

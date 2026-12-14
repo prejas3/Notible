@@ -39,9 +39,11 @@ const sandbox = (...args) => execFileSync(process.execPath, [path.join(repo, "sc
     const pluginDirs = readdirSync(path.join(repo, "plugins"), { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && entry.name.startsWith("notible-") && existsSync(path.join(repo, "plugins", entry.name, "plugin.json")))
       .map((entry) => entry.name).sort();
-    for (const folder of pluginDirs) {
+    const dirs = pluginDirs.map(folder => path.join(repo, "plugins", folder));
+    if (process.argv.includes("--tour")) dirs.push(path.join(__dirname, "estimates"));
+    for (const dir of dirs) {
+      const folder = path.basename(dir);
       try {
-        const dir = path.join(repo, "plugins", folder);
         sandbox("pick", name, dir.split(path.sep).join("/"));
         const manifest = readFileSync(path.join(dir, "plugin.json"), "utf8");
         await page.evaluate(async (raw) => {
@@ -67,8 +69,9 @@ const sandbox = (...args) => execFileSync(process.execPath, [path.join(repo, "sc
       .filter((entry) => entry.isDirectory() && existsSync(path.join(repo, "plugins", "builtin", entry.name, "plugin.json")))
       .map((entry) => JSON.parse(readFileSync(path.join(repo, "plugins", "builtin", entry.name, "plugin.json"), "utf8")));
     results.push(...await require("./lib.cjs").enableAllBuiltinPlugins(ctx, builtinManifests));
-    for (const sample of require("./manifest.cjs")) {
-      try { await sample.run(ctx); results.push({ name: sample.name, ok: true }); }
+    const samples = process.argv.includes("--tour") ? [require("./samples/tour.cjs")] : require("./manifest.cjs");
+    for (const sample of samples) {
+      try { await sample.run(ctx, info); results.push({ name: sample.name, ok: true }); }
       catch (error) { results.push({ name: sample.name, ok: false, error: String(error.message || error).split("\n")[0] }); }
     }
     await page.evaluate(() => window.dispatchEvent(new Event("notible:workspace-changed")));

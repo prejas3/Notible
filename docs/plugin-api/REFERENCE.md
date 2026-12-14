@@ -278,7 +278,13 @@ context.data.types.upsert(name, schema, icon?, color?): Promise<PluginType>
 
 `schema` is JSON as text, in the shape `{"fields":{...}}`. `upsert` **merges**
 with the existing definition, so running it twice does not destroy fields
-someone else added.
+someone else added. Send just the fields you define, for example
+`context.data.types.upsert("task", JSON.stringify({ fields: { storyPoints: { type: "number" } } }))`.
+Core records the calling plugin on this device. While it is installed, its
+fields appear in Properties and Customize even when empty. After removal,
+filled extra fields remain under **Other fields**. Reading and writing back
+an entire schema does not claim unchanged legacy fields. On upgrade, submit
+your fields as a patch to register them on the device.
 
 ### Content index
 
@@ -399,7 +405,7 @@ the point of the call is to turn the bytes into an `<img>`/`data:` URI.
 It is a thin wrapper over the same primitive `data.sync.media.read` uses, so
 you no longer declare the heavyweight `data.sync` just to read one image.
 **Enforcement of whether plugins may read pasted images at all is the user
-toggle**, "Let plugins read pasted images" in Settings → Files & links — off
+toggle**, "Let plugins read pasted images" in Settings → Plugins → Access — off
 by default, for every plugin at once, because this runtime cannot tell
 plugins apart. `read` rejects (and says so) when it is off, when the file is
 missing, when it is over 20 MB, or when `ref` is malformed or an SVG.
@@ -581,7 +587,7 @@ silently overridden. Nothing fires while you type in a field or in a note,
 unless the command sets `whileTyping: true` (new in 1.23) — honoured only for a
 binding with `Mod` (Ctrl/Cmd) or Alt, so plain keys and Shift+letter always stay
 text. Use it for a shortcut people reach for mid-sentence, like opening a helper. The
-user can rebind it or disable it in Settings → Hotkeys; your declaration is
+user can rebind it or disable it in Settings → Keyboard shortcuts; your declaration is
 then only a default.
 
 **`creates`** pulls the command into the "+" menu as a first-class create
@@ -634,9 +640,17 @@ interface ViewMountContext {
   containerId?: string;        // when it is inside a container
   theme: { mode: "paper" | "night"; token(name: string): string };
   openObject(id: string, options?: { focusTitle?: boolean }): Promise<void>;
+  setBadge?(count: number): void; // workspace.sidebar only
   notifyChanged(): void;       // tell the host data changed
 }
 ```
+
+Sidebar widgets can call `context.setBadge?.(remaining)` on mount and whenever
+the number of items due changes. Each call replaces that mount's contribution.
+Use a positive safe integer. Zero or an invalid count clears it. Core sums
+mounted widgets even while folded, shows up to 99+ with the full total in
+the accessible label, and drops the count on unmount. Older hosts and other
+surfaces omit the callback.
 
 `openObject(id, { focusTitle: true })` (new in 0.98) opens the item and puts
 the caret in its title with the text selected, as Core does for a note it has
@@ -658,7 +672,7 @@ context.ui.registerSlot(name, { id, mount });
 
 | Name | Where it appears |
 |---|---|
-| `workspace.sidebar` | below the object tree |
+| `workspace.sidebar` | collapsible widgets panel above the sidebar footer |
 | `workspace.ribbon` | the bar above the sidebar actions |
 | `editor.toolbar` | the note editor's action row |
 | `editor.footer` | next to the word and character counters |
@@ -680,6 +694,32 @@ context.views.register({ id, title, mount });
 
 A view is a full-screen surface for an object, not a fragment. `objectId` and
 `containerId` in `ViewMountContext` say what it is about.
+
+### Object tabs: a screen in a container's view picker
+
+```ts
+context.views.registerObjectTab({
+  id: "budget", label: "Budget", objectTypes: ["project"],
+  mount(element, { objectId }) { /* draw */ },
+  placement: "view",            // or "actions": listed in the container's ⋯ menu instead (Core 1.1)
+  module: undefined,            // another of your tab ids: shown exactly when that one is on (Core 1.1)
+  hasContent: async (objectId) => (await context.data.objects.query({ parentId: objectId, type: "acme.budget.line", limit: 1 })).length > 0, // (Core 1.1)
+});
+```
+
+Every workspace, project and folder has one **view picker**; each object tab of a matching
+`objectTypes` is an entry in it, and the user turns tabs on and off per container under
+**⋯ → Modules and view settings…** (saved on the container as `props._modules`).
+
+- `placement: "actions"` is for screens set up once rather than looked at (rules, schemas).
+- `module` joins a sibling tab's module: one checkbox for both, within your own plugin only.
+- `hasContent(objectId)` answers "does this tab hold anything for this container?". Core asks it
+  only for a container that never chose its modules (no `_modules`: made before Core 1.1, by MCP or by a
+  script). Such a container's picker lists default tabs, tabs that answer `true`, tabs without
+  `hasContent`, and the tab open now; nothing is written to the container. Keep it read-only and
+  cheap (one small query); a throw, or no answer within 3 seconds, counts as `true`, so an error never hides your tab.
+
+All three are optional and additive, with `apiVersion` unchanged at 1.30: a Core before 1.1 ignores them and lists the tab.
 
 ### Styles
 
@@ -755,7 +795,7 @@ order.
 ```ts
 interface UiApi {
   notice(message: string, options?: {
-    timeoutMs?: number;
+    timeoutMs?: number;  // default 4000, at most 15000
     action?: { label: string; onSelect(): void | Promise<void> };  // 1.25
   }): Disposable;
   modal(options: { title: string; mount: ViewMount }): Disposable;
@@ -766,6 +806,10 @@ interface UiApi {
   openExternalUrl(url: string): Promise<void>;  // 1.30
 }
 ```
+
+A notice shows in Core's notice stack at the bottom right of the window, under
+menus and dialogs, with a close button. It stays `timeoutMs` (default 4000);
+longer values are capped at 15000, and a missing or invalid value means 4000.
 
 `openExternalUrl` opens absolute HTTP, HTTPS and mailto URLs in the system
 handler. It needs `workspace.ui` and a user gesture in the calling plugin,
@@ -1357,6 +1401,11 @@ replaces the block's source in the note, as one note undo step, and the note
 saves it. Your own write does not remount a persistent renderer. It returns
 `false` when the block is gone. A change from elsewhere (undo, sync, editing
 the source) remounts you with the new source.
+
+Once your container has the class `nq-ready`, a persistent renderer's source
+is hidden completely: not shown, not copied with a selection, not read by
+screen readers and not reachable with the arrow keys. Clicking an empty spot
+on the block's top bar still opens it for hand editing.
 
 A persistent renderer shares the document with the note editor. Core keeps note
 keystrokes away from your container; you must ignore document- and

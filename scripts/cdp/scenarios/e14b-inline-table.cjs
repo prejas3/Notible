@@ -1,4 +1,4 @@
-// Scenario E14b (Hive #2): "/New data table" puts an editable Tables grid
+// Scenario E14b (Hive #2): "/Insert data table" puts an editable Tables grid
 // inside the note, stored in the note as a ```notible-table fence.
 //
 //   NODE_PATH="$TEMP/notible-pw/node_modules" node scripts/cdp/scenarios/e14b-inline-table.cjs
@@ -101,7 +101,7 @@ async function restart(...extra) {
     page = session.page;
     await setPlugin("Editor extensions", true);
     await setPlugin("Embedded queries", true);
-    await page.getByRole("button", { name: "Notes", exact: true }).first().click().catch(() => {});
+    await page.locator(".core-list-heading-link").first().click().catch(() => {});
 
     stage = "1 insert";
     await newNote("Bystander");
@@ -109,11 +109,11 @@ async function restart(...extra) {
     await newNote("Inline table");
     const rowsBefore = await page.locator(".core-object-row").count();
     await type("/data");
-    await pick("New data table");
+    await pick("Insert data table");
     await cells().first().waitFor({ timeout: 5000 }).catch(() => {});
     check(await page.locator(".nt-embed").count() === 1, "1. /data + Enter puts one grid into the note", await editor().evaluate((el) => el.innerHTML.slice(0, 400)));
     check(await page.locator(".core-object-row").count() === rowsBefore, "1. no new object in the sidebar");
-    check(await page.locator(".core-slash-menu [role=option]", { hasText: "New data table" }).count() === 0, "1. the slash menu closed");
+    check(await page.locator(".core-slash-menu [role=option]", { hasText: "Insert data table" }).count() === 0, "1. the slash menu closed");
 
     stage = "2 fast typing";
     await cells().first().click();

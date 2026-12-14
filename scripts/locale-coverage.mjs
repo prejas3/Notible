@@ -15,6 +15,7 @@ const SKIP = /^(Ctrl|Alt|Shift|Space|Esc|N|Notible|SQLite · local-first|OK|API|
 const AREAS = [
   ["Settings panels (plugins list, updates, plugin forms)", /CoreMatrixPanel|CoreUpdateSection|CorePluginSettingsForm|PluginSettingsSurface/],
   ["Main window (sidebar, notes, menus; the Settings screens are done)", /CoreOnlyApp\.tsx/],
+  ["Help", /src\/help\//],
   ["Core shell and editor", /src\/core\//],
   ["Board / Typewriter", /typewriter/],
   ["Whiteboard", /canvas-ui/],
@@ -36,13 +37,13 @@ function literalsIn(source) {
   const lines = source.replace(/\r\n/g, "\n").split("\n");
   lines.forEach((line) => {
     if (/^\s*(import|\/\/|\*|\/\*)/.test(line)) return;
-    for (const m of line.matchAll(/\b(?:title|placeholder|aria-label|ariaLabel|label)="([^"{}]*[A-Za-z][^"{}]*)"/g)) if (!SKIP.test(m[1])) found.push(m[1]);
+    for (const m of line.matchAll(/\b(?:title|description|placeholder|aria-label|ariaLabel|label)="([^"{}]*[A-Za-z][^"{}]*)"/g)) if (!SKIP.test(m[1])) found.push(m[1]);
     for (const m of line.matchAll(/>([^<>{}\n]*?[A-Za-z][^<>{}\n]*?)<\//g)) { const text = m[1].trim(); if (text && !SKIP.test(text) && /^[A-Z]/.test(text)) found.push(text); }
   });
   return found;
 }
 
-const files = [...walk("src/core"), ...walk("src/product"), ...walk("plugins/builtin")];
+const files = [...walk("src/core"), ...walk("src/help"), ...walk("src/product"), ...walk("plugins/builtin")];
 const perFile = files.map((file) => [file.replace(/\\/g, "/"), literalsIn(readFileSync(resolve(root, file), "utf8")).length]).filter(([, n]) => n > 0);
 const perArea = new Map(AREAS.map(([name]) => [name, 0]));
 for (const [file, count] of perFile) {

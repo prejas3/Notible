@@ -46,8 +46,8 @@ export function mountSelect(el: HTMLElement, opts: SelectMountOptions): MountedC
         ariaLabel={opts.ariaLabel}
         onChange={(next) => {
           value = next;
+          render(); // The consumer may dispose the mount synchronously.
           opts.onChange(next);
-          render();
         }}
       />,
     );
@@ -70,8 +70,8 @@ export function mountDatePicker(el: HTMLElement, opts: DatePickerMountOptions): 
         ariaLabel={opts.ariaLabel}
         onChange={(next) => {
           value = next;
+          render(); // The consumer may dispose the mount synchronously.
           opts.onChange(next);
-          render();
         }}
       />,
     );

@@ -1,4 +1,5 @@
 import type { PluginObject, PluginRelation } from "../../../packages/plugin-api/src/index.ts";
+import { readerMarkdown } from "./coreMarkdownMarks.ts";
 
 export interface CoreBacklink {
   source: PluginObject;
@@ -138,7 +139,8 @@ function contextFor(text: string, target: string) {
   return lines.find((line) => extractWikilinkTargets(line).some((candidate) => normalize(candidate) === needle))?.trim() || `[[${target}]]`;
 }
 
-export function resolveBacklinks(target: PluginObject | null, objects: PluginObject[], relations: PluginRelation[] = []): CoreBacklink[] {
+/** `widgetLanguages`: a link inside a widget's hidden source (a data table cell) still counts, but its snippet is the link, not the source's JSON (READER-TEXT, NO-254). */
+export function resolveBacklinks(target: PluginObject | null, objects: PluginObject[], relations: PluginRelation[] = [], widgetLanguages: ReadonlySet<string> = new Set()): CoreBacklink[] {
   if (!target) return [];
   const targets = backlinkTargets(target);
   const backlinks = objects
@@ -146,7 +148,7 @@ export function resolveBacklinks(target: PluginObject | null, objects: PluginObj
     .map((source) => {
       const text = textFromContent(source.content);
       const match = extractWikilinkTargets(text).find((candidate) => targets.has(normalize(candidate)));
-      return match ? { source, context: contextFor(text, match), target: match } : null;
+      return match ? { source, context: contextFor(readerMarkdown(text, widgetLanguages), match), target: match } : null;
     })
     .filter((value): value is CoreBacklink => value !== null)
     .concat(
@@ -160,4 +162,23 @@ export function resolveBacklinks(target: PluginObject | null, objects: PluginObj
     );
   const unique = new Map(backlinks.map((backlink) => [backlink.source.id, backlink]));
   return [...unique.values()].sort((left, right) => left.source.title.localeCompare(right.source.title));
+}
+
+/**
+ * CCS/1 RULE:NOTE-LOOK-B (NO-256) A backlink's snippet reads as text, not Markdown:
+ * "Links to [[Look]] and **more** detail." shows as "Links to Look and more detail."
+ * A link shows its alias or the linked note's current title (`title`, null when unknown).
+ */
+export function backlinkSnippetText(line: string, title: (target: string) => string | null = () => null) {
+  return line
+    .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+\[[ xX]\]\s+|\[[ xX]\]\s+|[-*+]\s+|\d+[.)]\s+)/u, "")
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/gu, (_, target: string, alias?: string) => (alias ?? title(target.trim()) ?? target).trim())
+    .replace(/!\[([^\]]*)\]\([^)]*\)/gu, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1")
+    .replace(/(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1/gu, "$2")
+    .replace(/==(?:[a-z]+:)?(?=\S)(.+?)(?<=\S)==/gu, "$1")
+    .replace(/(^|[^\w*])\*(?=\S)([^*]+?)(?<=\S)\*(?!\w)/gu, "$1$2")
+    .replace(/(^|[^\w])_(?=\S)([^_]+?)(?<=\S)_(?!\w)/gu, "$1$2")
+    .replace(/`([^`]+)`/gu, "$1")
+    .trim();
 }

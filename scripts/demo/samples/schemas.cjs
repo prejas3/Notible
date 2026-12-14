@@ -33,7 +33,9 @@ module.exports = { name: "note-schemas", async run(ctx) {
 
   // The project tab lists the attachment with Alpha's next number.
   await openObject(ctx, "Client Alpha");
-  await ctx.page.locator(".core-object-tabs button", { hasText: /^\s*(Schemas|Schematy)\s*$/ }).click();
+  // Schemas is a ⋯ action of the project since NO-223.
+  await ctx.page.getByRole("button", { name: /^(Project actions|Działania projektu)$/ }).click();
+  await ctx.page.getByRole("menuitem", { name: /^\s*(Schemas|Schematy)\s*$/ }).click();
   const tab = ctx.page.locator(".nschemas-tab");
   await tab.waitFor({ timeout: 10000 });
   await ctx.page.waitForFunction(() => /FV\/003/.test(document.querySelector(".nschemas-tab")?.innerText ?? ""), null, { timeout: 10000 })

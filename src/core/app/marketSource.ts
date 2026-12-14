@@ -367,3 +367,16 @@ export function isOfficialReleaseUrl(url: string | null | undefined): boolean {
 export function isReservedPluginId(id: string): boolean {
   return id.toLowerCase().startsWith("notible.");
 }
+
+/**
+ * CCS/1
+ * !RULE:OFFICIAL-PLUGIN one definition for every trust label (corner caption, Settings rows, plugin detail) (NO-204)
+ * IO:(plugin id, installed registry source) -> official?
+ * RULE:official = builtin | package with a reserved `notible.` id
+ * WHY:installFromRoot refuses a `notible.` package unless its bytes came from an official release (isOfficialReleaseUrl), so a package row with that id is provenance-checked.
+ * SEC:a local-file (folder) install is never official, whatever id it claims: a stranger's folder can say `notible.nib`.
+ * SEC:entry.verified (pre-Model-A signature flag) is not used: nothing sets it for current installs.
+ */
+export function isOfficialInstall(id: string, source: string | null | undefined): boolean {
+  return source === "builtin" || (source === "package" && isReservedPluginId(id));
+}

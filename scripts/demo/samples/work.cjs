@@ -10,7 +10,8 @@ module.exports = { name: "workspaces-projects-tasks-issues", async run(ctx) {
   const time = await create(ctx, { type: "time_entry", title: "Prototype engineering", parentId: project.id, props: { date: "2026-10-08", person: "Ada", hours: 12, billable: true, billableRate: 300, costRate: 180, currency: "PLN", description: "Demo implementation" } });
   await verify(ctx, [workspace.id, project.id, tasks, issue.id, finance.id, income.id, time.id]);
   await openObject(ctx, "Demo project");
-  await ctx.page.locator(".core-object-tabs button", { hasText: /Finance/ }).click();
+  // One view picker per project since NO-223; there is no tab strip.
+  await require("../../cdp/view-picker.cjs").chooseView(ctx.page, "Finance");
   await ctx.page.locator(".pd-finance-budget").waitFor({ timeout: 10000 });
   const financeSurface = await ctx.page.locator(".pd-panel").innerText();
   const approvedBudget = await ctx.page.locator(".pd-finance-budget label", { hasText: /Approved budget/ }).locator("input").inputValue();

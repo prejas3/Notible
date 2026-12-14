@@ -54,6 +54,13 @@ export function formatTimestamp(date: Date, locale: string, includeTime = true):
   return includeTime ? `${formatted} ${date.toLocaleTimeString(locale, { timeStyle: "medium" })}` : formatted;
 }
 
+/** Short form for a quiet line (NO-256): the time alone today, the date otherwise. */
+export function formatShortTimestamp(date: Date, locale: string, now: Date = new Date()): string {
+  if (!Number.isFinite(date.getTime())) return "";
+  const today = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+  return today ? date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) : formatTimestamp(date, locale, false);
+}
+
 export function clampDate(iso: string, min?: string, max?: string): string {
   if (!iso) return iso;
   if (min && iso < min) return min;

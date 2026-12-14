@@ -557,6 +557,7 @@ pub fn apply(
         for item in &chosen {
             conn.execute("UPDATE objects SET trashed_at = ?2 WHERE id = ?1 AND trashed_at IS NULL", params![item.id, at])
                 .map_err(|e| e.to_string())?;
+            crate::trash::remember(conn, &item.id, &operation_id, true).map_err(|e| e.to_string())?;
             // Like db::trash_object: a sync apply planned before this sees it as newer.
             crate::db::mark_local_change(conn, &item.id).map_err(|e| e.to_string())?;
             let after = fingerprint(conn, &item.id).map_err(|e| e.to_string())?.unwrap_or_default();
@@ -737,16 +738,28 @@ fn supersede_purge(conn: &Connection, id: &str, deleted_at: i64) -> rusqlite::Re
 /// Notes inside an open undo window. Permanent deletion (one note or Empty
 /// trash) refuses these, so Undo can always bring them back.
 pub fn held_ids(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
+    Ok(hold_deadlines(conn)?.into_keys().collect())
+}
+
+pub(crate) fn hold_deadlines(conn: &Connection) -> rusqlite::Result<std::collections::HashMap<String, i64>> {
     ensure_schema(conn)?;
-    let rows: Vec<String> = conn
-        .prepare("SELECT items FROM mcp_cleanup_undo WHERE undone_at IS NULL AND undo_until > ?1")?
-        .query_map([now()], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(rows
-        .iter()
-        .flat_map(|items| serde_json::from_str::<Vec<serde_json::Value>>(items).unwrap_or_default())
-        .filter_map(|item| item["id"].as_str().map(str::to_string))
-        .collect())
+    let mut holds = std::collections::HashMap::new();
+    let mut stmt = conn.prepare("SELECT items, undo_until FROM mcp_cleanup_undo WHERE undone_at IS NULL AND undo_until > ?1")?;
+    let mut rows = stmt.query([now()])?;
+    while let Some(row) = rows.next()? {
+        let until: i64 = row.get(1)?;
+        let items: Vec<serde_json::Value> = serde_json::from_str(&row.get::<_, String>(0)?)
+            .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        if items.is_empty() {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        for item in items {
+            let id = item["id"].as_str().filter(|id| !id.is_empty()).ok_or(rusqlite::Error::InvalidQuery)?;
+            let deadline = holds.entry(id.to_owned()).or_insert(until);
+            *deadline = until.max(*deadline);
+        }
+    }
+    Ok(holds)
 }
 
 #[derive(Serialize, Debug)]
@@ -831,7 +844,7 @@ pub fn mcp_cleanup_apply(
     let listed: Vec<String> = titles.iter().take(20).map(|title| format!("• {}", crate::dialog_safe(title, 80))).collect();
     let body = format!(
         "An AI assistant asked to move these {count} notes to the Trash:\n\n{list}\n\n\
-         A backup is made first. You can undo this for 24 hours in Settings → MCP server, \
+         A backup is made first. You can undo this for 24 hours in Settings → AI assistants → Log, \
          and the notes stay in the Trash until you delete them yourself.",
         count = titles.len(),
         list = listed.join("\n"),

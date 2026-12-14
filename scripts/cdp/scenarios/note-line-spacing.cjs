@@ -132,7 +132,8 @@ async function run() {
       results.push([`reopened ${value}`, await lines()]);
     }
 
-    console.log(JSON.stringify({ results, compositionCaret }));
+    const devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
+    console.log(JSON.stringify({ results, compositionCaret, devicePixelRatio }));
     for (const [label, leave] of [
       ["Alt Left", async () => { await page.keyboard.press("Alt+ArrowLeft"); await waitForNote("Empty Alt Left"); await title.click(); }],
       ["Switch by Click", async () => { await row("Empty Switch by Click").click(); }],
@@ -153,9 +154,16 @@ async function run() {
 
     const [gap] = results.find(([label]) => label === "reopened Plain IDs")[1].gaps;
     assert.ok(gap > 0, "Rendered Markdown must place IDs on separate lines");
+    // Subtracting fractional DOMRect coordinates can leave tiny rounding errors.
+    const tolerancePx = 0.01;
     for (const [label, { ids: actualIds, gaps }] of results) {
       const expected = label === "mixed" || label === "reopened HTML IDs" ? [...ids, ...ids] : ids;
-      assert.deepEqual({ ids: actualIds, gaps }, { ids: expected, gaps: expected.slice(1).map(() => gap) }, label);
+      assert.deepEqual(actualIds, expected, label);
+      assert.equal(gaps.length, expected.length - 1, label);
+      for (const [index, actual] of gaps.entries()) {
+        assert.ok(Math.abs(actual - gap) <= tolerancePx,
+          `${label}: gap ${index + 1} was ${actual}px, expected ${gap}px ± ${tolerancePx}px`);
+      }
     }
     assert.deepEqual(compositionCaret, { text: ids[0], offset: ids[0].length, inParagraph: true });
 

@@ -1,0 +1,28 @@
+/* NO-223: the container's one view picker. Reads like the toolbar buttons beside it. */
+.cvp { position: relative; display: inline-flex; flex-shrink: 1; min-width: 0; }
+.cvp-trigger { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 240px; min-height: 32px; padding: 5px 9px; border: 1px solid var(--core-line); border-radius: 7px; background: var(--core-surface); color: var(--core-text); cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; }
+.cvp-trigger:hover, .cvp-trigger[aria-expanded="true"] { background: var(--core-selected-soft); }
+.cvp-trigger:focus-visible, .cvp-item:focus-visible, .cvp-action:focus-visible, .cvp-layout:focus-visible { outline: 2px solid var(--core-accent); outline-offset: 2px; }
+.cvp-trigger .cvp-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cvp-caret { flex: none; color: var(--core-muted); }
+.cvp-icon { display: inline-grid; flex: none; place-items: center; color: var(--core-muted); }
+.cvp-menu { position: absolute; top: calc(100% + 6px); inset-inline-start: 0; z-index: 45; display: grid; gap: 6px; width: max-content; min-width: 230px; max-width: min(320px, calc(100vw - 28px)); max-height: min(70vh, 560px); overflow-y: auto; box-sizing: border-box; padding: 6px; border: 1px solid var(--core-line); border-radius: 9px; background: var(--core-surface); color: var(--core-text); box-shadow: 0 10px 28px color-mix(in srgb, var(--core-text) 15%, transparent); font-size: 13px; font-weight: 400; }
+.cvp-group { display: grid; gap: 1px; }
+.cvp-heading { padding: 4px 8px 2px; color: var(--core-muted); font-size: 11px; font-weight: 600; letter-spacing: .02em; }
+.cvp-item, .cvp-action { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--core-text); cursor: pointer; font: inherit; text-align: start; }
+.cvp-item .cvp-label { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.cvp-item:hover, .cvp-action:hover { background: var(--core-selected-soft); }
+.cvp-item.is-active { color: var(--core-accent); font-weight: 600; }
+.cvp-item.is-active .cvp-icon { color: var(--core-accent); }
+.cvp-footer { display: grid; gap: 1px; padding-top: 6px; border-top: 1px solid var(--core-line); }
+.cvp-action.is-danger { color: var(--core-danger, var(--core-text)); }
+.cvp-layouts { display: grid; gap: 2px; padding-bottom: 4px; }
+.cvp-layout-row { display: flex; gap: 4px; padding: 0 6px; }
+.cvp-layout { display: grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 1px solid var(--core-line); border-radius: 6px; background: transparent; color: var(--core-muted); cursor: pointer; }
+.cvp-layout:hover { color: var(--core-text); background: var(--core-selected-soft); }
+.cvp-layout.is-active { border-color: var(--core-accent); color: var(--core-accent); background: var(--core-selected-soft); }
+.cvp-rename { box-sizing: border-box; width: 190px; min-height: 32px; padding: 5px 9px; border: 1px solid var(--core-accent); border-radius: 7px; background: var(--core-surface); color: var(--core-text); font: inherit; font-size: 13px; }
+/* Screens that do not draw the picker themselves get it in a slim row above them. */
+.core-view-picker-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; margin-bottom: 8px; border-bottom: 1px solid var(--core-line); }
+.core-view-undo { display: flex; align-items: center; gap: 10px; padding: 4px 0; color: var(--core-muted); font-size: 13px; }
+.core-view-undo button { padding: 2px 4px; border: 0; background: transparent; color: var(--core-accent); cursor: pointer; font: inherit; font-weight: 600; }

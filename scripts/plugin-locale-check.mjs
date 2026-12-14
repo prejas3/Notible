@@ -43,6 +43,8 @@ for (const name of readdirSync(pluginsDir).filter((entry) => entry.startsWith("n
   }
   if (keys.size === 0) continue;
   const manifest = JSON.parse(readFileSync(join(dir, "plugin.json"), "utf8"));
+  // Settings also translates the description supplied by the manifest.
+  if (manifest.description) keys.add(manifest.description);
   const declared = manifest.locales?.pl;
   if (declared !== "locales/pl.json") { failures.push(`${name}: plugin.json must declare "locales": { "pl": "locales/pl.json" }`); continue; }
   const file = join(dir, declared);

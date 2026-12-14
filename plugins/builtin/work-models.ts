@@ -120,7 +120,8 @@ function parseWorkRecordInput(input: unknown): { title?: string; parentId?: stri
 
 async function createWorkRecord(context: PluginContext, type: "project" | "task" | "issue", input?: unknown) {
   const parsed = parseWorkRecordInput(input);
-  const title = parsed.title ?? (type === "project" ? "New project" : `New ${type}`);
+  const defaultTitle = type === "project" ? "New project" : type === "task" ? "New task" : "New issue";
+  const title = parsed.title ?? context.i18n?.t(defaultTitle) ?? defaultTitle;
   const [types, parent] = await Promise.all([
     context.data.types.list(),
     type === "task" && parsed.parentId ? context.data.objects.get(parsed.parentId) : null,

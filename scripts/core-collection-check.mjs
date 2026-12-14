@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 
 const errors = [];
-const app = readFileSync("src/core/app/CoreOnlyApp.tsx", "utf8");
+const app = readFileSync("src/core/app/CoreOnlyApp.tsx", "utf8") + readFileSync("src/core/app/TrashPanel.tsx", "utf8");
 const css = readFileSync("src/core/app/core-only.css", "utf8");
 
 // ponytail: an explicit list, not inference. Add the name here when you add a

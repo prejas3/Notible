@@ -66,7 +66,8 @@ test("NO-181", "Polish views use per-type fields and share status colours with t
   await enablePlugin(ctx, "Finance");
   const project = await create(ctx, {
     type: "project", title: "Polish views fixture",
-    props: { statusSet: "simple", _views: [{ id: "polish", name: "Polish views", layout: "table" }] },
+    // Its module list, as a project made in the app has: a legacy one would hide the empty Finance (NO-228).
+    props: { statusSet: "simple", _modules: ["notible.views:tasks", "notible.planning:timeline", "notible.finance:finance"], _views: [{ id: "polish", name: "Polish views", layout: "table" }] },
   });
   const start = "2026-12-09";
   const due = "2026-12-10";
@@ -92,7 +93,7 @@ test("NO-181", "Polish views use per-type fields and share status colours with t
     assert.equal(await task.locator(".nb-datepicker").count(), 1);
     assert.equal(await task.getByRole("combobox", { name: "Priorytet" }).count(), 1);
 
-    await page.locator(".plugin-view-layouts").getByRole("button", { name: "Lista", exact: true }).click();
+    await require("../view-picker.cjs").showAs(page, "Lista");
     const review = page.locator(".plugin-view-list-group", { hasText: "Review task fixture" });
     await review.waitFor();
     const groups = await page.locator(".plugin-view-list-group").allTextContents();
@@ -101,20 +102,22 @@ test("NO-181", "Polish views use per-type fields and share status colours with t
     const activeStatus = page.locator(".plugin-view-list-row", { hasText: "Active task fixture" }).locator(".plugin-view-status-dot");
     const listColor = await activeStatus.evaluate((element) => getComputedStyle(element).backgroundColor);
 
-    await page.locator(".core-object-tabs").getByRole("tab", { name: "Oś czasu" }).click();
+    await require("../view-picker.cjs").chooseView(page, "Oś czasu");
     const bar = page.locator(`[data-gantt-item-id="${active.id}"] .pd-gantt-bar`);
     await bar.waitFor();
     assert.equal(await bar.evaluate((element) => getComputedStyle(element).backgroundColor), listColor);
 
-    await page.locator(".core-object-tabs").getByRole("tab", { name: "Finanse" }).click();
+    await require("../view-picker.cjs").chooseView(page, "Finanse");
     const finance = page.getByRole("button", { name: "Import i eksport", exact: true });
     await finance.click();
     assert.equal(await page.locator(".pd-finance-toolbar").getByRole("menuitem").count(), 3);
 
     await openObject(ctx, "Folder fixture");
-    const plainEditor = page.getByRole("button", { name: "Użyj zwykłego edytora notatek", exact: true });
+    // NO-223: the folder's plain-editor switch lives in its ⋯ menu.
+    await page.getByRole("button", { name: require("../../../locales/pl.json").strings.app["Folder actions"], exact: true }).click();
+    const plainEditor = page.getByRole("menuitem", { name: "Użyj zwykłego edytora notatek", exact: true });
     await plainEditor.waitFor();
-    assert.equal(await plainEditor.locator("span").textContent(), "Użyj zwykłego edytora notatek");
+    await page.keyboard.press("Escape");
   } finally {
     await page.evaluate(() => {
       localStorage.removeItem("notible-language");
@@ -216,6 +219,19 @@ test("NO-166", "W8 an empty code block consistently receives the next keystrokes
     await ui.type("codeExample");
     assert.equal(cleanText(await ui.editor.locator("pre code").textContent()), "codeExample");
   }
+});
+
+test("NO-285", "Sort lines runs from a slash on a new line in fenced code", async (ui) => {
+  await ui.slash("Code block");
+  await ui.type("b");
+  await ui.key("Enter");
+  await ui.type("a");
+  await ui.key("Enter");
+  await ui.type("/sort");
+  await ui.page.locator(".core-slash-menu [role=option]", { hasText: "Sort lines" }).click();
+  await ui.frame();
+  // The command leaves an empty line, which sorts first.
+  assert.equal(cleanText(await ui.editor.locator("pre code").textContent()), "\na\nb");
 });
 
 test("NO-166", "N1 redo restores the caret after the restored text", async (ui) => {
@@ -498,7 +514,7 @@ test("NO-195", "an Explorer-ordered note keeps every unedited byte through edit,
   assert.equal(saved.content, note.content.replace("Koniec", "Koniec!"));
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByRole("button", { name: "Download as Markdown (.md)", exact: true }).click(),
+    page.getByRole("button", { name: "Note actions", exact: true }).click().then(() => page.getByRole("menuitem", { name: "Download as Markdown (.md)", exact: true }).click()),
   ]);
   const bytes = await readFile(await download.path());
   assert.equal(bytes.toString(), source.replace("Koniec", "Koniec!"));
@@ -518,6 +534,7 @@ test("NO-180", "opening, renaming and editing a 0.99 note preserve untouched bod
   await page.waitForFunction(() => document.querySelector(".core-title-input")?.value === "Editor behaviour anchor");
   const { id } = (await invoke("list_objects", {})).find((object) => object.title === title);
   await invoke("update_object", { id, content });
+  await ui.revealRow(title);
   await page.getByText(title, { exact: true }).click();
   await editor.getByText("Koniec", { exact: true }).waitFor();
   assert.equal((await invoke("get_object", { id })).content, content, "opening");
@@ -549,7 +566,7 @@ test("NO-180", "opening, renaming and editing a 0.99 note preserve untouched bod
 
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByRole("button", { name: "Download as Markdown (.md)", exact: true }).click(),
+    page.getByRole("button", { name: "Note actions", exact: true }).click().then(() => page.getByRole("menuitem", { name: "Download as Markdown (.md)", exact: true }).click()),
   ]);
   const downloaded = await readFile(await download.path());
   assert.equal(downloaded.toString(), `# ${leftTitle}\n\n${legacyMarkdown.replace("Koniec", "Koniec!")}`);
@@ -651,6 +668,7 @@ test("NO-173", "opening and saving an existing note preserves URL and path bytes
     await invoke("update_object", { id: note.id, content });
     return note.id;
   }, { title, content });
+  await ui.revealRow(title);
   await ui.page.getByText(title, { exact: true }).click();
   await ui.editor.getByText(text, { exact: true }).waitFor();
   assert.equal(await ui.editor.locator("em").count(), 0);
@@ -1075,6 +1093,433 @@ test("NO-198", "Ctrl+Z in a new note never brings back the previous note's list"
   assert.ok(!/Parent|Child/u.test(stored ?? ""), `target saved the previous note's text: ${stored}`);
 });
 
+// CCS/1 RULE: NO-243 cases write the open note from outside the editor and read the stored note back: undo must never erase that write (UNDO-REBASE, UNDO-NATIVE).
+const flatDoc = (text) => JSON.stringify({ type: "doc", content: text.split("\n").map((line) => line ? { type: "paragraph", content: [{ type: "text", text: line }] } : { type: "paragraph" }) });
+const flatText = (raw) => JSON.parse(raw).content.map((node) => (node.content ?? []).map((child) => child.text ?? "").join("")).join("\n").replace(/\n+$/u, "");
+
+async function storedText(ui, title) {
+  const raw = await storedContent(ui, title);
+  return raw ? flatText(raw) : raw;
+}
+
+async function waitStored(ui, title, expected) {
+  const deadline = Date.now() + 8000;
+  let last;
+  while (Date.now() < deadline) {
+    last = await storedText(ui, title);
+    if (last === expected) return;
+    await ui.page.waitForTimeout(200);
+  }
+  assert.equal(last, expected, `stored ${JSON.stringify(last)}, expected ${JSON.stringify(expected)}`);
+}
+
+/** Types `first`, lets it land as its own undo step, types `second` and waits for the save. */
+async function typeTwoSteps(ui, first, second) {
+  await ui.type(first);
+  await ui.page.waitForTimeout(1000);
+  await ui.type(second);
+  await waitStored(ui, ui.title, first + second);
+}
+
+/** Writes the open note outside the editor, the way sync or a plugin does, and waits until the editor shows it. */
+async function outsideWrite(ui, text, writer, shown) {
+  await ui.page.evaluate(async ({ title, content, writer }) => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const found = (await invoke("list_objects", {})).find((object) => object.title === title);
+    const current = await invoke("get_object", { id: found.id });
+    await invoke("update_object", { id: found.id, content, expectedUpdatedAt: current.updated_at, ...(writer ? { writer } : {}) });
+    window.dispatchEvent(new Event("notible:workspace-changed"));
+  }, { title: ui.title, content: flatDoc(text), writer });
+  await ui.page.waitForFunction((shown) => document.querySelector(".core-editor-content")?.textContent.includes(shown), shown);
+  await ui.frame();
+}
+
+test("NO-243", "Ctrl+Z after a sync write undoes only my typing and keeps the synced text", async (ui) => {
+  await typeTwoSteps(ui, "Start", " typed");
+  await outsideWrite(ui, "Start typed\n\nFrom sync", "sync", "From sync");
+  await ui.editor.click();
+  await ui.key("Control+z");
+  await waitStored(ui, ui.title, "Start\n\nFrom sync");
+});
+
+test("NO-243", "Ctrl+Z after a plugin write without a writer keeps that write", async (ui) => {
+  await typeTwoSteps(ui, "Start", " typed");
+  await outsideWrite(ui, "Plugin line\n\nStart typed", undefined, "Plugin line");
+  await ui.editor.click();
+  await ui.key("Control+z");
+  await waitStored(ui, ui.title, "Plugin line\n\nStart");
+});
+
+test("NO-243", "Ctrl+Z after an AI (MCP) apply keeps the AI's text", async (ui) => {
+  await typeTwoSteps(ui, "Start", " typed");
+  const id = await ui.page.evaluate(async (title) => (await window.__TAURI_INTERNALS__.invoke("list_objects", {})).find((object) => object.title === title).id, ui.title);
+  await withMcp(ui.dbPath, async (call) => {
+    const found = { id };
+    const before = await call("get_note", { id: found.id });
+    const proposal = await call("propose_object_update", { id: found.id, title: ui.title, content: `${before.text}\n\nAdded by AI`, expectedUpdatedAt: before.updated_at });
+    await call("apply_object_update", { proposalId: proposal.proposalId });
+  });
+  await ui.page.waitForFunction(() => document.querySelector(".core-editor-content")?.textContent.includes("Added by AI"), undefined, { timeout: 8000 });
+  await ui.frame();
+  await ui.editor.click();
+  await ui.key("Control+z");
+  await waitStored(ui, ui.title, "Start\n\nAdded by AI");
+});
+
+test("NO-243", "An outside edit of my own last words stops Ctrl+Z instead of undoing it", async (ui) => {
+  await typeTwoSteps(ui, "Start", " typed");
+  await outsideWrite(ui, "Start TYPED by sync", "sync", "TYPED by sync");
+  await ui.editor.click();
+  await ui.key("Control+z");
+  await ui.page.waitForTimeout(1500);
+  assert.equal(await storedText(ui, ui.title), "Start TYPED by sync");
+  assert.equal((await ui.blocks()).map((block) => block.text).join("\n"), "Start TYPED by sync");
+});
+
+test("NO-243", "Undo from the Edit or context menu (historyUndo) uses the same history and keeps the synced text", async (ui) => {
+  await typeTwoSteps(ui, "Start", " typed");
+  await outsideWrite(ui, "Start typed\n\nFrom sync", "sync", "From sync");
+  await ui.editor.click();
+  const history = (inputType) => ui.editor.evaluate((root, inputType) => {
+    const event = new InputEvent("beforeinput", { inputType, bubbles: true, cancelable: true });
+    root.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, inputType);
+  assert.equal(await history("historyUndo"), true, "historyUndo reached the browser's own undo");
+  await waitStored(ui, ui.title, "Start\n\nFrom sync");
+  assert.equal(await history("historyRedo"), true, "historyRedo reached the browser's own redo");
+  await waitStored(ui, ui.title, "Start typed\n\nFrom sync");
+});
+
+// CCS/1 RULE: NO-244 cases are the NO-231 audit's open risks. Each is known: true until the card named in it lands; that card removes the flag (EDITOR-SUITE).
+async function storedObject(ui, title) {
+  return ui.page.evaluate(async (title) => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const found = (await invoke("list_objects", {})).find((object) => object.title === title);
+    return found && invoke("get_object", { id: found.id });
+  }, title);
+}
+
+// CCS/1 RULE: NO-242 cases (OVERWRITE-NOTICE, KEEP-REPLACED): typing wins over a simultaneous outside write; the stored note is mine, theirs is a Version history row, and a message that stays until closed opens that row.
+async function historyTexts(ui, title) {
+  return ui.page.evaluate(async (title) => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const found = (await invoke("list_objects", {})).find((object) => object.title === title);
+    const rows = await invoke("list_history", { objectId: found.id, limit: 100 });
+    return Promise.all(rows.map(async (row) => ({ ...row, patch: (await invoke("get_history_entry", { objectId: found.id, id: row.id })).patch })));
+  }, title);
+}
+
+async function assertOtherVersionOffered(ui, title, theirs) {
+  const history = await historyTexts(ui, title);
+  const kept = history.find((row) => flatText(JSON.parse(row.patch).content) === theirs);
+  assert.ok(kept, `the other version ${JSON.stringify(theirs)} is not in Version history`);
+  const notice = ui.page.locator("[data-notice=overwrite]");
+  const button = notice.getByRole("button", { name: "Show the other version" });
+  await button.waitFor({ timeout: 4000 });
+  assert.match(await notice.textContent(), /was also changed elsewhere\. Your text was kept\./u);
+  // It stays: past the 8 s an ordinary message lasts, and past further autosaves.
+  await ui.page.waitForTimeout(9000);
+  assert.ok(await button.isVisible(), "the message closed by itself");
+  return { button, kept };
+}
+
+async function assertButtonOpensVersion(ui, button, theirs) {
+  await button.click();
+  const panel = ui.page.locator(".core-history-panel");
+  await panel.waitFor();
+  await panel.locator(".core-history-list .is-selected").waitFor();
+  await ui.page.waitForFunction((theirs) => document.querySelector(".core-history-rendered")?.textContent.includes(theirs), theirs.split("\n").pop());
+  assert.equal(await ui.page.locator("[data-notice=overwrite]").count(), 0, "the message stayed after opening the version");
+  await panel.getByRole("button", { name: "Close" }).click();
+}
+
+test("NO-242", "R2: typing while a sync write lands keeps my text, keeps theirs in Version history and offers it until closed", async (ui) => {
+  await ui.type("Base");
+  await waitStored(ui, ui.title, "Base");
+  await ui.page.waitForTimeout(800);
+  await ui.type(" mine");
+  // Within the 700 ms autosave delay: the editor is dirty, so the reload is skipped.
+  await ui.page.evaluate(async ({ title, content }) => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const found = (await invoke("list_objects", {})).find((object) => object.title === title);
+    const current = await invoke("get_object", { id: found.id });
+    await invoke("update_object", { id: found.id, content, expectedUpdatedAt: current.updated_at, writer: "sync" });
+    window.dispatchEvent(new Event("notible:workspace-changed"));
+  }, { title: ui.title, content: flatDoc("Base\n\nTheirs") });
+  await waitStored(ui, ui.title, "Base mine");
+  const { button } = await assertOtherVersionOffered(ui, ui.title, "Base\n\nTheirs");
+  await assertButtonOpensVersion(ui, button, "Base\n\nTheirs");
+});
+
+test("NO-242", "R2: typing while an AI (MCP) apply lands keeps my text and offers the AI's version, marked AI", async (ui) => {
+  await ui.type("Base");
+  await waitStored(ui, ui.title, "Base");
+  await ui.page.waitForTimeout(800);
+  const id = await ui.page.evaluate(async (title) => (await window.__TAURI_INTERNALS__.invoke("list_objects", {})).find((object) => object.title === title).id, ui.title);
+  await withMcp(ui.dbPath, async (call) => {
+    const before = await call("get_note", { id });
+    const proposal = await call("propose_object_update", { id, title: ui.title, content: `${before.text}\n\nFrom AI`, expectedUpdatedAt: before.updated_at });
+    await ui.type(" mine");
+    await call("apply_object_update", { proposalId: proposal.proposalId });
+  });
+  await waitStored(ui, ui.title, "Base mine");
+  const { button, kept } = await assertOtherVersionOffered(ui, ui.title, "Base\n\nFrom AI");
+  assert.equal(kept.writer, "mcp");
+  await assertButtonOpensVersion(ui, button, "Base\n\nFrom AI");
+});
+
+test("NO-242", "R2: leaving the note right after typing over a sync write still keeps and offers theirs", async (ui) => {
+  const source = ui.title;
+  await ui.type("Base");
+  await waitStored(ui, source, "Base");
+  await ui.page.waitForTimeout(800);
+  await ui.type(" mine");
+  await ui.page.evaluate(async ({ title, content }) => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const found = (await invoke("list_objects", {})).find((object) => object.title === title);
+    const current = await invoke("get_object", { id: found.id });
+    await invoke("update_object", { id: found.id, content, expectedUpdatedAt: current.updated_at });
+  }, { title: source, content: flatDoc("Base\n\nPlugin line") });
+  await ui.newNote(`${source} next`);
+  await waitStored(ui, source, "Base mine");
+  const { button } = await assertOtherVersionOffered(ui, source, "Base\n\nPlugin line");
+  assert.match(await ui.page.locator("[data-notice=overwrite]").textContent(), new RegExp(`“${source}”`, "u"));
+  await assertButtonOpensVersion(ui, button, "Base\n\nPlugin line");
+  assert.equal(await ui.page.locator(".core-title-input").inputValue(), source);
+});
+
+test("NO-242", "A write that skipped history is kept as a version before the editor replaces it", async (ui) => {
+  await ui.type("Base");
+  await waitStored(ui, ui.title, "Base");
+  await ui.page.waitForTimeout(800);
+  await ui.type(" mine");
+  // A raw database write, as an old plugin store or an external tool would make: no history row.
+  const id = await ui.page.evaluate(async (title) => (await window.__TAURI_INTERNALS__.invoke("list_objects", {})).find((object) => object.title === title).id, ui.title);
+  execFileSync(process.execPath, ["-e", `
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(process.argv[1]);
+    db.prepare("UPDATE objects SET content = ?, updated_at = updated_at + 1 WHERE id = ?").run(process.argv[3], process.argv[2]);
+  `, ui.dbPath, id, flatDoc("Base\n\nRaw line")], { stdio: "pipe" });
+  await waitStored(ui, ui.title, "Base mine");
+  await assertOtherVersionOffered(ui, ui.title, "Base\n\nRaw line");
+});
+
+test("NO-255", "A note over the 2 MiB history cap: typing over a sync write still keeps theirs and offers it", async (ui) => {
+  await ui.type("Base");
+  await waitStored(ui, ui.title, "Base");
+  // Over the cap through a hidden prop, so the editor's text stays small.
+  await ui.page.evaluate(async (title) => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const found = (await invoke("list_objects", {})).find((object) => object.title === title);
+    const current = await invoke("get_object", { id: found.id });
+    const props = { ...JSON.parse(current.props || "{}"), _padNo255: "x".repeat(2 * 1024 * 1024 + 16) };
+    await invoke("update_object", { id: found.id, props: JSON.stringify(props), expectedUpdatedAt: current.updated_at });
+    window.dispatchEvent(new Event("notible:workspace-changed"));
+  }, ui.title);
+  await ui.page.waitForTimeout(1200);
+  await ui.type(" mine");
+  await ui.page.evaluate(async ({ title, content }) => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const found = (await invoke("list_objects", {})).find((object) => object.title === title);
+    const current = await invoke("get_object", { id: found.id });
+    await invoke("update_object", { id: found.id, content, expectedUpdatedAt: current.updated_at, writer: "sync" });
+    window.dispatchEvent(new Event("notible:workspace-changed"));
+  }, { title: ui.title, content: flatDoc("Base\n\nTheirs big") });
+  await waitStored(ui, ui.title, "Base mine");
+  const { button, kept } = await assertOtherVersionOffered(ui, ui.title, "Base\n\nTheirs big");
+  assert.ok(kept.patch.length > 2 * 1024 * 1024, "the kept version is the full one, over the cap");
+  await assertButtonOpensVersion(ui, button, "Base\n\nTheirs big");
+});
+
+// NO-231 audit's rich note (probe231.cjs): every construct, ending on a lone fence.
+const AUDIT_RICH_NOTE = [
+  "# H1", "###### H6", "", "Para with **bold**, *it*, ***both***, ==mark==, ~~gone~~, `code_x`, \\*literal\\*.",
+  "Link [docs](https://ex.org/a_b_c) and https://ex.org/x_y_z and C:\\Users\\me\\file_name.txt", "",
+  "- one", "\t- nested", "\t\t- deeper", "3. three", "4. four", "- [ ] open", "- [x] done", "",
+  "> quote line one", "> quote line two", "", "```ts", "const a = 1;", "", "const b = 2;", "```", "",
+  "| A | B |", "| --- | --- |", "| x \\| y | `z` |", "", "Footnote here[^1]", "", "[^1]: The note.", "",
+  "[[Other note|Alias]]", "", "---", "", "", "Two blanks above", "Trailing spaces  ", "<br> raw html", "```", "lone fence above",
+].join("\n");
+
+test("NO-247", "R5: typing a letter at the end and deleting it leaves the stored note byte for byte", async (ui) => {
+  await ui.type("x");
+  await waitStored(ui, ui.title, "x");
+  await outsideWrite(ui, AUDIT_RICH_NOTE, undefined, "lone fence above");
+  const before = await storedObject(ui, ui.title);
+  await ui.editor.click();
+  await ui.key("Control+End");
+  await ui.type("Q");
+  await ui.page.waitForTimeout(300);
+  await ui.key("Backspace");
+  await ui.page.waitForTimeout(2500);
+  const after = await storedObject(ui, ui.title);
+  assert.equal(after.content, before.content, "the round trip changed the stored note");
+});
+
+test("NO-247", "R5: a net-zero edit (Enter, Backspace) does not save", async (ui) => {
+  await ui.type("x");
+  await waitStored(ui, ui.title, "x");
+  await outsideWrite(ui, "Alpha\n\nBeta", undefined, "Beta");
+  const before = await storedObject(ui, ui.title);
+  await ui.editor.click();
+  await ui.key("Control+End");
+  await ui.key("Enter");
+  await ui.key("Backspace");
+  await ui.page.waitForTimeout(2500);
+  const after = await storedObject(ui, ui.title);
+  assert.equal(after.updated_at, before.updated_at, "a net-zero edit saved the note");
+  assert.equal(after.content, before.content);
+});
+
+// CCS/1 RULE: Typing cost must not grow with the note (NO-247, TYPING-BUDGET). Per key: the
+// editor's and React's work for one insertText, measured after the previous frame's layout
+// is done (that layout is reported, not budgeted: it is the browser's, and machine-bound).
+const LONG_NOTE = Array.from({ length: 3000 }, (_, i) => i % 10 === 0 ? `## Section ${i}` : `Paragraph ${i} with **bold** and a [link](https://ex.org/${i}).`).join("\n");
+const TYPING_BUDGET_MS = 5;
+
+test("NO-247", "R3: typing in a 3,000-line note stays under the per-key budget", async (ui) => {
+  await ui.type("x");
+  await waitStored(ui, ui.title, "x");
+  await outsideWrite(ui, LONG_NOTE, undefined, "Paragraph 2999");
+  await ui.editor.click();
+  await ui.key("Control+End");
+  const warmup = 10;
+  const samples = 61; // Odd count for an unambiguous median.
+  const times = await ui.editor.evaluate(async (_, count) => {
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+    const result = { handler: [], laidOut: [] };
+    for (let i = 0; i < count; i += 1) {
+      await frame();
+      document.body.getBoundingClientRect();
+      const start = performance.now();
+      document.execCommand("insertText", false, "z");
+      // React commits discrete input in a microtask queued during the event.
+      await Promise.resolve();
+      result.handler.push(performance.now() - start);
+      await frame();
+      document.body.getBoundingClientRect();
+      result.laidOut.push(performance.now() - start);
+    }
+    return result;
+  }, warmup + samples);
+  const median = (values) => values.slice(warmup).sort((a, b) => a - b)[Math.floor(samples / 2)];
+  console.log(`  long note: median ${median(times.handler).toFixed(2)} ms per key in handlers, ${median(times.laidOut).toFixed(2)} ms until laid out`);
+  assert.ok(median(times.handler) < TYPING_BUDGET_MS, `median ${median(times.handler).toFixed(2)} ms per key, budget ${TYPING_BUDGET_MS} ms`);
+  await waitStored(ui, ui.title, `${LONG_NOTE}${"z".repeat(warmup + samples)}`);
+});
+
+// Paste corpus: real-shaped clipboard HTML from other apps, through the editor's own paste handler.
+async function pasteHtml(ui, html, text) {
+  await ui.editor.evaluate((root, { html, text }) => {
+    const data = new DataTransfer();
+    data.setData("text/html", html);
+    data.setData("text/plain", text);
+    root.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+  }, { html, text });
+  await ui.frame();
+}
+
+async function pastedText(ui, html, text, expected) {
+  await pasteHtml(ui, html, text);
+  await waitStored(ui, ui.title, expected);
+}
+
+const WORD_LIST_HTML = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><body><!--StartFragment--><p class=MsoListParagraphCxSpFirst style='text-indent:-18.0pt;mso-list:l0 level1 lfo1'><![if !supportLists]><span style='font-family:Symbol'><span style='mso-list:Ignore'>\u00b7<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp;&nbsp;</span></span></span><![endif]>First bullet</p><p class=MsoListParagraphCxSpMiddle style='margin-left:72.0pt;text-indent:-18.0pt;mso-list:l0 level2 lfo1'><![if !supportLists]><span style='font-family:"Courier New"'><span style='mso-list:Ignore'>o<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp;</span></span></span><![endif]>Nested bullet</p><p class=MsoListParagraphCxSpLast style='text-indent:-18.0pt;mso-list:l0 level1 lfo1'><![if !supportLists]><span style='font-family:Symbol'><span style='mso-list:Ignore'>\u00b7<span>&nbsp;</span></span></span><![endif]>Second bullet</p><!--EndFragment--></body></html>`;
+const WORD_HEADING_HTML = `<html xmlns:o="urn:schemas-microsoft-com:office:office"><body><!--StartFragment--><h1><span lang=EN-GB>Word heading<o:p></o:p></span></h1><p class=MsoNormal>Body <b>bold</b> text.<o:p></o:p></p><!--EndFragment--></body></html>`;
+
+test("NO-246", "paste from Word: mso-list bullets become a nested list", async (ui) => {
+  await pastedText(ui, WORD_LIST_HTML, "\u00b7   First bullet\no  Nested bullet\n\u00b7   Second bullet", "- First bullet\n\t- Nested bullet\n- Second bullet");
+});
+
+test("NO-246", "paste from Word: a Heading 1 stays a heading", async (ui) => {
+  await pastedText(ui, WORD_HEADING_HTML, "Word heading\nBody bold text.", "# Word heading\nBody **bold** text.");
+});
+
+test("NO-246", "paste from a web page: a nested list keeps its nesting", async (ui) => {
+  await pastedText(ui, `<ul><li>a</li><li>b<ul><li>b1</li><li>b2</li></ul></li><li>c</li></ul>`, "a\nb\nb1\nb2\nc", "- a\n- b\n\t- b1\n\t- b2\n- c");
+});
+
+test("NO-246", "paste from a web page: a remote image keeps its address and alt text", async (ui) => {
+  await pastedText(ui, `<p>Before</p><img src="https://example.org/picture.png" alt="A picture"><p>After</p>`, "Before\nAfter", "Before\n![A picture](https://example.org/picture.png)\nAfter");
+});
+
+// CCS/1 RULE: NO-253 REMOTE-IMAGE-CARD cases: a web picture is a card, never a broken image, and nothing reaches the site until "Download into note".
+// picture.notible-test.invalid is answered inside the sandbox build (sandbox::test_remote_image): /ok.png is a 1x1 PNG, anything else a 404.
+test("NO-253", "a pasted web picture shows as a card, fetches nothing, and downloads into the note only when clicked", async (ui) => {
+  const requests = [];
+  const onRequest = (request) => { if (request.url().includes("notible-test.invalid")) requests.push(request.url()); };
+  ui.page.on("request", onRequest);
+  try {
+    const ok = "![A picture](https://picture.notible-test.invalid/ok.png)";
+    const gone = "![Gone](https://picture.notible-test.invalid/missing.png)";
+    await pastedText(ui, `<p>Before</p><img src="https://picture.notible-test.invalid/ok.png" alt="A picture"><p>Middle</p><img src="https://picture.notible-test.invalid/missing.png" alt="Gone"><p>After</p>`, "Before\nMiddle\nAfter", `Before\n${ok}\nMiddle\n${gone}\nAfter`);
+    const shown = await ui.editor.evaluate((root) => ({
+      remote: Array.from(root.querySelectorAll("img.core-md-remote-image")).map((img) => ({ src: img.getAttribute("src"), shown: img.getBoundingClientRect().width > 0 })),
+      otherImages: root.querySelectorAll("img:not(.core-md-remote-image)").length,
+      cards: Array.from(root.querySelectorAll(".core-md-remote-card")).map((card) => ({ text: card.innerText, visible: card.getBoundingClientRect().height > 0 })),
+    }));
+    assert.deepEqual(shown.remote, [{ src: null, shown: false }, { src: null, shown: false }], "a web picture's <img> has no src and is not drawn");
+    assert.equal(shown.otherImages, 0);
+    assert.equal(shown.cards.length, 2);
+    assert.ok(shown.cards.every((card) => card.visible), "the cards are visible");
+    assert.match(shown.cards[0].text, /A picture[\s\S]*picture\.notible-test\.invalid[\s\S]*Download into note/u);
+    // The card is chrome: typing next to it saves the same Markdown.
+    await ui.editor.click();
+    await ui.key("Control+End");
+    await ui.type("!");
+    const typed = `Before\n${ok}\nMiddle\n${gone}\nAfter!`;
+    await waitStored(ui, ui.title, typed);
+    // The real command refuses an address it must not fetch.
+    const refused = await ui.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("download_note_image", { url: "https://127.0.0.1/x.png" }).then(() => "fetched", (error) => String(error)));
+    assert.match(refused, /not an IP address/u);
+    // A failed download says so, re-arms the button and leaves the note as it was.
+    const goneButton = ui.editor.locator(".core-md-remote-card", { hasText: "Gone" }).locator(".core-md-remote-download");
+    await goneButton.click();
+    await ui.page.locator(".core-notice", { hasText: "Could not download the picture" }).waitFor({ timeout: 4000 });
+    await ui.page.waitForFunction(() => Array.from(document.querySelectorAll(".core-md-remote-download")).every((button) => !button.disabled));
+    assert.equal(await storedText(ui, ui.title), typed, "a failed download leaves the note as it was");
+    // A download: the note now points at a media/ copy, shown as a picture.
+    await ui.editor.locator(".core-md-remote-card", { hasText: "A picture" }).locator(".core-md-remote-download").click();
+    await ui.page.waitForFunction(() => document.querySelectorAll(".core-editor-content .core-md-remote-card").length === 1, undefined, { timeout: 8000 });
+    // The save follows the 700 ms autosave delay.
+    let stored = "";
+    for (const deadline = Date.now() + 8000; Date.now() < deadline && !stored.includes("](media/"); await ui.page.waitForTimeout(200)) stored = await storedText(ui, ui.title);
+    assert.match(stored, /^Before\n!\[A picture\]\(media\/[0-9a-f-]{36}\.png\)\nMiddle\n!\[Gone\]\(https:\/\/picture\.notible-test\.invalid\/missing\.png\)\nAfter!$/u, stored);
+    // Sandbox media is outside the asset protocol scope, so check the reference and the file rather than the pixels.
+    const file = /media\/([0-9a-f-]{36}\.png)/u.exec(stored)[1];
+    const src = await ui.editor.locator("img.core-md-image:not(.core-md-remote-image)").getAttribute("src");
+    assert.ok(decodeURIComponent(src).endsWith(`media/${file}`), src);
+    const saved = await readFile(path.join(path.dirname(ui.dbPath), "media", file));
+    assert.equal(saved.subarray(1, 4).toString(), "PNG", "the downloaded picture is saved in media/");
+    // One undo step takes the download back to the web address.
+    await ui.editor.click();
+    await ui.key("Control+z");
+    await waitStored(ui, ui.title, typed);
+    assert.deepEqual(requests, [], "the webview never requested the picture");
+  } finally {
+    ui.page.off("request", onRequest);
+  }
+});
+
+test("NO-246", "paste from Google Docs: heading, list and bold survive", async (ui) => {
+  const html = `<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1a2b3c"><h2 dir="ltr" style="line-height:1.38;margin-top:18pt"><span style="font-size:16pt;font-weight:400">Docs heading</span></h2><ul style="margin-top:0;margin-bottom:0;"><li dir="ltr" style="list-style-type:disc;"><p dir="ltr" role="presentation"><span style="font-weight:400">Docs item</span></p></li></ul><p dir="ltr"><span style="font-weight:700">Bold</span><span style="font-weight:400"> words</span></p></b>`;
+  await pastedText(ui, html, "Docs heading\nDocs item\nBold words", "## Docs heading\n- Docs item\n**Bold** words");
+});
+
+test("NO-246", "paste from VS Code: code stays a fenced block with its indentation", async (ui) => {
+  const html = `<meta charset='utf-8'><div style="color: #cccccc;background-color: #1f1f1f;font-family: Consolas, 'Courier New', monospace;font-weight: normal;font-size: 14px;line-height: 19px;white-space: pre;"><div><span style="color: #569cd6;">function</span><span style="color: #cccccc;"> </span><span style="color: #dcdcaa;">f</span><span style="color: #cccccc;">() {</span></div><div><span style="color: #cccccc;">  </span><span style="color: #c586c0;">return</span><span style="color: #cccccc;"> </span><span style="color: #b5cea8;">1</span><span style="color: #cccccc;">;</span></div><div><span style="color: #cccccc;">}</span></div></div>`;
+  await pasteHtml(ui, html, "function f() {\n  return 1;\n}");
+  await ui.page.locator(".core-dirty.is-saved").waitFor({ timeout: 8000 });
+  const text = await storedText(ui, ui.title);
+  assert.match(text, /^```[a-z]*\nfunction f\(\) \{\n {2}return 1;\n\}\n```$/u);
+});
+
+test("NO-246", "paste from Excel: cells become a table", async (ui) => {
+  const html = `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><body><!--StartFragment--><table border=0 cellpadding=0 cellspacing=0><tr height=20><td height=20 class=xl65>Name</td><td class=xl65>Count</td></tr><tr height=20><td height=20>Apples</td><td align=right>3</td></tr><!--EndFragment--></table></body></html>`;
+  await pastedText(ui, html, "Name\tCount\r\nApples\t3\r\n", "| Name | Count |\n| --- | --- |\n| Apples | 3 |");
+});
+
 const cleanText = (text) => text.replace(/\u200b/gu, "");
 
 function editorDriver(page, sandboxDir) {
@@ -1087,6 +1532,26 @@ function editorDriver(page, sandboxDir) {
   const titleField = page.locator(".core-title-input");
   const row = (title) => page.locator(".core-object-row").filter({ has: page.getByText(title, { exact: true }) }).first();
   const frame = () => page.evaluate(() => new Promise(requestAnimationFrame));
+  // NO-306: Auto-expand folds the previous note's path, so a note created inside
+  // another one may be folded away. Unfold its ancestors by hand, as a user would.
+  const revealRow = async (title) => {
+    if (await row(title).isVisible().catch(() => false)) return;
+    const ancestors = await page.evaluate(async (title) => {
+      const all = await window.__TAURI_INTERNALS__.invoke("list_objects", {});
+      const titles = [];
+      let current = all.find((object) => object.title === title && !object.trashed_at);
+      while (current?.parent_id) {
+        current = all.find((object) => object.id === current.parent_id);
+        if (current) titles.unshift(current.title);
+      }
+      return titles;
+    }, title);
+    for (const ancestor of ancestors) {
+      const treeRow = page.locator(".core-object-tree-row").filter({ has: row(ancestor) }).first();
+      if (await treeRow.locator(".core-tree-toggle .is-expanded").count() === 0) await treeRow.locator(".core-tree-toggle").click();
+    }
+    await row(title).waitFor();
+  };
   const openSlash = async (label) => {
     await key("Slash");
     await menu.waitFor();
@@ -1094,7 +1559,7 @@ function editorDriver(page, sandboxDir) {
     await frame();
   };
   return {
-    page, editor, menu, key, type, insert, option, openSlash, frame, dbPath: path.join(sandboxDir, "data", "notible.db"),
+    page, editor, menu, key, type, insert, option, openSlash, frame, revealRow, dbPath: path.join(sandboxDir, "data", "notible.db"),
     async newNote(title) {
       await page.getByRole("button", { name: "Create a note, folder or project", exact: true }).click();
       await page.getByRole("button", { name: "New note" }).first().click();
@@ -1107,6 +1572,7 @@ function editorDriver(page, sandboxDir) {
     async reopen(title) {
       await row("Editor behaviour anchor").click();
       await page.waitForFunction(() => document.querySelector(".core-title-input")?.value === "Editor behaviour anchor");
+      await revealRow(title);
       await row(title).click();
       await page.waitForFunction((title) => document.querySelector(".core-title-input")?.value === title, title);
       await frame();

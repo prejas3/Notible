@@ -62,6 +62,71 @@ export const CORE_COMMANDS: CommandRegistration[] = [
 ];
 
 /**
+ * CCS/1 RULE:SLASH-GROUPS (NO-256) The "/" menu shows its commands under group
+ * headings, in this order. The code block tools come first because they are
+ * offered only with the caret in a code block, where they are what is wanted.
+ */
+export type SlashGroup = "code" | "text" | "lists" | "blocks" | "insert" | "create";
+export const SLASH_GROUPS: readonly { id: SlashGroup; label: string }[] = [
+  { id: "code", label: tr("Code block") },
+  { id: "text", label: tr("Text") },
+  { id: "lists", label: tr("Lists") },
+  { id: "blocks", label: tr("Blocks") },
+  { id: "insert", label: tr("Insert") },
+  { id: "create", label: tr("Create") },
+];
+const SLASH_GROUP_OF: Record<string, SlashGroup> = {
+  "bullet-list": "lists", "numbered-list": "lists", "task-list": "lists",
+  link: "insert", image: "insert",
+};
+
+export function slashGroupOf(source: string, command: Pick<CommandRegistration, "id" | "creates">): SlashGroup {
+  if (source === CORE_COMMAND_SOURCE) {
+    if (command.id.startsWith(CODE_FORMAT_COMMAND)) return "code";
+    if (/^heading-[1-6]$/u.test(command.id)) return "text";
+    return SLASH_GROUP_OF[command.id] ?? "blocks";
+  }
+  return command.creates ? "create" : "blocks";
+}
+
+/** "/h2" names Heading 2 (and "/h" every heading, as "heading" starts with h). */
+export function headingShortcutMatches(source: string, commandId: string, filter: string) {
+  const level = /^h([1-6])$/iu.exec(filter.trim())?.[1];
+  return Boolean(level) && source === CORE_COMMAND_SOURCE && commandId === `heading-${level}`;
+}
+
+export interface SlashMenuItem<T> {
+  group: SlashGroup;
+  /** The command run on Enter; for a folded heading row, the level picked. */
+  entry: T;
+  /** Two or more heading levels folded into one "Heading" row with level chips. */
+  headings?: T[];
+}
+
+/**
+ * The rows of the "/" menu: the matches in group order (stable inside a group),
+ * with two or more heading levels folded into one "Heading" row. One filtered
+ * to a single level ("/h2", "/heading 3") stays its own row.
+ */
+export function slashMenuItems<T extends { pluginId: string; command: Pick<CommandRegistration, "id" | "creates"> }>(entries: readonly T[]): SlashMenuItem<T>[] {
+  const rank = (entry: T) => SLASH_GROUPS.findIndex(({ id }) => id === slashGroupOf(entry.pluginId, entry.command));
+  const sorted = entries.map((entry, index) => ({ entry, index, rank: rank(entry) }))
+    .sort((left, right) => left.rank - right.rank || left.index - right.index)
+    .map(({ entry }) => entry);
+  const isHeading = (entry: T) => entry.pluginId === CORE_COMMAND_SOURCE && /^heading-[1-6]$/u.test(entry.command.id);
+  const headings = sorted.filter(isHeading);
+  const items: SlashMenuItem<T>[] = [];
+  for (const entry of sorted) {
+    if (isHeading(entry) && headings.length > 1) {
+      if (entry === headings[0]) items.push({ group: "text", entry, headings });
+      continue;
+    }
+    items.push({ group: slashGroupOf(entry.pluginId, entry.command), entry });
+  }
+  return items;
+}
+
+/**
  * Right-click menu entries contributed by plugins, for one workspace row.
  *
  * `objectMenu` is spread into the host snapshot straight from plugin code, so

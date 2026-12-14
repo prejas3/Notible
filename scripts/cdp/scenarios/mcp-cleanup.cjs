@@ -11,7 +11,7 @@
 // moves exactly those two, logs it and blocks Delete forever; Undo restores;
 // replaying the approval fails; with the app closed requests fail with
 // app_not_running, and a restart expires the waiting request.
-// MCP-SETTINGS (Hive #29): Settings → MCP server shows the connection and the
+// MCP-SETTINGS (Hive #29): Settings → AI assistants shows the connection and the
 // two switches. Defaults (edits on, finance off); turning one on asks in the
 // app's own dialog and Cancel changes nothing; turning off needs no dialog and
 // applies to a running server at once; an env var cannot widen; no MCP tool
@@ -72,7 +72,7 @@ async function mcpClient(dbPath, env = {}) {
 
 async function openCleanup(page) {
   await page.getByRole("button", { name: "Settings", exact: true }).last().click();
-  await page.getByRole("button", { name: /^MCP server/ }).first().click();
+  await page.getByRole("button", { name: /^AI assistants/ }).first().click();
   await page.getByRole("heading", { name: "AI assistants" }).waitFor({ timeout: 10000 });
 }
 

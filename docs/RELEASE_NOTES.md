@@ -1,5 +1,106 @@
 # Notible release notes
 
+## 1.1.0
+
+Core 1.1.0 · plugin API 1.30 · MCP server 1.5.1 · official plugins: Graph 0.11.9, Habits 0.9.4, Library 0.3.2, Nib 0.2.5, Notifications 0.1.9, ReportIt 0.1.20, Schemas 0.2.3, Sync 0.4.12, Sync Simple 0.5.13, Tables 0.7.4 and Teams 0.1.6.
+
+### A new look for Settings and menus
+
+- **Settings** has one title per screen, with its icon beside it. Each group of settings sits in its own outlined card, and every section has the same width, so controls stay close to their labels. Theme, Density and long code lines are switches with two or three options. **Ctrl+K** in Settings goes to **Find a setting**. A plugin's details now replace the plugin list instead of leaving half the screen empty.
+- **Menus** (+, ⋯, right-click and the view picker) share one look: an icon and a name on every row, shortcut keys on the right, and delete actions last, after a line. The + menu shows each description in full. The view picker lists views, then the layout, then its actions, with **Delete view** last.
+- **Properties** shows the fields for the current item type, including those registered by installed plugins. You can fill in those fields and choose where they appear in **Customize**. Empty fields left over from other items no longer clutter the panel or **Customize**. If one holds a value here, expand **Other fields** to see it. All saved data stays as it was.
+- More controls follow your theme, including the date picker and menus in **Tables**, the **Share project** picker in Teams, and checkboxes and switches in Habits, ReportIt and Sync. Calendar events, Connections and the module picker use the same controls.
+- Sidebar icons stay centred when you hover over them. **Nib** opens the Help section you clicked even when two pages have the same heading.
+
+### Trash and menus
+
+- **Trash** shows which items an action will affect and checks them again before it runs. Items deleted together are restored together. Notes an AI assistant asked to delete appear as held.
+- Use the arrow keys to move through action menus. Press Escape or click outside to close a menu and return focus to its button.
+- Polish now covers Help, plugin panels and item labels.
+
+### Deadlines and reminders
+
+- Views, the Workspace, Calendar and project dashboards now agree on when work is due. Open a notification to go to its item. A missed reminder says **Reminder time passed**.
+- New **overdue** conditions in Automations use local calendar days. Existing rules keep using stored dates. To switch a rule, preview the before and after dates in that rule and select **Use local dates**.
+
+### For AI assistants
+
+- The MCP server now uses the same converters as the editor to read and write notes.
+
+### Messages
+
+- **Undo stays available when an error appears.** A successful retry clears the error. Other messages leave it visible until you close it with **×**.
+- **Messages no longer follow you or cover buttons:** "Deleted for good", "Moved", "Restored" and the other short messages now appear at the bottom right, under menus and dialogs, instead of over the buttons next to a title. A message about what you just did on a screen disappears when you go to another screen, and every message has a **×** to close it. Messages from plugins and the update notice share the same corner and no longer overlap each other; a plugin message stays at most 15 seconds.
+
+### Sidebar
+
+- Auto-expand folds the previous note’s path when you move on. Groups you expand yourself stay open across restarts.
+
+- **More room for your notes:** the sidebar is one row at the top, the note tree, and one row at the bottom. The tree shows about three times as many rows as before (15 instead of 5 at 1280×720) and is the only part that scrolls, so opening a note no longer pushes the logo, **+** and search out of view. The **All notes** heading stays at the top of the tree and takes you back to your notes.
+- **One top row:** search, the bell and **+** sit next to the logo. The bell and search are quiet icons; **+** is the one filled button.
+- **Plugin screens as a row of icons:** Graph, Habits, Libraries, ReportIt, Schemas and other plugin screens are icons with their name on hover, and Libraries, ReportIt and Schemas have icons of their own. The separate **Notes** entry is gone: the tree is your notes.
+- **The + menu in groups:** Notible's own kinds, then the kinds plugins add, then **Import Markdown…** (moved here from the bottom of the sidebar) and **More with plugins…**.
+- **One row at the bottom:** **Settings**, a button for sidebar widgets (Habits' check-offs), Nib as a small face, and **Help**. Widgets open in a panel just above that row and stay folded until you open them; if you had opened the widgets before, they stay open. Nib's answers open upward from the row, as wide as the sidebar.
+
+- **Habits due today.** The widgets button at the bottom of the sidebar shows how many habits are due today and still unchecked.
+
+### Settings
+
+- **Eight sections with plain names:** Appearance, Languages, Editor, Keyboard shortcuts, Plugins, AI assistants, Backups and recovery, About and updates. A section's title says the same as its entry in the list.
+- **Settings moved to where you look for them:** code blocks and **Print and PDF** are under Editor, what plugins may read (pasted images, calendars, linked folders) is under Plugins → **Access**, and updates are part of **About and updates**. **Files & links** and **Updates** are gone as separate sections; your choices in them are kept, and old links open the new place.
+- **Asks before deleting:** deleting a backup and removing a plugin now ask first, and say what happens.
+- **Quieter pages:** at most one filled button per page; the rest are outlined. All buttons in Settings are one size. Rarely used parts (other projects' AI permissions, linked folders, installing a language pack from GitHub) are folded until you open them, and the empty "Available" list in Languages is hidden.
+- **Polish:** **Restore**, **Cancel**, **Delete** and the other words on buttons that delete or restore now read in Polish too. They still come from Notible itself, never from a language pack.
+- **Find a setting:** a search field at the top of Settings finds any setting by its name or the words you would use ("zoom", "dark", "backup"), in English or Polish, including the settings of the plugins you have on. Each result says where it lives; Enter opens it and marks the setting. The sidebar search uses the same list.
+- **Sync has its own section:** with Notible Sync or Sync Simple on, **Settings → Sync** shows its settings one click away, instead of three levels down in Plugins.
+- **Plugin settings first:** picking a plugin in Settings → Plugins shows its settings at the top, with what it does folded under **About this plugin**.
+
+### Workspaces, projects and folders
+
+- Nested projects and folders now have the same **Back to parent** button as notes. Click any level in the breadcrumb to open it.
+
+- **One ⋯ menu next to the title** of every workspace, project and folder holds **Move to…**, **Download as Markdown (.md)**, **Modules and view settings…** and **Delete**, in the same words as the sidebar's right-click menu. Delete asks first, with the number of items inside, as it does in the sidebar.
+- **The tab strip shows only when there is something to switch to:** with one module turned on, there are no tabs. **Modules** left the tab strip for the ⋯ menu, which also reaches it when every module is off.
+- **A calmer Workspace with two jobs:** getting into a project, and seeing work that is overdue or due soon. Projects are one line of compact entries with their open count, and projects with no open work fold into "+N with no open work". **Next up** lists overdue work and work due within the next 7 days in one list, by date and then priority. Work without a due date, the counts strip, "Unfinished in notes" and "Recently changed" are no longer on the Workspace. **Capture a task** and **Triage** stay.
+- **Choose how far ahead Next up looks:** in **⋯ → Modules and view settings…** on a workspace, pick 3, 7, 14 or 30 days, or type any number from 1 to 365. The choice is saved on the workspace and synced. Overdue work is always shown.
+- **Deleting with search open takes everything inside:** deleting a workspace, project or folder while the sidebar search is open now counts and moves everything inside it to the trash, as without search. Something inside that you had already deleted on its own stays deleted when you undo.
+- **A project's toolbar fits on one row:** the view picker with its item count, the layout icons, a search icon, **Filter and sort**, **New task** and **⋯**, at any window size. The separate "19 items" row and the row of board arrows are gone: the count sits next to the view's name and the arrows sit on the board's edges.
+- **Filter and sort with quick chips:** **Overdue**, **This week** and **No deadline** (open work without a due date, which left the Workspace), each with its count; **Show** for the kind of item (replacing the narrow "Showing" picker, so "All types" reads properly in English and Polish); **Priority**; and **Sort**, which no longer disappears in the Table layout. The full condition builder waits behind **Advanced filters…**.
+- **Overdue dates in red** on cards, list rows and table cells.
+- **Escape closes the view's menus**, and opening one menu closes the other, so they no longer pile up.
+- **One view picker instead of tabs:** workspaces, projects and folders no longer show a strip of tabs, a saved-view picker and layout buttons one above the other. One picker at the top left names what you are looking at and lists everything you can look at: your saved views and Timeline and Calendar under **Work**; Planning, Finance, Whiteboard and plugin screens under **Project**. Its footer changes how the current view shows its items (**Show as**), and adds, renames, copies or deletes views (with **Undo**). The last view you chose is remembered per project.
+- **Automations and Schemas moved to ⋯:** screens you set up once open from the ⋯ menu next to the title, beside **Modules and view settings…**. A folder's switch to the plain note editor moved there too.
+- **Notes on the project page:** a project's notes and folders were only in the sidebar, and a List showing Notes stayed empty because notes in folders were never read. The view picker now has **Notes**: every note and folder in the project, at any depth, with its folder, open checkboxes (**☐ 2 open**) and when it last changed, sortable, with **New note**. Folders have it too.
+- **Views read folders:** a project's board, list, table and calendar now include the tasks and issues in its folders, not only those at its top level.
+- **List says why it is empty:** an empty List says what belongs in it, or that nothing matches the search and filters, with **Clear filters**. Its first column is named after what it shows rather than always "Task".
+- **Older projects list only what they use:** a project, folder or workspace whose modules were never chosen (made before this version, by an AI assistant or by a script) no longer lists every module in its view picker. It shows its default views plus the modules that hold something, and the view you had open; nothing is written to it until you save under **Modules and view settings…**. Plugins can say whether a screen holds anything with the new optional `hasContent` on an object tab.
+- **Empty project views stay quiet:** an empty **Planning** view is one line and **New planning item**, and only groups that hold something are shown (no empty Releases or Cycles columns). An empty **Finance** view is one line with **Set a budget**, **Add entry**, **Add time entry** and **Plan capacity** instead of four open forms; each opens only its form. **Timeline** no longer repeats its name, keeps its toolbar in one row with the view picker (dependency lines: the link button), and lists done work after open work.
+- **One Calendar in a project:** a project had two calendars, one with events only (empty even when work fell due) and one with tasks only. Now the **Calendar** under Work shows dated tasks and issues, calendar events and external calendars together, with **No deadline (N)** and today marked. Double-click a day to add a task, click its number to add an event (with Planning on), drag work to move its date. Planning's separate events-only Calendar is gone from projects; workspaces keep theirs. Events, reminders and calendar connections are kept as they were, and a project that had Planning's Calendar turned on without Tasks keeps a Calendar. A saved view shown as Calendar no longer appears as a second **Calendar** in the picker, and **Show as** no longer offers Calendar in a project or workspace; the view's settings are kept, and folders can still show a view as Calendar. The calendar's toolbar is one row: the picker, **Show closed** (now the app's own checkbox, with its count beside it), the month, **Today** and **Connections**, all at the same size.
+- **A container's header is its title and ⋯:** the back arrow next to it is gone; the path above the title takes you up.
+
+### Notes
+
+- **Typing over someone else's change is never silent:** when another device, a plugin or an AI assistant changed the note in the moment you were typing in it, your text won and theirs disappeared from the note, with at most a short message that closed by itself. Your text still wins, but their version is now always kept in Version history, and a message, **This note was also changed elsewhere. Your text was kept.**, stays until you close it. **Show the other version** opens Version history at their version. The same happens when you leave a note right after typing. Version history now also marks versions written by an AI assistant as **AI**.
+- **Very large notes keep the other version too:** in a note over 2 MB (long text or a big data table), typing over a change from another device, a plugin or an AI assistant replaced their version without keeping it, though the message said it was in Version history. It is now kept there, as in any other note.
+- **Undo never removes what sync, a plugin or an AI wrote:** when another device, a plugin or an AI assistant changed the note you have open, Ctrl+Z used to bring back the note as it was before, deleting their text and your own recent typing with it. Undo now goes back through your own edits only, and the other writer's text stays. Where their change rewrote the very words you would undo, undo stops there. **Undo** and **Redo** from the Edit menu or the right-click menu now use the same history as Ctrl+Z and Ctrl+Y.
+- **Pasting from Word, Google Docs and web pages keeps lists and images:** bullets and numbered lists pasted from Word were plain lines starting with "·", lists inside lists from a web page or Google Docs lost their nesting, bold and italic from Google Docs were lost, and a picture from a web page became an empty, broken image. Lists now paste as lists with their levels (a list inside a numbered list becomes indented bullets, and the numbering carries on after it), Google Docs bold and italic stay, and a web picture keeps its address and description in the note instead of being lost. Notible does not download it from the web; for now Notible shows only its description in place of the picture.
+- **Typing stays fast in long notes:** in a note of a few thousand lines each key took about 50 ms, so typing lagged behind. The editor now rewrites only the paragraph you are typing in, and the rest of the window waits for a pause in typing. In a 3,000-line note a key now shows within one screen frame (about 12 ms).
+- **Edits no longer add blank lines or empty saves:** after Ctrl+End under a table, code block or picture at the end of a note, every edit saved one more empty line at the end. Empty lines you add at the very end are no longer saved; lines that were already there stay. An edit that undoes itself (Enter then Backspace, "/" then Escape) no longer saves the note or adds a version to its history.
+- **A data table's raw data stays out of sight:** moving the cursor down into a data table inserted with "/" opened its raw data (lines of JSON) beside the grid, and screen readers and find-in-page read that data as text of the note. Only the grid shows now, and the arrow keys go past it. Clicking an empty spot on the table's top bar still opens the raw data for hand editing.
+- **Word counts count what you see:** a note with one word and an empty data table said "9 words · 530 characters", because the table's hidden data was counted. The word and character counts now leave a data table's data out, along with code block fence lines, and search results and backlinks no longer show that data as their snippet. Text in ordinary code blocks still counts.
+- **Web pictures no longer look broken:** a picture pasted from a web page showed as a broken image, because Notible does not load pictures from the web. It now shows as a small card with its description, the site and **Download into note**. Nothing is downloaded until you click that; the picture is then saved into the note like a pasted screenshot.
+- **Move to… on a note opens in full:** the list of destinations under a note's **Move to…** button opened shifted to the left, half hidden under the sidebar. It now opens from the button, with the search field and every destination in view.
+- **A quieter note page:** next to a note's title there is now only a Properties icon (on a narrow window) and one **⋯** (**Note actions**) with **Move to…**, **Download as Markdown (.md)**, **Print / Save as PDF**, **Version history** and **Move to trash**, as on workspaces, projects and folders. The row of outlined buttons is gone. The title lines up with the text at every window width.
+- **Saving is silent unless it needs you:** "Saving shortly…" no longer flickers beside the title. A line under the title appears only when a save takes longer than two seconds, or fails, with **Try again**.
+- **A failed save says so once, in plain words:** when a note couldn't be saved, a message in the corner also showed the technical "database is locked", and the line under the title pushed the ⋯ and Properties icons down. Now that line is the only message, and nothing next to the title moves. If you leave a note whose save fails, one plain message says your text is kept and comes back when you open the note.
+- **One quiet line under the note:** "1 backlink ▾ · 26 words · Edited 07:53". Click the backlink count to list the notes that link here; their lines now read as text instead of Markdown ("Links to Look", not "Links to [[Look]]"). Created, the full times and the character count are in the line's tooltip.
+- **Spelling marks are off:** ordinary words no longer get red underlines. Turn **Check spelling** on in Settings → Editor; it uses the interface language.
+- **A tidier "/" menu:** commands are grouped under Text, Lists, Blocks, Insert and Create, with a hint line at the top and a fade when more is below. The six headings share one **Heading** row with level buttons (← → and Enter pick one), and only the chosen command shows its description. `/h2` now goes straight to Heading 2.
+
+### For plugin authors
+
+- Sidebar widgets can call `ViewMountContext.setBadge(count)` to contribute to the total on the widgets button. Pass `0` to clear your widget’s count. Unmounting the widget clears it automatically.
+
 ## 1.0.0
 
 Core 1.0.0 · plugin API 1.30 · MCP server 1.5.0 · official plugins: ReportIt 0.1.19.
@@ -26,6 +127,11 @@ Notible 1.0 is the first stable release. The plugin API stays compatible across 
 - Search results show a note's text as you read it, without Markdown marks.
 - Project tables and lists show each item's own fields by its type, and status colours in project views match the timeline.
 
+### Settings and whiteboards
+
+- **Settings opens at the top:** clicking a Settings section right after opening Settings could show it scrolled down, with its title out of view. Each section now opens at its top, and a new screen no longer keeps the scroll of the page before it.
+- **Whiteboard menus stay on screen:** right-clicking near the bottom of the window opened the whiteboard menu partly below it, so items such as **Create tasks from cards…** could not be reached. The menu now moves up to fit.
+
 ### MCP server 1.5.0
 
 - **One-click setup for more AI clients:** Settings → MCP server → Connection has a tab for Claude Code, Codex, Claude Desktop, Cursor, VS Code, Windsurf, LM Studio, Combwork and other clients, each with its exact configuration. Where the client has a configuration file, **Add to …** writes only the Notible entry after you confirm, keeps a backup and leaves your other servers and settings alone. Cursor and VS Code get install links.
@@ -40,6 +146,7 @@ Notible 1.0 is the first stable release. The plugin API stays compatible across 
 
 ### For plugin authors
 
+- `views.register` takes three more nav icons, `"book"`, `"bar-chart"` and `"braces"`; an older Notible draws the puzzle piece for them. Libraries, ReportIt and Schemas use them.
 - Plugin API 1.30 adds `ui.openExternalUrl(url)`, which opens an HTTP, HTTPS or mailto address in the user's browser through Notible.
 - `npm run test:editor-behaviour` drives a sandboxed debug build through more than sixty editor scenarios, and every editor fix in this release has a case there.
 

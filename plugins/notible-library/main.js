@@ -207,13 +207,13 @@ let migration = Promise.resolve();
 const scheduleMigration = (context) => { migration = migration.then(() => migrateLooseItems(context), () => migrateLooseItems(context)); return migration; };
 
 export default {
-  manifest:{id:"notible.library",name:"Library",version:"0.3.1",apiVersion:"1.28",permissions:["data.read","data.write","media.read","media.write","network","workspace.ui"],networkHosts:["openlibrary.org","covers.openlibrary.org","archive.org","*.archive.org"]},
+  manifest:{id:"notible.library",name:"Library",version:"0.3.2",apiVersion:"1.28",permissions:["data.read","data.write","media.read","media.write","network","workspace.ui"],networkHosts:["openlibrary.org","covers.openlibrary.org","archive.org","*.archive.org"]},
   async onload(context){
     await context.data.types.upsert(LIBRARY_TYPE,JSON.stringify({fields:{kind:{type:"select",options:KINDS}},behaviour:{container:true}}),"library");
     await context.data.types.upsert(ITEM_TYPE,JSON.stringify({fields:{kind:{type:"select",options:KINDS},creator:{type:"text"},year:{type:"number"},isbn:{type:"text"},description:{type:"text"},status:{type:"select",options:STATUSES},rating:{type:"number"},cover:{type:"text"},link:{type:"url"},tags:{type:"tags"},finishedDate:{type:"date"}},behaviour:{treeHidden:true}}),"library");
     await scheduleMigration(context);
     context.events.on("object.created",({type})=>{if(type===ITEM_TYPE)void scheduleMigration(context);});
-    context.views.register({id:"libraries",title:"Libraries",nav:true,navIcon:"file-text",mount:({container,openObject})=>mountLibraries(context,container,openObject)});
+    context.views.register({id:"libraries",title:"Libraries",nav:true,navIcon:"book",mount:({container,openObject})=>mountLibraries(context,container,openObject)});
     context.views.registerObjectTab({id:"library",label:context.i18n.t("Library"),objectTypes:[LIBRARY_TYPE],order:0,mount:(container,tab)=>mountLibrary(context,container,tab.objectId)});
     context.views.registerObjectTab({id:"item-details",label:context.i18n.t("Library details"),objectTypes:[ITEM_TYPE],order:0,mount:(container,tab)=>mountItemDetails(context,container,tab.objectId)});
     context.ui.registerSlot("editor.toolbar",{id:"item-library-tools",mount:({container,objectId})=>objectId?mountItemToolbar(context,container,objectId):undefined});

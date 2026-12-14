@@ -15,9 +15,11 @@ module.exports = { name: "automations-queries-nib-and-slash", async run(ctx) {
     try { return JSON.parse(object.props)._automationNotes?.length > 0; } catch { return false; }
   }, automated.id, { timeout: 8000 });
   await openObject(ctx, "Demo automation project").catch((error) => { throw new Error(`Automations surface project did not open: ${error.message}`); });
-  const automationsTab = ctx.page.locator(".core-object-tabs button", { hasText: /Automations/ });
+  // Automations is a ⋯ action of the project since NO-223.
+  await ctx.page.getByRole("button", { name: "Project actions", exact: true }).click();
+  const automationsTab = ctx.page.getByRole("menuitem", { name: "Automations", exact: true });
   await automationsTab.waitFor({ timeout: 10000 }).catch(() => { throw new Error("Automations object tab was not registered"); });
-  await automationsTab.click({ force: true, timeout: 10000 }).catch((error) => { throw new Error(`Automations object tab did not open: ${error.message}`); });
+  await automationsTab.click({ timeout: 10000 }).catch((error) => { throw new Error(`Automations object tab did not open: ${error.message}`); });
   const automationRule = ctx.page.locator(".automation-rule").first();
   await automationRule.waitFor({ timeout: 10000 }).catch(() => { throw new Error("Automations pane did not render the saved rule"); });
   if (await automationRule.locator("input").first().inputValue() !== "Mark new records") throw new Error("Automations pane rendered a different rule");

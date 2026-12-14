@@ -37,27 +37,18 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     check(pane.top >= 0 && pane.top < pane.height - 100, `the plugin's details are in view after picking the last plugin (top ${pane.top} of ${pane.height})`);
 
     // Kanban: a project with 24 tasks in one column.
-    await page.getByRole("button", { name: "Back" }).click().catch(() => {});
-    await page.getByRole("button", { name: "Notes", exact: true }).first().click();
-    await page.getByRole("button", { name: "Create a note, folder or project", exact: true }).click();
-    await page.getByRole("button", { name: /^Project/ }).click();
-    await page.locator(".cmp-confirm").click();
-    await page.waitForTimeout(400);
-    await page.locator(".core-title-input").click();
-    await page.keyboard.press("Control+A");
-    await page.keyboard.type("Board height", { delay: 10 });
-    // An empty project shows its board columns (R4 T1), so tasks start from "+ New".
-    for (let i = 1; i <= 24; i += 1) {
-      await page.getByRole("button", { name: "+ New", exact: true }).click();
-      const title = page.locator("input[required]:visible");
-      await title.waitFor();
-      await title.click();
-      await page.keyboard.type(`Task ${i}`, { delay: 4 });
-      await page.locator("button:visible").filter({ hasText: /^Create$/ }).last().click();
-      await page.waitForTimeout(80);
-    }
-    await page.getByRole("button", { name: "Kanban", exact: true }).first().click().catch(() => {});
-    await page.locator(".plugin-view-kanban").first().waitFor();
+    await page.locator(".core-back-button").click();
+    await page.evaluate(async () => {
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      const content = JSON.stringify({ type: "doc", content: [{ type: "paragraph" }] });
+      const project = await invoke("create_object", { type: "project", title: "Board height", content, props: "{}", parentId: null });
+      for (let i = 1; i <= 24; i += 1) {
+        await invoke("create_object", { type: "task", title: `Task ${i}`, content, props: JSON.stringify({ status: "todo" }), parentId: project.id });
+      }
+    });
+    await page.reload();
+    await page.locator(".core-object-row", { hasText: "Board height" }).click();
+    await page.locator('[data-kanban-col="todo"] .plugin-view-kanban-card').nth(23).waitFor();
     const board = await page.evaluate(() => {
       const el = document.querySelector(".plugin-view-kanban");
       el.scrollIntoView({ block: "start" });
@@ -69,7 +60,7 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     check(board.bottom <= board.viewport, `the whole board, with its sideways scrollbar, fits in the window (bottom ${board.bottom} of ${board.viewport})`);
     check(!board.rail, "the old scrollbar rail is gone");
   } catch (error) {
-    check(false, `scenario crashed: ${error.message.split("\n")[0]}`);
+    check(false, `scenario crashed: ${error.stack}`);
   } finally {
     await browser.close().catch(() => {});
     sandboxCli("stop", NAME);

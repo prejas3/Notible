@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Checkbox, useActionMenu } from "../../src/core/ui/index.ts";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Plus, Minus, Square, BoxSelect, Image as ImageIcon, Table2, Check, ChevronRight, MoreHorizontal } from "lucide-react";
 import type { PluginContext, PluginObject } from "../../packages/plugin-api/src/index.ts";
@@ -110,6 +111,16 @@ function CanvasBoardInner({ context: rawContext, host, initialContainerId, conta
   const [connectDragFrom, setConnectDragFrom] = useState<string | null>(null);
   const [connectPreview, setConnectPreview] = useState<{ x: number; y: number } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; nodeId: string | null; at: XY } | null>(null);
+  // NO-257: a menu opened near the window's bottom edge ran off screen ("Create tasks
+  // from cards…" could not be reached). Measured before paint and moved up to fit.
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [menuTop, setMenuTop] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const element = menuRef.current;
+    if (!menu || !element) return;
+    const limit = window.innerHeight - 8;
+    setMenuTop(menu.y + element.offsetHeight > limit ? Math.max(8, limit - element.offsetHeight) : menu.y);
+  }, [menu]);
   const [sub, setSub] = useState<Sub>(null);
   const updatedAtRef = useRef(0);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
@@ -191,14 +202,7 @@ function CanvasBoardInner({ context: rawContext, host, initialContainerId, conta
     return () => window.clearTimeout(timer);
   }, [linkPickerOpen, linkQuery, context, objectId]);
 
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setMenu(null); };
-    window.addEventListener("click", close);
-    window.addEventListener("keydown", onKey);
-    return () => { window.removeEventListener("click", close); window.removeEventListener("keydown", onKey); };
-  }, [menu]);
+  useActionMenu(menu, menuRef, () => setMenu(null));
 
   const byId = useMemo(() => new Map((doc?.nodes ?? []).map((node) => [node.id, node])), [doc]);
 
@@ -225,6 +229,13 @@ function CanvasBoardInner({ context: rawContext, host, initialContainerId, conta
   }
 
   const [reportOpen, setReportOpen] = useState(false);
+  const reportRef = useRef<HTMLElement>(null);
+  const taskRef = useRef<HTMLElement>(null);
+  const linkRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  useActionMenu(reportOpen, reportRef, () => setReportOpen(false), moreRef);
+  useActionMenu(!!taskPick, taskRef, () => setTaskPick(null), moreRef);
+  useActionMenu(linkPickerOpen, linkRef, () => setLinkPickerOpen(false), moreRef);
 
   /** Every add-node helper drops the new node a little below-right of the last
    * one so a burst of clicks doesn't stack them exactly; from the right-click
@@ -542,7 +553,7 @@ function CanvasBoardInner({ context: rawContext, host, initialContainerId, conta
       <button type="button" onClick={() => pickImage()}><ImageIcon size={14} /> {t("Image")}</button>
       <input ref={fileRef} className="canvas-file-input" type="file" accept="image/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) addImage(file, imageAt.current ?? undefined); event.currentTarget.value = ""; }} />
       <span className="canvas-spacer" />
-      <button type="button" className="canvas-icon-button canvas-more" aria-label={t("More whiteboard actions")} title={t("More whiteboard actions")} onClick={(event) => { event.stopPropagation(); const box = event.currentTarget.getBoundingClientRect(); setSub(null); setMenu({ x: box.right - 4, y: box.bottom + 4, nodeId: null, at: { x: 200 - doc.viewport.x, y: 160 - doc.viewport.y } }); }}><MoreHorizontal size={14} /></button>
+      <button type="button" ref={moreRef} className="canvas-icon-button canvas-more" aria-label={t("More whiteboard actions")} title={t("More whiteboard actions")} onClick={(event) => { event.stopPropagation(); setLinkPickerOpen(false); if (menu) { setMenu(null); return; } const box = event.currentTarget.getBoundingClientRect(); setSub(null); setMenu({ x: box.right - 4, y: box.bottom + 4, nodeId: null, at: { x: 200 - doc.viewport.x, y: 160 - doc.viewport.y } }); }}><MoreHorizontal size={14} /></button>
       <div className="canvas-zoom-group">
         <button type="button" className="canvas-icon-button" onClick={() => zoomBy(-0.1)} aria-label={t("Zoom out")}><Minus size={14} /></button>
         <span className="canvas-zoom">{Math.round(doc.viewport.zoom * 100)}%</span>
@@ -550,7 +561,7 @@ function CanvasBoardInner({ context: rawContext, host, initialContainerId, conta
       </div>
     </div>
     {connectFrom && <p className="canvas-hint">{t('Click any other card to draw an arrow to it, or right-click it again and choose "Connect to…" to cancel.')}</p>}
-    {linkPickerOpen && <div className="canvas-link-picker">
+    {linkPickerOpen && <div ref={linkRef} className="canvas-link-picker">
       <input autoFocus placeholder={t("Search notes, tasks, projects…")} value={linkQuery} onChange={(event) => setLinkQuery(event.target.value)} />
       <div className="canvas-link-results">{linkResults.map((result) => <button type="button" key={result.id} onClick={() => addLink(result)}><span>{iconOf(result.type)}</span>{result.title || "Untitled"}<small>{result.type}</small></button>)}{linkResults.length === 0 && <p className="canvas-muted">{t("No matches.")}</p>}</div>
     </div>}
@@ -640,7 +651,7 @@ function CanvasBoardInner({ context: rawContext, host, initialContainerId, conta
         ))}
       </div>
     </div>
-    {menu && <div className="canvas-menu" data-flipped={menuFlipped || undefined} style={{ top: menu.y, left: menu.x }} onClick={(event) => event.stopPropagation()} onContextMenu={(event) => event.preventDefault()}>
+    {menu && <div role="menu" ref={menuRef} className="canvas-menu" data-flipped={menuFlipped || undefined} style={{ top: menuTop ?? menu.y, left: menu.x }} onClick={(event) => event.stopPropagation()} onContextMenu={(event) => event.preventDefault()}>
       {!menuNode ? <>
         <SubMenu label={t("Add")} open={sub === "add"} onToggle={(open) => setSub(open ? "add" : null)}>
           <button type="button" onClick={run(() => addCard(menu.at))}>{t("Card")}</button>
@@ -692,9 +703,9 @@ function CanvasBoardInner({ context: rawContext, host, initialContainerId, conta
       </>}
     </div>}
     {taskPick && <div className="canvas-report-backdrop" onClick={() => setTaskPick(null)}>
-      <section className="canvas-report canvas-task-pick" role="dialog" aria-modal="true" aria-label={t("Create tasks from cards")} onClick={(event) => event.stopPropagation()}>
+      <section ref={taskRef} className="canvas-report canvas-task-pick" role="dialog" aria-modal="true" aria-label={t("Create tasks from cards")} onClick={(event) => event.stopPropagation()}>
         <header><div><strong>{t("Create tasks from cards")}</strong><span>{t("Each ticked card becomes a task and links to it.")}</span></div></header>
-        <ul>{taskCandidates().map((node) => <li key={node.id}><label><input type="checkbox" checked={taskPick.has(node.id)} onChange={() => setTaskPick((current) => { const next = new Set(current); if (next.has(node.id)) next.delete(node.id); else next.add(node.id); return next; })} /> {(node.text ?? "").trim()}</label></li>)}</ul>
+        <ul>{taskCandidates().map((node) => <li key={node.id}><Checkbox label={(node.text ?? "").trim()} checked={taskPick.has(node.id)} onChange={() => setTaskPick((current) => { const next = new Set(current); if (next.has(node.id)) next.delete(node.id); else next.add(node.id); return next; })} /></li>)}</ul>
         <footer>
           <button type="button" onClick={() => setTaskPick(null)}>{t("Cancel")}</button>
           <button type="button" className="btn-primary" disabled={taskPick.size === 0} onClick={() => void createTasksFromCards(taskPick)}>{t("Create {count} tasks", { count: taskPick.size })}</button>
@@ -702,7 +713,7 @@ function CanvasBoardInner({ context: rawContext, host, initialContainerId, conta
       </section>
     </div>}
     {reportOpen && <div className="canvas-report-backdrop" onClick={() => setReportOpen(false)}>
-      <section className="canvas-report" onClick={(event) => event.stopPropagation()}>
+      <section ref={reportRef} role="dialog" aria-modal="true" aria-label={t("Board report")} className="canvas-report" onClick={(event) => event.stopPropagation()}>
         <header>
           <div><strong>{t("Board report")}</strong><span>{doc.nodes.length} {t("elements")} · {doc.edges.length} {t("connections")}</span></div>
           <button type="button" onClick={() => setReportOpen(false)}>{t("Close")}</button>

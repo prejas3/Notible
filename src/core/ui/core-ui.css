@@ -305,3 +305,75 @@
 .nb-dp-head, .nb-dp-foot { flex: 0 0 auto; }
 .nb-dp-foot { padding-top: 6px; border-top: 1px solid var(--notible-border-subtle); background: var(--notible-surface); }
 .nb-dp-foot button { min-height: 32px; }
+
+/* NO-292: the app's own checkbox (Checkbox.tsx). Selectors are doubled so they outrank
+   toolbar rules such as `.plugin-view-toolbar label` / `input` (one class + one element). */
+.nb-checkbox.nb-checkbox { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; color: var(--notible-text); font-size: 13px; font-weight: 400; white-space: nowrap; cursor: pointer; }
+.nb-checkbox.nb-checkbox:has(input:disabled) { cursor: not-allowed; opacity: .6; }
+.nb-checkbox .nb-checkbox-mark { position: relative; display: inline-grid; flex: none; place-items: center; width: 16px; height: 16px; }
+.nb-checkbox .nb-checkbox-mark > * { grid-area: 1 / 1; }
+input.nb-check.nb-check, .nb-checkbox .nb-checkbox-box.nb-checkbox-box { appearance: none; -webkit-appearance: none; box-sizing: border-box; width: 16px; height: 16px; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 1.5px solid var(--notible-border); border-radius: 5px; background: var(--notible-surface); cursor: pointer; }
+input.nb-check.nb-check:checked, input.nb-check.nb-check:indeterminate, .nb-checkbox .nb-checkbox-box.nb-checkbox-box:checked { border-color: var(--notible-accent); background: var(--notible-accent); }
+.nb-checkbox .nb-checkbox-box.nb-checkbox-box:focus-visible { outline: 2px solid var(--notible-accent); outline-offset: 2px; }
+.nb-checkbox .nb-checkbox-tick { visibility: hidden; color: var(--notible-on-accent); pointer-events: none; }
+.nb-checkbox .nb-checkbox-box:checked + .nb-checkbox-tick { visibility: visible; }
+
+/* DOM plugins use nb-check on the input itself. Keep native state and keyboard handling. */
+input.nb-check.nb-check { display: inline-grid; place-items: center; flex: none; }
+input.nb-check:checked::after, input.nb-check:indeterminate::after {
+  content: ""; width: 8px; height: 4px; border: solid var(--notible-on-accent);
+  border-width: 0 0 1.5px 1.5px; transform: translateY(-1px) rotate(-45deg);
+}
+input.nb-check:indeterminate::after { height: 0; transform: none; }
+.nb-radio { display: inline-flex; gap: 7px; align-items: center; }
+.nb-radio input.nb-radio-box {
+  appearance: none; box-sizing: border-box; margin: 0; padding: 0; width: 16px; height: 16px;
+  min-height: 0; border-radius: 50%; border: 1.5px solid var(--notible-border); background: transparent;
+}
+.nb-radio input.nb-radio-box:checked { border: 5px solid var(--notible-accent); }
+
+.core-switch { position: relative; display: inline-flex; flex: none; width: 38px; height: 22px; }
+.core-switch input { appearance: none; position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.core-switch span { display: block; width: 38px; height: 22px; border-radius: 999px; background: var(--notible-border); }
+.core-switch span::after {
+  content: ""; display: block; width: 16px; height: 16px; margin: 3px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 25%); transition: transform 160ms ease;
+}
+.core-switch input:checked + span { background: var(--notible-accent); }
+.core-switch input:checked + span::after { transform: translateX(16px); }
+
+.nb-segmented { display: inline-flex; flex-wrap: wrap; border: 1px solid transparent; border-radius: 9px; padding: 2px; gap: 2px; background: var(--notible-hover); }
+.nb-segmented > button {
+  appearance: none; padding: 5px 12px; border-radius: 7px; font-size: 13px;
+  color: var(--notible-muted); border: 1px solid transparent; background: transparent;
+}
+.nb-segmented > button[aria-pressed=true] {
+  background: var(--notible-surface); color: var(--notible-text);
+  border-color: var(--notible-border); box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+button.nb-button.nb-button, .nb-select > button.nb-control-trigger {
+  appearance: none; box-sizing: border-box; display: inline-flex; align-items: center;
+  height: 32px; min-block-size: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--notible-border);
+  background: transparent; gap: 7px; font-size: 13px; font-weight: 500; color: var(--notible-text); white-space: nowrap;
+}
+.nb-select > button.nb-control-trigger {
+  justify-content: space-between; gap: 10px; padding: 0 10px 0 12px;
+  min-width: min(100%, 180px); font-size: 13.5px; font-weight: 400;
+}
+button.nb-button.nb-button-primary { background: var(--notible-accent); border-color: var(--notible-accent); color: var(--notible-on-accent); }
+button.nb-button.nb-button-danger { border-color: color-mix(in srgb, var(--notible-danger) 45%, transparent); color: var(--notible-danger); }
+button.nb-button:hover, .nb-segmented > button:hover { box-shadow: inset 0 0 0 30px var(--notible-hover); }
+.core-switch input:focus-visible + span, :is(.nb-check, .nb-radio-box, .nb-button, .nb-segmented > button, .nb-select > button):focus-visible {
+  outline: 2px solid var(--notible-accent); outline-offset: 2px;
+}
+.core-switch.is-disabled, :is(.nb-check, .nb-radio-box, .nb-button, .nb-segmented > button):disabled { cursor: not-allowed; opacity: .55; }
+
+/* Preserve number constraints and keyboard stepping without platform widgets. */
+input[type=number], input[type=search] { appearance: textfield; }
+input::-webkit-inner-spin-button, input::-webkit-outer-spin-button,
+input::-webkit-search-cancel-button, input::-webkit-search-decoration { appearance: none; margin: 0; }
+
+label:has(> input.nb-file) { position: relative; }
+input.nb-file { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+input.nb-file + span { border: 1px dashed var(--notible-border); border-radius: 8px; padding: 10px; }
+input.nb-file:focus-visible + span { outline: 2px solid var(--notible-accent); }

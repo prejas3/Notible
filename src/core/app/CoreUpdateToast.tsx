@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Download, X } from "lucide-react";
 import { checkForUpdate, installUpdate } from "../data/core-data-api.ts";
 import { useCoreI18n } from "./core-i18n.ts";
@@ -30,7 +31,7 @@ const CHECK_ON_RETURN_AFTER = 15 * 60 * 1000;
  * nagging because a dismissed version is remembered and never offered again.
  * Same signed feed and same key as `CoreUpdateSection`: nothing new trusted.
  */
-export function CoreUpdateToast() {
+export function CoreUpdateToast({ slot }: { slot?: HTMLElement | null } = {}) {
   const { t } = useCoreI18n();
   const [version, setVersion] = useState<string | null>(null);
   const [closed, setClosed] = useState(false);
@@ -109,7 +110,8 @@ export function CoreUpdateToast() {
     setClosed(true);
   }
 
-  return (
+  // CCS/1 RULE:NOTICE-REGION | rendered into Core's one bottom-right notice stack (NO-218), so it never overlaps a notice.
+  const toast = (
     <aside className="core-update-toast" role="status" aria-live="polite">
       <div>
         <strong>{t("Notible {version} is ready", { version })}</strong>
@@ -117,7 +119,7 @@ export function CoreUpdateToast() {
           {installing
             ? t("Downloading and installing…")
             : failed
-              ? t("The update could not be installed. Try again from Settings → Updates.")
+              ? t("The update could not be installed. Try again from Settings → About and updates.")
               : t("Signed update. Notible closes and reopens on the new version.")}
         </p>
       </div>
@@ -129,4 +131,5 @@ export function CoreUpdateToast() {
       </button>
     </aside>
   );
+  return slot ? createPortal(toast, slot) : toast;
 }

@@ -217,6 +217,8 @@ export interface ViewMountContext {
   openObject(id: string): Promise<void>;
   /** API 1.30. Requires workspace.ui and a user gesture in this plugin. */
   openExternalUrl(url: string): Promise<void>;
+  /** workspace.sidebar only. Replace this widget’s due count, or clear with zero. */
+  setBadge?(count: number): void;
   /** Tell the host this surface changed data it does not own. */
   notifyChanged(): void;
 }
@@ -258,9 +260,11 @@ export interface ViewRegistration extends InternalRenderSlot {
    * Which icon the nav card uses. One of a fixed set Core knows how to draw;
    * an unrecognized or missing value falls back to a generic puzzle-piece
    * icon — so a plugin built before this field existed keeps working
-   * unchanged, and declaring it needs no API version bump.
+   * unchanged, and declaring it needs no API version bump. "book",
+   * "bar-chart" and "braces" arrived with Notible 1.1; an older Notible draws
+   * the puzzle piece for them.
    */
-  navIcon?: "network" | "check-square" | "file-text";
+  navIcon?: "network" | "check-square" | "file-text" | "book" | "bar-chart" | "braces";
 }
 /**
  * Object types Core mounts a container surface for. A tab registered for
@@ -299,6 +303,25 @@ export interface ObjectTabRegistration {
   objectTypes: Array<ObjectTabType | (string & {})>;
   /** 0-100, clamped. Builtin tabs always sort before plugin ones. */
   order?: number;
+  /** Where the tab is reached from. `"view"` (the default) lists it in the
+   * container's view picker; `"actions"` puts it in the container's ⋯ menu
+   * instead, for screens set up once rather than looked at (rules, schemas).
+   * Optional and additive: Cores before 1.1 ignore it and list the tab. */
+  placement?: "view" | "actions";
+  /**
+   * The id of another of this plugin's tabs whose module this tab belongs to: it is
+   * shown exactly when that one is turned on, and is not offered as a module of its
+   * own. Optional and additive; Cores before 1.1 ignore it and list the tab separately.
+   */
+  module?: string;
+  /**
+   * Whether this tab holds anything for one container. Asked only for a container that never
+   * chose its modules (no saved module list, e.g. made by MCP or a script): its view picker then
+   * lists default tabs, tabs that answer true, and the one open now. Read-only and cheap; a throw
+   * counts as true. Without it the tab is always listed. Optional and additive; Cores before 1.1
+   * ignore it and list the tab.
+   */
+  hasContent?(objectId: string): boolean | Promise<boolean>;
   mount(element: HTMLElement, context: ObjectTabContext): Disposable | void;
 }
 
@@ -514,7 +537,8 @@ export interface DatePickerMountOptions {
 
 export interface UiApi {
   /**
-   * A notice shows for `timeoutMs` (default 4000). `action` adds one button
+   * A notice shows for `timeoutMs` (default 4000, at most 15000) and has a close
+   * button; Core shows it in its notice stack at the bottom right. `action` adds one button
    * (label capped at 40 characters); clicking it closes the notice and calls
    * `onSelect`, which counts as a user gesture in your plugin. API 1.25; older
    * Cores ignore it and show the text alone.
@@ -691,6 +715,8 @@ export interface PluginRelation {
 
 export interface PluginType {
   name: string;
+  /** Fields contributed by plugins installed on this device, from types.list(). */
+  plugin_fields?: string[];
   schema: string;
   icon: string | null;
   color: string | null;

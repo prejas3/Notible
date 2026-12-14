@@ -54,8 +54,7 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
   const setTheme = async (label) => {
     await openSettings();
     await page.locator(".core-settings-nav button", { hasText: "Appearance" }).first().click();
-    await page.locator("#core-theme").click();
-    await page.getByRole("option", { name: label, exact: true }).click();
+    await page.locator("#core-theme").getByRole("button", { name: label, exact: true }).click();
     await page.waitForTimeout(500);
   };
   const openDiagramSettings = async () => {

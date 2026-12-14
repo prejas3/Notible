@@ -48,9 +48,11 @@ export function GrantedFolderSettings() {
     }
   }
 
+  // NO-262: under Plugins → Access, folded: it matters to people who write or side-load plugins.
   return (
-    <>
-      <div className="core-settings-group-heading"><h3>{t("Linked folders")}</h3><p>{t("Folders you picked stay readable until you unlink them. Every active plugin can read them.")}</p></div>
+    <details className="core-collection-disclosure core-granted-folders">
+      <summary>{t("Linked folders ({count})", { count: folders?.length ?? 0 })}</summary>
+      <p className="core-settings-hint">{t("Folders you picked stay readable until you unlink them. Every active plugin can read them.")}</p>
       {error && <p className="core-settings-hint">{error}</p>}
       {folders === null && !error && <p className="core-settings-hint">{t("Loading…")}</p>}
       {folders?.length === 0 && <p className="core-settings-hint">{t("No folders are linked. One is added whenever you pick a folder or a plugin package.")}</p>}
@@ -60,11 +62,12 @@ export function GrantedFolderSettings() {
       </div>}
       {folders?.map((path) => (
         <div className="core-setting-row" key={path}>
-          <div><label className="core-granted-path">{path}</label></div>
+          {/* Windows long-path prefix (\\?\) is how the folder is stored, not how anyone writes it. */}
+          <div><label className="core-granted-path" title={path}>{path.replace(/^\\\\\?\\(UNC\\)?/u, (_m, unc) => unc ? "\\\\" : "")}</label></div>
           <button type="button" className="core-secondary-action core-secondary-action-danger" onClick={() => void revoke(path)}>{t("Unlink")}</button>
         </div>
       ))}
-    </>
+    </details>
   );
 }
 
@@ -93,7 +96,7 @@ export function PluginHotkeySettings() {
       <div className="core-plugin-hotkey-list">
         {rows.map((row) => (
           <div className="core-setting-row" key={`${row.pluginId}:${row.commandId}`}>
-            <div><label>{coreHost.getPluginContext(row.pluginId)?.i18n.t(row.name) ?? t(row.name)}</label><small>{coreHost.getPluginContext(row.pluginId)?.manifest.name ?? row.pluginId}</small></div>
+            <div><label>{coreHost.getPluginContext(row.pluginId)?.i18n.t(row.name) ?? t(row.name)}</label><small>{(() => { const plugin = coreHost.getPluginContext(row.pluginId); if (!plugin) return row.pluginId; const name = plugin.manifest.name; const own = plugin.i18n.t(name); return own !== name ? own : t(name); })()}</small></div>
             <HotkeyRecorder {...row} />
           </div>
         ))}

@@ -45,7 +45,7 @@ export interface BuiltinSurfaceDefinition {
    *
    * Builtins take order < 10 so they always sort before third-party tabs.
    */
-  objectTabs?: Array<{ id: string; label: string; description?: string; objectTypes: Array<ObjectTabType | (string & {})>; defaultFor?: Array<"project" | "folder" | "space">; order?: number; viewId: string; viewProps?: Record<string, unknown> }>;
+  objectTabs?: Array<{ id: string; label: string; description?: string; objectTypes: Array<ObjectTabType | (string & {})>; defaultFor?: Array<"project" | "folder" | "space">; order?: number; viewId: string; viewProps?: Record<string, unknown>; group?: "work" | "project"; placement?: "view" | "actions"; module?: string; savedViews?: boolean; rendersViewPicker?: boolean; hasContent?: (context: PluginContext, objectId: string) => Promise<boolean> }>;
   /** Runs once at plugin load — app startup, not view mount — and keeps
    * whatever it sets up (an events.on subscription, a setInterval) alive for
    * the plugin's whole lifetime. This is the one place a builtin can react to
@@ -123,6 +123,12 @@ export function createBuiltinSurface(definition: BuiltinSurfaceDefinition): Noti
           mount: () => {},
           viewId: tab.viewId,
           viewProps: tab.viewProps,
+          group: tab.group,
+          placement: tab.placement,
+          module: tab.module,
+          savedViews: tab.savedViews,
+          rendersViewPicker: tab.rendersViewPicker,
+          hasContent: tab.hasContent ? (objectId: string) => tab.hasContent!(context, objectId) : undefined,
         } as never);
       }
       if (definition.settingsTitle) {

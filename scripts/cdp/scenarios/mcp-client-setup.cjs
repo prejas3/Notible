@@ -1,4 +1,4 @@
-// Scenario: Settings → MCP server → Connection adds Notible to AI clients
+// Scenario: Settings → AI assistants → Connection adds Notible to AI clients
 // (NO-189, MCP-CLIENT-SETUP).
 //
 //   NODE_PATH="$TEMP/notible-pw/node_modules" node scripts/cdp/scenarios/mcp-client-setup.cjs
@@ -45,7 +45,7 @@ async function connect(info) {
 
 async function openConnection(page) {
   await page.getByRole("button", { name: /^(Settings|Ustawienia)$/ }).last().click();
-  await page.getByRole("button", { name: /^(MCP server|Serwer MCP)/ }).first().click();
+  await page.getByRole("button", { name: /^(AI assistants|Asystenci AI)/ }).first().click();
   await page.locator(".core-mcp-tabs").waitFor({ timeout: 10000 });
 }
 

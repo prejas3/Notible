@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useActionMenu } from "../core/ui/index.ts";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Briefcase, Cable, Download, LayoutGrid, Package, Palette, PenTool, Puzzle, RefreshCw, RotateCw, ShieldAlert, ShieldCheck, SlidersHorizontal, Table2, Zap } from "lucide-react";
@@ -7,12 +8,11 @@ import { coreHost } from "../core/app/CoreOnlyApp";
 import { applyPluginSelection, MATRIX_SELECTION_KEY } from "./matrix-controller";
 import { CoreSwitch } from "../core/app/CoreSwitch";
 import { tr, useCoreI18n } from "../core/app/core-i18n.ts";
-import { PluginDomMount, pluginNavigationInert, takePluginSelection } from "../core/app/CorePluginSurfaces.tsx";
-import { PluginSettingsForm } from "../core/app/CorePluginSettingsForm.tsx";
-import { PluginSettingsSurface } from "../core/app/PluginSettingsSurface.tsx";
+import { pluginNavigationInert, takePluginSelection } from "../core/app/CorePluginSurfaces.tsx";
+import { PluginSettingsBlocks } from "../core/app/CorePluginSettingsBlocks.tsx";
 import { renderCoreMarkdown } from "../core/app/CoreMarkdownEditor.tsx";
 import { usePluginCatalog, type MarketEntry } from "../core/app/usePluginCatalog.ts";
-import { isOfficialReleaseUrl, isReservedPluginId } from "../core/app/marketSource.ts";
+import { isOfficialInstall, isOfficialReleaseUrl } from "../core/app/marketSource.ts";
 import { buildPluginRows, type LocalEntry, type PluginRow } from "./plugin-rows.ts";
 import {
   PLUGIN_CATEGORIES,
@@ -140,13 +140,8 @@ export function CoreMatrixPanel({ tab = "all", entries = [], detailContainer, em
   const [pendingInstall, setPendingInstall] = useState<MarketEntry | null>(null);
   /** Right-click on an installed plugin: Reload, Remove (row actions live there, not as icons). */
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; row: PluginRow } | null>(null);
-  useEffect(() => {
-    if (!rowMenu) return;
-    const close = () => setRowMenu(null);
-    window.addEventListener("pointerdown", close);
-    window.addEventListener("keydown", close);
-    return () => { window.removeEventListener("pointerdown", close); window.removeEventListener("keydown", close); };
-  }, [rowMenu]);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useActionMenu(rowMenu, menuRef, () => setRowMenu(null));
   const [updatingAll, setUpdatingAll] = useState(false);
 
   const catalog = usePluginCatalog({
@@ -158,9 +153,9 @@ export function CoreMatrixPanel({ tab = "all", entries = [], detailContainer, em
   // A `notible.` package can only have come from an official release (Core
   // refuses it otherwise), so it is official before the catalogue has even
   // loaded — the label used to flip Community → Official (audit V-PLUGINS-03).
+  // CCS/1 RULE:OFFICIAL-PLUGIN same definition as the corner caption (isOfficialInstall).
   const isOfficial = (row: PluginRow) => row.source === "local"
-    && entries.find((entry) => entry.plugin_id === row.id)?.source === "package"
-    && (isReservedPluginId(row.id) || isOfficialReleaseUrl(catalog.entryFor(row.id)?.zipUrl));
+    && isOfficialInstall(row.id, entries.find((entry) => entry.plugin_id === row.id)?.source);
 
   useEffect(() => {
     const stored = readStoredSelection();
@@ -379,7 +374,7 @@ export function CoreMatrixPanel({ tab = "all", entries = [], detailContainer, em
                 const hasUpdate = !!update?.isNewer && update.installable;
                 const rowBusy = catalog.busyId === row.id;
                 return (
-                  <div key={row.id} className={`core-plugin-index-row ${row.id === selectedId ? "is-selected" : ""}`} onContextMenu={row.source === "local" ? (event) => { event.preventDefault(); setRowMenu({ x: event.clientX, y: event.clientY, row }); } : undefined}>
+                  <div key={row.id} className={`core-plugin-index-row ${row.id === selectedId ? "is-selected" : ""}`} onContextMenu={row.source === "local" ? (event) => { event.preventDefault(); event.currentTarget.querySelector<HTMLButtonElement>(".core-plugin-index-open")?.focus(); setRowMenu({ x: event.clientX, y: event.clientY, row }); } : undefined}>
                     <button type="button" className="core-plugin-index-open" onClick={() => select(row.id)} aria-pressed={row.id === selectedId}>
                       <Icon size={16} className="core-plugin-index-icon" aria-hidden="true" />
                       <span className="core-plugin-index-name">{row.source === "core" ? t(row.name) : row.name}</span>
@@ -440,7 +435,7 @@ export function CoreMatrixPanel({ tab = "all", entries = [], detailContainer, em
     <>
       {list}
       {rowMenu && createPortal(
-        <div className="core-create-menu core-row-context-menu" role="menu" style={{ position: "fixed", left: rowMenu.x, top: rowMenu.y }} onPointerDown={(event) => event.stopPropagation()}>
+        <div ref={menuRef} className="core-create-menu core-row-context-menu" role="menu" style={{ position: "fixed", left: rowMenu.x, top: rowMenu.y }} onPointerDown={(event) => event.stopPropagation()}>
           {onReloadLocal && <button type="button" onClick={() => { const target = rowMenu.row; setRowMenu(null); if (!pluginNavigationInert()) onReloadLocal(target); }}><RotateCw size={15} /> {t("Reload")}</button>}
           {onRemoveLocal && <button type="button" className="core-menu-item-danger" onClick={() => { const target = rowMenu.row; setRowMenu(null); if (!pluginNavigationInert()) onRemoveLocal(target); }}>{t("Remove")}</button>}
         </div>,
@@ -468,6 +463,9 @@ export function CoreMatrixPanel({ tab = "all", entries = [], detailContainer, em
 
 type PluginSnapshot = ReturnType<typeof coreHost.getSnapshot>[number];
 
+/** The sync plugins: their settings open in Settings → Sync (keep in step with CoreOnlyApp). */
+const SYNC_PLUGIN_IDS = ["notible.sync", "notible.sync.simple"];
+
 function PluginDetail({ row, activeIds, snapshot, guide, author, busy, official, onToggle, onReload, onRemove, ownManifest, marketDescription, onBack }: {
   row: PluginRow;
   ownManifest?: Record<string, unknown> | null;
@@ -489,7 +487,8 @@ function PluginDetail({ row, activeIds, snapshot, guide, author, busy, official,
   // they all used to fall back to one generic sentence (audit V-PLUGINS-02).
   const ownDescription = typeof ownManifest?.description === "string" ? ownManifest.description : undefined;
   const longDescription = PLUGIN_LONG_DESCRIPTIONS[row.id];
-  const description = longDescription ? t(longDescription) : manifest?.description ?? ownDescription ?? marketDescription ?? "";
+  const pluginText = (key: string) => coreHost.getPluginContext(row.id)?.i18n.t(key) ?? t(key);
+  const description = longDescription ? t(longDescription) : pluginText(manifest?.description ?? ownDescription ?? marketDescription ?? "");
   const example = PLUGIN_EXAMPLES[row.id];
   const whereLines = PLUGIN_WHERE[row.id] ? [t(PLUGIN_WHERE[row.id])] : foundAt(row.id, t);
   const needs = (PLUGIN_NEEDS[row.id] ?? []).filter((needed) => !activeIds.includes(needed));
@@ -504,6 +503,14 @@ function PluginDetail({ row, activeIds, snapshot, guide, author, busy, official,
   // kept schema + mount, so those panels silently vanished. PluginSettingsSurface
   // already resolves the react-loader descriptor.
   const renderEntries = allSettings.filter((entry) => !entry.schema && !entry.mount && (entry as { render?: unknown }).render);
+  const hasSettings = mountEntries.length + schemaEntries.length + renderEntries.length > 0;
+  // NO-263: the sync plugins' settings have their own page, Settings → Sync; drawing them here too
+  // would mount the same panel twice.
+  const ownPage = SYNC_PLUGIN_IDS.includes(row.id);
+  // A call, not a component: a component declared here would remount (and refold) on every render.
+  const aboutFold = (children: ReactNode) => hasSettings
+    ? <details className="core-matrix-detail-part core-plugin-about-fold"><summary><strong>{t("About this plugin")}</strong></summary>{children}</details>
+    : children;
 
   return (
     <div className="core-plugin-detail">
@@ -518,6 +525,13 @@ function PluginDetail({ row, activeIds, snapshot, guide, author, busy, official,
         </div>
       </div>
 
+      {hasSettings && ownPage && <div className="core-matrix-detail-part core-plugin-settings-elsewhere">
+        <strong>{t("Settings")}</strong>
+        <p>{t("Its settings have their own page.")} <button type="button" className="core-inline-link" onClick={() => window.dispatchEvent(new CustomEvent("notible:core-settings-navigate", { detail: { settingsSection: "sync" } }))}>{t("Open Sync settings")}</button></p>
+      </div>}
+      {hasSettings && !ownPage && <PluginSettingsBlocks pluginId={row.id} settings={allSettings} builtin={row.source === "core"} />}
+
+      {aboutFold(<>
       {description && <p>{description}</p>}
 
       <div className="core-matrix-detail-part">
@@ -589,10 +603,10 @@ function PluginDetail({ row, activeIds, snapshot, guide, author, busy, official,
         // Built-ins' internal "status" command is plumbing, not something the plugin adds.
         const commands = snapshot.commands.filter((command) => command.id !== "status");
         const named: Row[] = [
-          ...snapshot.views.map((view) => ({ key: `view:${view.id}`, icon: <LayoutGrid size={14} />, title: row.source === "core" ? t(view.title) : view.title })),
+          ...snapshot.views.map((view) => ({ key: `view:${view.id}`, icon: <LayoutGrid size={14} />, title: pluginText(view.title) })),
           // I18N (Hive #58): builtin titles and command text go through t() like the view titles above.
-          ...snapshot.settings.map((entry) => ({ key: `settings:${entry.id}`, icon: <SlidersHorizontal size={14} />, title: row.source === "core" ? t(entry.title) : entry.title })),
-          ...commands.filter((command) => command.description).map((command) => ({ key: `cmd:${command.id}`, icon: <Zap size={14} />, title: row.source === "core" ? t(command.name) : command.name, detail: row.source === "core" ? t(command.description!) : command.description })),
+          ...snapshot.settings.map((entry) => ({ key: `settings:${entry.id}`, icon: <SlidersHorizontal size={14} />, title: pluginText(entry.title) })),
+          ...commands.filter((command) => command.description).map((command) => ({ key: `cmd:${command.id}`, icon: <Zap size={14} />, title: pluginText(command.name), detail: pluginText(command.description!) })),
         ];
         const undescribedCommands = commands.length - commands.filter((command) => command.description).length;
         const slotCount = Object.values(snapshot.slots).flat().length;
@@ -626,26 +640,7 @@ function PluginDetail({ row, activeIds, snapshot, guide, author, busy, official,
         <p>{networkHosts.join(", ")}</p>
       </div>}
 
-      {mountEntries.map((entry) => (
-        <div className="core-matrix-detail-part" key={entry.id}>
-          <strong>{row.source === "core" ? t(entry.title) : entry.title}</strong>
-          <PluginDomMount mount={entry.mount!} pluginId={row.id} />
-        </div>
-      ))}
-
-      {schemaEntries.map((entry) => (
-        <div className="core-matrix-detail-part" key={entry.id}>
-          <strong>{row.source === "core" ? t(entry.title) : entry.title}</strong>
-          <PluginSettingsForm pluginId={row.id} schema={entry.schema!} />
-        </div>
-      ))}
-
-      {renderEntries.map((entry) => (
-        <div className="core-matrix-detail-part" key={entry.id}>
-          <strong>{row.source === "core" ? t(entry.title) : entry.title}</strong>
-          <PluginSettingsSurface item={{ key: `${row.id}:${entry.id}`, pluginId: row.id, registration: entry }} />
-        </div>
-      ))}
+      </>)}
     </div>
   );
 }
@@ -658,11 +653,12 @@ function foundAt(pluginId: string, t: (key: string, values?: Record<string, stri
   const snapshot = coreHost.getSnapshot(pluginId)[0];
   if (!snapshot) return [];
   const lines: string[] = [];
-  const creates = snapshot.commands.flatMap((command) => command.creates ? [command.creates.label] : []);
+  const pluginText = (key: string) => coreHost.getPluginContext(pluginId)?.i18n.t(key) ?? t(key);
+  const creates = snapshot.commands.flatMap((command) => command.creates ? [pluginText(command.creates.label)] : []);
   if (creates.length) lines.push(t("The + menu: {list}", { list: creates.join(", ") }));
-  const tabs = snapshot.objectTabs.map((tab) => tab.label);
+  const tabs = snapshot.objectTabs.map((tab) => pluginText(tab.label));
   if (tabs.length) lines.push(t("A project's Modules: {list}", { list: tabs.join(", ") }));
-  const nav = snapshot.views.filter((view) => (view as { nav?: boolean }).nav).map((view) => view.title);
+  const nav = snapshot.views.filter((view) => (view as { nav?: boolean }).nav).map((view) => pluginText(view.title));
   if (nav.length) lines.push(t("The sidebar: {list}", { list: nav.join(", ") }));
   if (snapshot.codeBlocks.length) lines.push(t("In a note: type / for its blocks"));
   if (snapshot.slots["workspace.corner"]?.length) lines.push(t("The bottom-left corner of your notes"));

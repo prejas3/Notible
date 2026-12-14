@@ -5,7 +5,7 @@
 //
 // Installs plugins/examples/corner-helper as a local plugin (registry +
 // trust, the native dialog auto-approved by the sandbox), then checks: the
-// corner shows bottom-left of the note area with Core's caption, the plugin
+// corner docks in the sidebar above the footer with Core's caption, the plugin
 // sees Help topics and Planning as "disabled", a call without a click is
 // refused, Help and Settings hide the corner without unmounting it, "Turn on
 // Planning" lands on Planning's details and ignores an immediate click, and
@@ -51,7 +51,7 @@ const CREATE = { name: "Create a note, folder or project", exact: true };
     await page.reload();
     await page.getByRole("button", CREATE).waitFor({ timeout: 30000 });
     // A first run may open on Help, where the corner is (rightly) hidden.
-    await page.locator(".core-nav button", { hasText: "Notes" }).first().click();
+    await page.locator(".core-list-heading-link").first().click();
     const corner = page.locator(".core-corner");
     await corner.waitFor({ timeout: 20000 }).catch(async (error) => {
       const registry = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("list_plugin_registry"));
@@ -59,16 +59,23 @@ const CREATE = { name: "Create a note, folder or project", exact: true };
       throw new Error(`${error.message.split("\n")[0]} — registry: ${JSON.stringify(registry.map((entry) => [entry.plugin_id, entry.state, entry.last_error]))}`);
     });
 
-    const layout = await page.evaluate(() => {
-      const box = document.querySelector(".core-corner").getBoundingClientRect();
-      const main = document.querySelector(".core-main").getBoundingClientRect();
-      const sidebar = document.querySelector(".core-sidebar").getBoundingClientRect();
-      return { left: box.left, bottom: box.bottom, mainLeft: main.left, sidebarRight: sidebar.right, height: innerHeight, width: innerWidth, docWidth: document.documentElement.scrollWidth };
+    const layout = await corner.evaluate((el) => {
+      const dock = el.getBoundingClientRect();
+      const sidebar = el.closest(".core-sidebar");
+      const bounds = sidebar.getBoundingClientRect();
+      const footer = sidebar.querySelector(".core-sidebar-utilities").getBoundingClientRect();
+      return {
+        inside: dock.left >= bounds.left && dock.right <= bounds.right && dock.top >= bounds.top && dock.bottom <= bounds.bottom,
+        dockBottom: dock.bottom, footerTop: footer.top,
+        width: innerWidth, docWidth: document.documentElement.scrollWidth,
+      };
     });
-    check(layout.left >= layout.mainLeft && layout.left >= layout.sidebarRight, `the corner sits in the note area, not over the sidebar (left ${Math.round(layout.left)}, main ${Math.round(layout.mainLeft)})`);
-    check(layout.bottom <= layout.height && layout.bottom > layout.height - 40, `the corner hugs the bottom of the window (bottom ${Math.round(layout.bottom)} of ${layout.height})`);
+    check(layout.inside, "the helper dock fits inside the sidebar");
+    check(layout.dockBottom <= layout.footerTop, `the dock sits above the sidebar footer (bottom ${layout.dockBottom}, footer top ${layout.footerTop})`);
     check(layout.docWidth <= layout.width, `nothing is drawn wider than the window (${layout.docWidth} of ${layout.width})`);
-    const caption = await page.locator(".core-corner-caption").textContent();
+    const captionElement = corner.locator(".core-corner-caption");
+    await captionElement.waitFor({ state: "visible" });
+    const caption = await captionElement.textContent();
     check(caption.includes("Corner helper example") && caption.includes("example.corner-helper"), `Core draws the caption under the box ("${caption}")`);
 
     const box = page.locator(".corner-helper-example");

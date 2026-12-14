@@ -1,3 +1,4 @@
+import { useActionMenu } from "../../src/core/ui/index.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { PluginContext, PluginObject, PluginRelation } from "../../packages/plugin-api/src/index.ts";
@@ -265,12 +266,8 @@ export default function TypewriterBoard({ context, manuscriptId }: Props) {
     const sub = context.events.on("object.updated", () => void load());
     return () => sub.dispose();
   }, [context, load]);
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
-  }, [menu]);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useActionMenu(menu, menuRef, () => setMenu(null));
 
   // Reading order for auto-placing scenes that have no saved position.
   const rank = useMemo(
@@ -847,7 +844,7 @@ export default function TypewriterBoard({ context, manuscriptId }: Props) {
       )}
 
       {menu && (
-        <div className="tw-menu" style={{ top: menu.y, left: menu.x }} onClick={(event) => event.stopPropagation()}>
+        <div ref={menuRef} role="menu" className="tw-menu" style={{ top: menu.y, left: menu.x }} onClick={(event) => event.stopPropagation()}>
           {menu.kind === "scene" && <button type="button" onClick={() => { void context.ui.openObject(menu.id); setMenu(null); }}>{t("Open")}</button>}
           {(menu.kind === "beat" || menu.kind === "frame" || menu.kind === "marker") && (
             <button type="button" onClick={() => {

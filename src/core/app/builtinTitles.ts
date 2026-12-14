@@ -29,6 +29,7 @@ export const BUILTIN_TITLE_KEYS = [
   tr("Whiteboard"),
   tr("Work models"),
   tr("Workspace dashboard"),
+  tr("Notes"),
   // I18N (Hive #58): builtin settings titles and command text in the plugin detail pane.
   tr("Work models settings"),
   tr("Properties settings"),

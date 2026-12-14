@@ -4,11 +4,12 @@ import { renderCoreMarkdown } from "../core/app/CoreMarkdownEditor.tsx";
 import { tCore } from "../core/app/core-i18n.ts";
 import { GITHUB_REPOSITORY_URL } from "../core/app/github-links.ts";
 import { HELP_CHAPTERS, HELP_ORDER } from "./index.ts";
-import { HELP_PAGES } from "./pages.ts";
+import { helpFor } from "./pages.ts";
 import { renderHelpPage } from "./render.ts";
 import "./help.css";
 
-export function HelpScreen({ target, onNavigate, onOpenSettingsPlugins, onReportBug, onSendFeedback, onOpenRepository }: {
+export function HelpScreen({ language, target, onNavigate, onOpenSettingsPlugins, onReportBug, onSendFeedback, onOpenRepository }: {
+  language: string;
   target: { id: string; slug?: string };
   onNavigate: (id: string, slug?: string) => void;
   onOpenSettingsPlugins: () => void;
@@ -16,7 +17,8 @@ export function HelpScreen({ target, onNavigate, onOpenSettingsPlugins, onReport
   onSendFeedback: () => void;
   onOpenRepository: React.MouseEventHandler<HTMLAnchorElement>;
 }) {
-  const page = HELP_PAGES.get(target.id) ?? HELP_PAGES.get(HELP_ORDER[0]);
+  const { pages } = helpFor(language);
+  const page = pages.get(target.id) ?? pages.get(HELP_ORDER[0]);
   const html = useMemo(() => (page ? renderHelpPage(page.body, renderCoreMarkdown) : ""), [page]);
   // React 19 compares dangerouslySetInnerHTML by object identity: a fresh
   // { __html } each render rewrote the page on every parent re-render, wiping
@@ -36,8 +38,8 @@ export function HelpScreen({ target, onNavigate, onOpenSettingsPlugins, onReport
     return () => { window.removeEventListener("keydown", onKey, true); document.removeEventListener("pointerdown", onDown, true); };
   }, [contentsOpen]);
   const at = page ? HELP_ORDER.indexOf(page.id) : -1;
-  const previous = at > 0 ? HELP_PAGES.get(HELP_ORDER[at - 1]) : undefined;
-  const next = at >= 0 && at < HELP_ORDER.length - 1 ? HELP_PAGES.get(HELP_ORDER[at + 1]) : undefined;
+  const previous = at > 0 ? pages.get(HELP_ORDER[at - 1]) : undefined;
+  const next = at >= 0 && at < HELP_ORDER.length - 1 ? pages.get(HELP_ORDER[at + 1]) : undefined;
 
   // Scroll to the heading a link or search hit asked for, and flash it.
   useEffect(() => {
@@ -72,16 +74,16 @@ export function HelpScreen({ target, onNavigate, onOpenSettingsPlugins, onReport
   if (!page) return null;
   return (
     <section className={`core-help core-view-in${contentsOpen ? " is-contents-open" : ""}`}>
-      <button type="button" className="core-help-contents-toggle" aria-expanded={contentsOpen} onClick={() => setContentsOpen((current) => !current)}>{contentsOpen ? "×" : "☰"} Contents</button>
-      <nav className="core-help-toc" aria-label="Help contents">
+      <button type="button" className="core-help-contents-toggle" aria-expanded={contentsOpen} onClick={() => setContentsOpen((current) => !current)}>{contentsOpen ? "×" : "☰"} {tCore("Contents")}</button>
+      <nav className="core-help-toc" aria-label={tCore("Help contents")}>
         {/* A one-page chapter shows only its page: "Writing notes > Writing
             notes" repeated every group name as its only child (CE75). */}
         {HELP_CHAPTERS.map((chapter) => (
           <div key={chapter.title} className="core-help-chapter">
-            {chapter.pages.length > 1 && <p className="core-help-chapter-title">{chapter.title}</p>}
+            {chapter.pages.length > 1 && <p className="core-help-chapter-title">{chapter.title === "Plugins" ? tCore("Plugins") : pages.get(chapter.pages[0])?.title}</p>}
             {chapter.pages.map((id) => (
               <button key={id} type="button" className={id === page.id ? "is-active" : ""} aria-current={id === page.id ? "page" : undefined} onClick={() => onNavigate(id)}>
-                {HELP_PAGES.get(id)?.title ?? id}
+                {pages.get(id)?.title ?? id}
               </button>
             ))}
           </div>

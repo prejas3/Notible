@@ -1,4 +1,4 @@
-// NO-124: the sidebar footer links (Import Markdown, Help, Settings) stay
+// NO-124: the sidebar footer links (Help, Settings) stay
 // visible and clickable with the Nib dock in the sidebar, in every state:
 // Sidebar widgets collapsed and expanded, Nib idle and expanded. Opening Nib
 // must not reflow the editor. With REVEAL=<folder title>, opening that tree
@@ -22,7 +22,8 @@ const REVEAL = process.env.REVEAL;
 if (!CDP) throw new Error("Set CDP to the sandbox's cdp URL (sandbox.cjs start prints it)");
 if (/:9222\b/.test(CDP)) throw new Error("Port 9222 is the real app. Use a sandbox.");
 
-const LINKS = ["Import Markdown", "Help", "Settings"];
+// Import Markdown moved into the + menu (NO-261).
+const LINKS = ["Help", "Settings"];
 let failures = 0;
 function check(ok, what, detail = "") {
   if (!ok) failures += 1;

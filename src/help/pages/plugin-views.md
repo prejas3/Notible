@@ -5,10 +5,11 @@ keywords: views dashboard board kanban table list calendar gallery overview filt
 plugin: notible.views
 ---
 
-Adds the saved views that projects and workspaces show in their tabs:
+Adds the saved views that projects and workspaces list in their view picker:
 
-- a project's **Tasks** tab — the same items as a board, list, table, calendar or gallery, with filters and grouping;
-- a workspace's **Table** (everything across its containers) and **Overview** (what is overdue or due in the next two weeks, each project's open items with deadlines, recently opened items).
+- a project's and folder's **Notes**: its notes and folders with their open checkboxes and last change;
+- a project's saved views (a board to start with): the same items as a board, list, table, calendar or gallery, with **Filter and sort** (quick chips for overdue, this week, no date, kind of item, priority and sort, plus advanced filters);
+- a workspace's **Table** (everything across its containers) and **Overview** (the way into its projects, with their open counts, and **Next up**: work that is overdue or due within the horizon you choose in **Modules and view settings**, 7 days by default).
 
 Each view remembers its layout, filters and sorting. See [Properties and views](help:properties-and-views).
 

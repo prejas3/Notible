@@ -65,3 +65,19 @@
 .cal-form.cal-form-floating { position: fixed; z-index: 60; width: min(380px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; box-shadow: 0 14px 40px rgb(0 0 0 / 18%); }
 .cal-cell.cal-cell-drop { outline: 2px solid var(--notible-accent); outline-offset: -2px; }
 .cal-event { touch-action: none; cursor: grab; }
+.cal-work { border-inline-start: 3px solid var(--notible-accent); background: var(--notible-surface); }
+.cal-month-header > strong { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-month-header > strong + .cal-nav { margin-inline-end: auto; }
+.cal-undated { margin-top: 10px; font-size: 13px; color: var(--notible-text); }
+.cal-undated summary { cursor: pointer; color: var(--notible-muted); }
+.cal-undated-list { display: grid; gap: 2px; margin-top: 6px; }
+.cal-undated-list button { justify-self: start; padding: 3px 6px; border: 0; border-radius: 4px; background: none; color: var(--notible-text); font: inherit; cursor: pointer; text-align: left; }
+.cal-undated-list button:hover { background: var(--notible-hover); }
+.cal-quick-new { width: 100%; box-sizing: border-box; padding: 2px 5px; border: 1px solid var(--notible-accent); border-radius: 6px; background: var(--notible-surface); color: var(--notible-text); font: inherit; font-size: 11px; }
+.cal-quick-new:focus { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--notible-accent) 30%, transparent); }
+
+/* NO-292: one toolbar row. Month arrows, Today and Connections share the toolbar's size
+   (32px, 13px text) with the view picker and "Show closed" beside them. */
+.cal-month-header { gap: 8px; }
+.cal-nav, .cal-today { box-sizing: border-box; min-height: 32px; padding: 5px 10px; border-radius: 7px; font-size: 13px; line-height: 1.2; }
+.cal-month-header .plugin-view-count { margin-inline-start: -2px; }

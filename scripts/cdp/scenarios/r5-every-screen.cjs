@@ -168,7 +168,7 @@ const CONTRAST = () => {
       const accent = getComputedStyle(document.documentElement).getPropertyValue("--core-accent").trim();
       const probe = document.createElement("span"); probe.style.color = accent; document.body.append(probe); const accentRgb = getComputedStyle(probe).color; probe.remove();
       return {
-        text: { builtIn: pick(".core-plugin-index-meta"), pluginName: pick(".core-plugin-index-row strong, .core-plugin-index-name"), sidebarHeading: pick(".core-list-heading span"), intro: pick(".core-settings-section p") },
+        text: { builtIn: pick(".core-plugin-index-meta"), pluginName: pick(".core-plugin-index-row strong, .core-plugin-index-name"), sidebarHeading: pick(".core-list-heading-link"), intro: pick(".core-settings-section p") },
         nonText: { offSwitchOutline: offSwitch ? window.__contrastOf(offSwitch, getComputedStyle(offSwitch).borderTopColor) : null, focusRing: offSwitch ? window.__contrastOf(offSwitch, accentRgb) : null },
       };
     });

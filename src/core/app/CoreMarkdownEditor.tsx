@@ -1,3 +1,4 @@
+import { useActionMenu } from "../ui/useActionMenu.ts";
 import { tCore, tr, useCoreI18n } from "./core-i18n.ts";
 import { forwardRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type UIEvent } from "react";
 import { flushSync } from "react-dom";
@@ -8,11 +9,12 @@ import { CODE_FORMAT_ACTIONS, formatCode, type CodeFormatAction } from "./codeFo
 import { HEADING_LEVELS } from "./coreCommands.ts";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { escapeHtml, FOOTNOTE_DEFINITION, footnoteDefinitionLabels, footnoteMarkerLabels, HIGHLIGHT_COLOURS, imageHtml, inlineHtml, inlineMarkAtInputEnd, insertFootnote, LINK_URL, MARKDOWN_IMAGE_LINE, MARK_DELIMITERS, orphanedFootnotes, markdownOpenFor, toggleHeading, toggleInlineMark, wrapLink, type HighlightColour, type InlineMarkKind } from "./coreMarkdownMarks.ts";
+import { escapeHtml, FOOTNOTE_DEFINITION, footnoteDefinitionLabels, footnoteMarkerLabels, HIGHLIGHT_COLOURS, imageHtml, inlineHtml, inlineMarkAtInputEnd, insertFootnote, LINK_URL, MARKDOWN_IMAGE_LINE, MARK_DELIMITERS, orphanedFootnotes, markdownOpenFor, replaceRemoteImage, setRemoteImageWords, toggleHeading, toggleInlineMark, wrapLink, type HighlightColour, type InlineMarkKind } from "./coreMarkdownMarks.ts";
 import { ChevronDown, Ellipsis, Heading2, Link2, MoveDiagonal2, Trash2 } from "lucide-react";
 import { isDevMockActive } from "../data/dev-mock-invoke.ts";
-import { saveMedia } from "../data/core-data-api.ts";
+import { downloadNoteImage, saveMedia } from "../data/core-data-api.ts";
 import { collapseMediaReference, mediaDirectoryKnown, MEDIA_READY_EVENT } from "./mediaRef.ts";
+import { rebaseUndoStack } from "./undoRebase.ts";
 import { EMPTY_EDITOR_PARAGRAPH, LITERAL_PARAGRAPH_PREFIX, MARKDOWN_PUNCTUATION, documentFromText, escapeLiteralParagraph, parseFlatDocument, spliceFlatDocument, textFromDocument, unescapeLiteralParagraph } from "./coreDocument.ts";
 
 const ZERO_WIDTH_SPACE = new RegExp(String.fromCharCode(0x200b), "gu");
@@ -31,7 +33,8 @@ function linkLabel(value: string, url: string): string {
  * marks the user applies actually round-trip through the stored Markdown
  * string instead of being silently flattened to plain text on save. */
 function markdownImage(image: HTMLImageElement) {
-  const source = collapseMediaReference(image.getAttribute("src") ?? "");
+  // A web picture has no src, only its address (REMOTE-IMAGE-CARD, NO-253).
+  const source = collapseMediaReference(image.getAttribute("src") ?? image.getAttribute("data-remote-src") ?? "");
   const alt = image.alt.replace(/[\\[\]]/gu, "\\$&");
   const width = image.getAttribute("width");
   const title = width ? ` 'notible-width=${width}'` : "";
@@ -41,7 +44,7 @@ function markdownImage(image: HTMLImageElement) {
 function inlineMarkdownOf(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) return (node.textContent ?? "").replace(ZERO_WIDTH_SPACE, "");
   if (!(node instanceof HTMLElement)) return "";
-  if (node.classList.contains("core-md-task-box") || node.classList.contains("core-code-toolbar") || node.classList.contains("core-md-block-label")) return "";
+  if (node.classList.contains("core-md-task-box") || node.classList.contains("core-code-toolbar") || node.classList.contains("core-md-block-label") || node.classList.contains("core-md-remote-card")) return "";
   if (node.tagName.toLowerCase() === "br") return "\n";
   if (node instanceof HTMLImageElement) return markdownImage(node);
   const inner = Array.from(node.childNodes).map(inlineMarkdownOf).join("");
@@ -82,11 +85,121 @@ const PASTE_INLINE_TAGS = new Set(Object.keys(MARK_DELIMITERS));
  * its children and drop script/style/comments and embedded images.
  * Returns null when the paste lacks structure, so the caller
  * falls back to the plain-text heuristics (tables/code/multi-line). */
-function markdownFromPastedHtml(html: string): string | null {
+/** A pasted element's CSS font weight as a number, or null when it sets none. */
+function pastedFontWeight(node: HTMLElement): number | null {
+  const weight = node.style.fontWeight;
+  if (!weight) return null;
+  if (weight === "normal") return 400;
+  if (weight === "bold" || weight === "bolder") return 700;
+  if (weight === "lighter") return 300;
+  const value = Number(weight);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** `node`'s (already converted) children inside a new inline mark element. A
+ * styled span that wraps blocks is only unwrapped: a mark cannot hold a block. */
+function markElement(doc: Document, tag: string, node: HTMLElement): Node {
+  if (node.querySelector("p, ul, ol, li, table, h1, h2, h3, h4, h5, h6, blockquote, pre, hr")) {
+    const fragment = doc.createDocumentFragment();
+    fragment.append(...Array.from(node.childNodes));
+    return fragment;
+  }
+  const element = doc.createElement(tag);
+  element.append(...Array.from(node.childNodes));
+  return element;
+}
+
+/** An http(s) image address in a form a Markdown image target can hold, else null. */
+function remoteImageSource(value: string): string | null {
+  const source = value.trim();
+  if (!/^https?:\/\/[^\s/]/iu.test(source)) return null;
+  return source.replace(/[\s()]/gu, (character) =>
+    character === "(" ? "%28" : character === ")" ? "%29" : "%20");
+}
+
+const WORD_LIST_STYLE = /mso-list:\s*l\d+\s+level(\d+)/iu;
+const ORDERED_LIST_MARKER = /^(?:\d+|[a-z]{1,3})[.)]$/iu;
+
+/** CCS/1 WHY: Word sends a list as paragraphs styled `mso-list:l0 level2`, the
+ * bullet glyph as text in an `mso-list:Ignore` span. Rebuild them as one flat
+ * list with data-indent per level, the editor's own list shape (NO-246). */
+function wordListsToHtmlLists(doc: Document) {
+  const built = new Set<Element>();
+  const previousElement = (node: Node) => {
+    let previous = node.previousSibling;
+    while (previous && (previous.nodeType === Node.COMMENT_NODE ||
+      (previous.nodeType === Node.TEXT_NODE && !(previous.textContent ?? "").trim()))) previous = previous.previousSibling;
+    return previous instanceof Element ? previous : null;
+  };
+  for (const paragraph of Array.from(doc.body.querySelectorAll<HTMLElement>("p[style]"))) {
+    const level = WORD_LIST_STYLE.exec(paragraph.getAttribute("style") ?? "");
+    if (!level) continue;
+    const ignored = Array.from(paragraph.querySelectorAll('[style*="mso-list:ignore" i], [style*="mso-list: ignore" i]'));
+    const marker = (ignored[0]?.textContent ?? "").replace(/[\s ]/gu, "");
+    ignored.forEach((element) => element.remove());
+    const item = doc.createElement("li");
+    item.append(...Array.from(paragraph.childNodes));
+    const depth = Math.min(MAX_LIST_INDENT, Math.max(0, Number(level[1]) - 1));
+    if (depth) item.setAttribute("data-indent", String(depth));
+    const previous = previousElement(paragraph);
+    let list = previous && built.has(previous) ? previous : null;
+    if (!list) {
+      list = doc.createElement(ORDERED_LIST_MARKER.test(marker) ? "ol" : "ul");
+      built.add(list);
+      paragraph.before(list);
+    }
+    list.append(item);
+    paragraph.remove();
+  }
+}
+
+/** CCS/1 RULE: A nested HTML list (`<li>b<ul><li>b1</li></ul></li>`, or a
+ * `<ul>` straight inside a `<ul>`) becomes one flat list whose items carry
+ * data-indent, the shape the editor stores as leading tabs (NO-246). */
+function flattenNestedPastedLists(body: HTMLElement) {
+  const outer = Array.from(body.querySelectorAll<HTMLElement>("ul, ol")).filter((list) => !list.parentElement?.closest("ul, ol"));
+  for (const list of outer) {
+    const items: Element[] = [];
+    const collect = (from: Element, depth: number) => {
+      for (const child of Array.from(from.children)) {
+        if (child.matches("ul, ol")) { collect(child, depth + 1); continue; }
+        const item = child.matches("li") ? child : list.ownerDocument.createElement("li");
+        if (item !== child) item.append(child);
+        const nested = Array.from(item.querySelectorAll("ul, ol")).filter((inner) => inner.parentElement?.closest("li") === item);
+        nested.forEach((inner) => inner.remove());
+        if (depth > 0) item.setAttribute("data-indent", String(Math.min(MAX_LIST_INDENT, depth)));
+        items.push(item);
+        nested.forEach((inner) => collect(inner, depth + 1));
+      }
+    };
+    collect(list, 0);
+    // The editor numbers only unindented lines: a nested item is a bullet, and
+    // the numbered list around it carries on with its own count after it.
+    const ordered = list.tagName === "OL";
+    let number = ordered ? listStartAt(list) : 1;
+    const lists: Element[] = [];
+    for (const item of items) {
+      const tag = ordered && !item.hasAttribute("data-indent") ? "OL" : "UL";
+      let current = lists[lists.length - 1];
+      if (current?.tagName !== tag) {
+        current = list.ownerDocument.createElement(tag);
+        if (tag === "OL" && number !== 1) current.setAttribute("start", String(number));
+        lists.push(current);
+      }
+      current.append(item);
+      if (tag === "OL") number += 1;
+    }
+    list.replaceWith(...lists);
+  }
+}
+
+export function markdownFromPastedHtml(html: string): string | null {
   if (!/<[a-z][\s\S]*>/iu.test(html)) return null;
   const doc = new DOMParser().parseFromString(html, "text/html");
   const body = doc.body;
   let linked = false;
+  wordListsToHtmlLists(doc);
+  flattenNestedPastedLists(body);
   function unwrap(node: Node) {
     Array.from(node.childNodes).forEach(unwrap);
     // HTML source wraps lines inside a paragraph; a browser renders that as one line, so collapse it here or every wrap becomes its own note line.
@@ -107,7 +220,28 @@ function markdownFromPastedHtml(html: string): string | null {
       else node.replaceWith(...Array.from(node.childNodes));
       return;
     }
-    if (tag === "strong" && node.style?.fontWeight === "normal") tag = "span";
+    // CCS/1 WHY: Google Docs wraps the whole paste in <b style="font-weight:normal">
+    // and marks bold runs as <span style="font-weight:700">; read the weight, not the tag.
+    const weight = pastedFontWeight(node);
+    if ((tag === "strong" || tag === "b") && weight !== null && weight < 600) tag = "span";
+    else if (tag === "span" && weight !== null && weight >= 600 && !node.closest("h1, h2, h3, h4, h5, h6, th")) {
+      node.replaceWith(markElement(doc, "strong", node));
+      return;
+    } else if (tag === "span" && node.style.fontStyle === "italic") {
+      node.replaceWith(markElement(doc, "em", node));
+      return;
+    }
+    // CCS/1 RULE: A web image keeps its address and alt text; nothing is fetched (NO-246, PASTE-REMOTE-IMAGE).
+    // Any other source (data:, file:, relative) has nothing a note can point at, so the image is left out.
+    if (tag === "img") {
+      const source = remoteImageSource(node.getAttribute("src") ?? "");
+      if (!source) { node.remove(); return; }
+      const alt = (node.getAttribute("alt") ?? "").replace(/\s+/gu, " ").trim();
+      Array.from(node.attributes).forEach((attr) => node.removeAttribute(attr.name));
+      node.setAttribute("src", source);
+      node.setAttribute("alt", alt);
+      return;
+    }
     // CCS/1 WHY: Source editors can use colored <b> tokens inside preformatted
     // divs. Unwrap those tokens so they do not count as rich-text formatting.
     if (tag === "b" && node.style.color && !node.style.fontWeight) {
@@ -117,10 +251,13 @@ function markdownFromPastedHtml(html: string): string | null {
     if (PASTE_BLOCK_TAGS.has(tag) || PASTE_INLINE_TAGS.has(tag)) {
       // Attributes not needed for markdown conversion — a stray leftover
       // `style`/`class` from the source page must never leak into the note.
-      if (tag === "ol" && node.hasAttribute("start")) {
-        const start = node.getAttribute("start");
+      // A list's start number and an item's nesting level (set by the list
+      // passes above) are structure, not styling: they stay.
+      const kept = tag === "ol" ? "start" : tag === "li" ? "data-indent" : "";
+      if (kept && node.hasAttribute(kept)) {
+        const value = node.getAttribute(kept);
         Array.from(node.attributes).forEach((attr) => node.removeAttribute(attr.name));
-        if (start) node.setAttribute("start", start);
+        if (value) node.setAttribute(kept, value);
       } else {
         Array.from(node.attributes).forEach((attr) => node.removeAttribute(attr.name));
       }
@@ -140,7 +277,7 @@ function markdownFromPastedHtml(html: string): string | null {
     paragraph.append(...Array.from(body.childNodes));
     body.append(paragraph);
   }
-  const hasStructure = linked || body.querySelector("ul, ol, table, h1, h2, h3, h4, h5, h6, blockquote, hr, strong, b, em, i, u, s, strike, del");
+  const hasStructure = linked || body.querySelector("ul, ol, table, h1, h2, h3, h4, h5, h6, blockquote, hr, img, strong, b, em, i, u, s, strike, del");
   if (!hasStructure) return null;
   const markdown = markdownFromCoreHtml(body);
   return markdown.trim() ? markdown : null;
@@ -448,6 +585,7 @@ type MarkdownSourceRange = { start: number; end: number };
 
 export function renderCoreMarkdown(value: string, options: { dashList?: boolean; sourceRanges?: MarkdownSourceRange[] } = {}) {
   const dashList = options.dashList ?? true;
+  setRemoteImageWords({ download: tCore("Download into note"), picture: tCore("Picture from the web") });
   const bulletPrefix = dashList ? /^\t*[-*][^\S\t]+/u : /^\t*\*[^\S\t]+/u;
   const lines = value.replaceAll("\r\n", "\n").split("\n");
   const html: string[] = [];
@@ -486,7 +624,7 @@ export function renderCoreMarkdown(value: string, options: { dashList?: boolean;
     if (/^---+\s*$/u.test(line)) { pushBlock("<hr>", index + 1); index += 1; continue; }
     const image = MARKDOWN_IMAGE_LINE.exec(line);
     if (image) {
-      pushBlock(`<figure class="core-md-picture" contenteditable="false">${imageHtml(escapeHtml(image[1]), image[2])}</figure>`, index + 1);
+      pushBlock(`<figure class="core-md-picture" contenteditable="false">${imageHtml(escapeHtml(image[1]), escapeHtml(image[2]))}</figure>`, index + 1);
       index += 1;
       continue;
     }
@@ -665,8 +803,68 @@ export function markdownFromCoreHtml(root: HTMLElement) {
   // root, a sibling of any <p> rather than inside it — root.children (Element
   // only) silently drops it. Treat stray non-whitespace text-node children
   // as their own implicit paragraph so the first keystroke is never lost.
-  const lines = Array.from(root.childNodes).flatMap(linesOfRootChild);
+  const lines = rootLines(root);
   return lines.join("\n").replace(/\n{3,}/gu, "\n\n");
+}
+
+/** CCS/1 RULE: BLOCK-CACHE (NO-247). The live editor root keeps each top-level
+ * block's Markdown lines until a DOM change inside it (or beside it: a
+ * paragraph next to a picture serialises differently) drops them, so typing
+ * re-serialises one block, not the whole note. Every mutation is seen: the
+ * observer is drained before each read, and the observer's own callback
+ * applies records the browser delivers first. Untracked roots (templates,
+ * pasted fragments) serialise in full as before. */
+type BlockCache = { lines: WeakMap<Node, string[]>; observer: MutationObserver };
+const blockCaches = new WeakMap<HTMLElement, BlockCache>();
+
+function dropChangedBlocks(root: HTMLElement, cache: BlockCache, records: MutationRecord[]) {
+  for (const record of records) {
+    if (record.target === root) {
+      for (const node of [record.previousSibling, record.nextSibling, ...Array.from(record.addedNodes)]) {
+        if (node) cache.lines.delete(node);
+      }
+      continue;
+    }
+    let top: Node | null = record.target;
+    while (top && top.parentNode !== root) top = top.parentNode;
+    if (!top) continue;
+    cache.lines.delete(top);
+    // A block's own change can change its neighbours' lines (besideImageBlock).
+    if (top.previousSibling) cache.lines.delete(top.previousSibling);
+    if (top.nextSibling) cache.lines.delete(top.nextSibling);
+  }
+}
+
+/** What kind of edit an onChange reports (TYPING-BUDGET). */
+export type EditorChange = { typing: boolean };
+
+/** Starts the block cache for a live editor root; returns its stop function. */
+export function trackBlockMarkdown(root: HTMLElement): () => void {
+  blockCaches.get(root)?.observer.disconnect();
+  const cache: BlockCache = { lines: new WeakMap(), observer: new MutationObserver((records) => dropChangedBlocks(root, cache, records)) };
+  cache.observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
+  blockCaches.set(root, cache);
+  return () => {
+    cache.observer.disconnect();
+    if (blockCaches.get(root) === cache) blockCaches.delete(root);
+  };
+}
+
+// Walk siblings directly to avoid copying live DOM collections for both
+// the draft and the caret prefix on every keystroke (NO-278).
+function rootLines(root: HTMLElement, stopBefore?: Element): string[] {
+  const cache = blockCaches.get(root);
+  if (cache) dropChangedBlocks(root, cache, cache.observer.takeRecords());
+  const result: string[] = [];
+  for (let node = root.firstChild; node && node !== stopBefore; node = node.nextSibling) {
+    let lines = cache?.lines.get(node);
+    if (!lines) {
+      lines = linesOfRootChild(node);
+      if (cache && node instanceof HTMLElement) cache.lines.set(node, lines);
+    }
+    for (const line of lines) result.push(line);
+  }
+  return result;
 }
 
 /** Snapshot the current editor layout for a note save. Only use the live
@@ -702,6 +900,17 @@ export function documentWithEditorLayout(root: HTMLElement | null, draft: string
   baseline.innerHTML = renderCoreMarkdown(stored, { dashList, sourceRanges });
   const previous = Array.from(baseline.content.childNodes, serializeBlock);
   if (previous.length !== sourceRanges.length || !previous.length || !current.length) return serializeCurrent();
+  // CCS/1 RULE: TRAILING-BLANK (NO-247). Empty lines at the very end beyond
+  // those stored are not saved: the line the editor opens under a last table,
+  // code block or picture (Ctrl+End) grew the note by one blank line per edit.
+  const emptyBlock = (lines: string[]) => lines.length === 1 && (lines[0] === EMPTY_EDITOR_PARAGRAPH || lines[0] === "");
+  const trailingEmpty = (blocks: string[][]) => {
+    let count = 0;
+    while (count < blocks.length && emptyBlock(blocks[blocks.length - 1 - count])) count += 1;
+    return count;
+  };
+  const keptEmpty = trailingEmpty(previous);
+  while (current.length > 1 && trailingEmpty(current) > keptEmpty) current.pop();
   const matches = (left: string[], right: string[]) =>
     left.length === right.length && left.every((line, index) => line === right[index]);
 
@@ -798,7 +1007,7 @@ function markdownOffsetWithin(container: Node, anchor: Node, anchorOffset: numbe
       return false;
     }
     if (!(node instanceof HTMLElement)) return false;
-    if (node.classList.contains("core-md-task-box") || node.classList.contains("core-code-toolbar") || node.classList.contains("core-code-render") || node.classList.contains("core-md-block-label")) return false;
+    if (node.classList.contains("core-md-task-box") || node.classList.contains("core-code-toolbar") || node.classList.contains("core-code-render") || node.classList.contains("core-md-block-label") || node.classList.contains("core-md-remote-card")) return false;
     if (node.tagName.toLowerCase() === "br") { consumed += 1; return false; }
     if (node.tagName.toLowerCase() === "img") { consumed += inlineMarkdownOf(node).length; return false; }
     const delimiter = MARK_DELIMITERS[node.tagName.toLowerCase()] ?? "";
@@ -819,9 +1028,11 @@ function markdownOffsetWithin(container: Node, anchor: Node, anchorOffset: numbe
 export function markdownOffsetAt(root: HTMLElement, anchor: Node, anchorOffset: number, typingMarkdown?: string): number {
   if (!root.contains(anchor)) return (typingMarkdown ?? markdownFromCoreHtml(root)).length;
 
-  const children = Array.from(root.children) as HTMLElement[];
-  const topChild = children.find((child) => child === anchor || child.contains(anchor));
-  if (!topChild) {
+  // Find the caret block by depth, independent of how many blocks precede it.
+  let block = anchor === root ? null : anchor;
+  while (block && block.parentNode !== root) block = block.parentNode;
+  const topChild = block as HTMLElement | null;
+  if (!topChild || topChild.nodeType !== Node.ELEMENT_NODE) {
     // A bare text node directly under root (first keystroke in an empty note,
     // before any <p> exists): measure it like markdownFromCoreHtml does — as
     // its own trimmed line — instead of jumping to the end of the document.
@@ -838,8 +1049,7 @@ export function markdownOffsetAt(root: HTMLElement, anchor: Node, anchorOffset: 
   // Every node before the block, bare text included: the first line typed into
   // an empty note is a bare text node, and skipping it put the caret a whole
   // line too early, so "/" and "# " were never seen on line 2+ (E2/E3).
-  const rootNodes = Array.from(root.childNodes);
-  const linesBefore = rootNodes.slice(0, rootNodes.indexOf(topChild)).flatMap(linesOfRootChild);
+  const linesBefore = rootLines(root, topChild);
   const prefix = linesBefore.length ? linesBefore.join("\n") + "\n" : "";
   const local = markdownOffsetInBlock(topChild, anchor, anchorOffset, typingMarkdown !== undefined);
   return topChild.tagName === "P" && typingMarkdown !== undefined
@@ -892,8 +1102,12 @@ function markdownOffsetInBlock(topChild: HTMLElement, anchor: Node, anchorOffset
   }
   if (tag === "pre" && topChild.querySelector("code")) {
     // The "```lang" line is in the Markdown but not on screen (E9).
-    offset += codeFenceLength(topChild) + markdownOffsetWithin(topChild.querySelector("code")!, anchor, anchorOffset);
-    return offset;
+    // Fenced code is plain text. The inline walker would add an opening backtick.
+    const code = topChild.querySelector("code")!;
+    const before = document.createRange();
+    before.selectNodeContents(code);
+    if (code.contains(anchor)) before.setEnd(anchor, anchorOffset);
+    return codeFenceLength(topChild) + before.toString().replace(ZERO_WIDTH_SPACE, "").length;
   }
   offset += markdownOffsetWithin(topChild, anchor, anchorOffset);
   return offset;
@@ -1061,7 +1275,7 @@ function placeCaretAtMarkdownOffsetWithinElement(element: HTMLElement, targetOff
       return false;
     }
     if (!(node instanceof HTMLElement)) return false;
-    if (node.classList.contains("core-md-task-box") || node.classList.contains("core-code-toolbar") || node.classList.contains("core-code-render") || node.classList.contains("core-md-block-label")) return false;
+    if (node.classList.contains("core-md-task-box") || node.classList.contains("core-code-toolbar") || node.classList.contains("core-code-render") || node.classList.contains("core-md-block-label") || node.classList.contains("core-md-remote-card")) return false;
     if (node.tagName.toLowerCase() === "br") { if (remaining < 1) return false; remaining -= 1; return false; }
     if (node.tagName.toLowerCase() === "img") {
       const length = inlineMarkdownOf(node).length;
@@ -1245,7 +1459,13 @@ interface CoreMarkdownEditorProps {
   onWikilinkClick?: (target: string) => void;
   /** Current title of a `[[target]]`, or null when nothing matches (E22). */
   wikilinkTitle?: (target: string) => string | null;
-  onChange: (value: string, caret: number) => void;
+  /** `typing`: the DOM already shows `value` (plain typing), so the host may
+   * re-render later; any other change needs the new value rendered now. */
+  onChange: (value: string, caret: number, change?: EditorChange) => void;
+  /** Changes with every value the host hands back. Typing may not re-render the
+   * host, so `value` alone can equal the last rendered one while the editor's
+   * own text moved on (Ctrl+A, Backspace after typing into an empty note). */
+  valueVersion?: number;
   onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
   onBlur: () => void;
   /** A short message for the app notice bar (a refused code format, Hive #35). */
@@ -1261,6 +1481,8 @@ interface CoreMarkdownEditorProps {
   focusMode?: boolean;
   /** Faint unnumbered rule where a printed A4 page would end (prose profile). */
   pageBreaks?: boolean;
+  /** The browser's spelling marks. NO-256: off unless Settings → Editor turns them on. */
+  spellCheck?: boolean;
   /** Called after each re-render with the editor root, for decoration that is
    * not part of the document — currently plugin code-block renderers. Must be
    * referentially stable or the editor re-decorates on every parent render. */
@@ -1286,6 +1508,10 @@ interface CoreMarkdownEditorProps {
    * costs one extra `innerHTML` write and closes the whole class of bug. */
   forceRebuildNonce?: number;
   localMarkdownAnchor?: LocalMarkdownAnchor;
+  /** Bump whenever `value` is loaded from storage rather than typed: opening
+   * the note, or reloading it after a sync, plugin, AI or restore write. The
+   * undo history is then moved onto the loaded text (NO-243). */
+  loadNonce?: number;
 }
 
 /** Table row/column edits (8): markdown pipe-tables always require a header
@@ -1344,7 +1570,7 @@ const MARK_BUTTONS: { kind: InlineMarkKind; label: string; symbol: string }[] = 
   { kind: "highlight", label: tr("Highlight"), symbol: "H" },
 ];
 
-export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorProps>(function CoreMarkdownEditor({ documentId, value, readOnly = false, placeholder, ariaLabel, onWikilinkClick, wikilinkTitle, onChange, onKeyDown, onBlur, onNotice, onScroll, dashList = true, focusMode = false, pageBreaks = false, decorate, decorateNonce, forceRebuildNonce, localMarkdownAnchor }, ref) {
+export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorProps>(function CoreMarkdownEditor({ documentId, value, readOnly = false, placeholder, ariaLabel, onWikilinkClick, wikilinkTitle, onChange, onKeyDown, onBlur, onNotice, onScroll, dashList = true, focusMode = false, pageBreaks = false, spellCheck = false, decorate, decorateNonce, forceRebuildNonce, localMarkdownAnchor, loadNonce = 0, valueVersion }, ref) {
   const { t } = useCoreI18n();
   // Without this, the browser's own Enter handling starts a bare <div> (or,
   // inside a heading, another heading) that matches nothing in editor.css —
@@ -1355,6 +1581,12 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
   // <p> from the start keeps live typing visually identical to a rebuild.
   useEffect(() => { document.execCommand("defaultParagraphSeparator", false, "p"); }, []);
   const internalRef = useRef<HTMLDivElement | null>(null);
+  // BLOCK-CACHE: one observer for the editor's lifetime (not in the ref
+  // callback, which React calls again on every render).
+  useLayoutEffect(() => {
+    const root = internalRef.current;
+    return root ? trackBlockMarkdown(root) : undefined;
+  }, []);
   const lastValue = useRef(value);
   /** Pasting a screenshot writes to the DOM outside the browser's own editing
    * commands (it has to: the file is saved to disk asynchronously first), so
@@ -1401,6 +1633,43 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
     if (!isComposing) undoBurstTimer.current = setTimeout(flushUndoBurst, 700);
   }
 
+  /** Ctrl+Z, and the Edit or context menu's Undo (historyUndo). */
+  function undo() {
+    if (pasteUndo.current) {
+      const restored = pasteUndo.current;
+      pasteUndo.current = null;
+      // Leave lastValue.current stale so the value effect really re-renders
+      // the document without the picture (same reasoning as applyMark).
+      onChange(restored.value, restored.caret);
+      const root = internalRef.current;
+      if (root) requestAnimationFrame(() => placeCaretAtMarkdownOffset(root, restored.caret));
+      return;
+    }
+    // General undo: the browser's own contentEditable undo manager doesn't
+    // survive the innerHTML rebuilds several edits do on purpose, so it stops
+    // covering anything past the first paste/mark toggle/table edit in a
+    // session. This stack is the real one.
+    cancelCodeDetection();
+    flushUndoBurst();
+    const previous = undoStack.current.pop();
+    if (previous !== undefined && previous !== lastValue.current) {
+      const root = internalRef.current;
+      const caret = root ? editorCaretOffset(root, lastValue.current) : lastValue.current.length;
+      redoStack.current.push({ value: lastValue.current, caret });
+      onChange(previous, Math.min(caret, previous.length));
+    }
+  }
+  /** Ctrl+Y / Ctrl+Shift+Z, and the Edit menu's Redo (historyRedo). */
+  function redo() {
+    const next = redoStack.current.pop();
+    if (next === undefined) return;
+    pushUndoValue(lastValue.current);
+    historyCaret.current = next.caret;
+    onChange(next.value, next.caret);
+  }
+  const historyActions = useRef({ undo, redo, readOnly });
+  historyActions.current = { undo, redo, readOnly };
+
   const pendingCodeBlocks = useRef(new Set<HTMLElement>());
   const codeDetectionTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const onChangeRef = useRef(onChange);
@@ -1414,6 +1683,16 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
     clearTimeout(undoBurstTimer.current);
     undoBurstStart.current = null;
     undoStack.current = [];
+    redoStack.current = [];
+    historyCaret.current = null;
+    pasteUndo.current = null;
+  }
+  // CCS/1 RULE: A note reloaded from outside (sync, plugin, AI, restore) moves the undo history onto the new text; a step that would erase the outside write is dropped, never replayed (NO-243, UNDO-REBASE).
+  const historyLoad = useRef(loadNonce);
+  if (historyLoad.current !== loadNonce) {
+    historyLoad.current = loadNonce;
+    flushUndoBurst();
+    undoStack.current = rebaseUndoStack(undoStack.current, lastValue.current, value);
     redoStack.current = [];
     historyCaret.current = null;
     pasteUndo.current = null;
@@ -1485,7 +1764,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
     const closesLink = !input.isComposing && input.data === ")" && caretNode?.nodeType === Node.TEXT_NODE && !caretNode.parentElement?.closest(".core-md-link, pre")
       && LINK_AT_END.test((caretNode.textContent ?? "").slice(0, window.getSelection()?.anchorOffset ?? 0));
     if (!closesLink) lastValue.current = next;
-    onChange(next, editorCaretOffset(root, input.isComposing ? undefined : next));
+    onChange(next, editorCaretOffset(root, input.isComposing ? undefined : next), { typing: !closesLink });
   }
 
   function formatBlockShortcut(root: HTMLElement, trigger: "space" | "enter") {
@@ -1610,6 +1889,30 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
     pushUndoValue(lastValue.current);
     redoStack.current = [];
   }
+  /** REMOTE-IMAGE-CARD (NO-253): the user asked for this web picture; Rust fetches it
+   * (REMOTE-IMAGE-DOWNLOAD) and the note then points at the media/ copy. One undo step. */
+  async function downloadRemoteImage(button: HTMLButtonElement) {
+    const card = button.closest<HTMLElement>(".core-md-remote-card");
+    const url = card?.dataset.remoteSrc;
+    if (!url || button.disabled) return;
+    const note = currentDocumentId.current;
+    button.disabled = true;
+    button.textContent = tCore("Downloading…");
+    try {
+      const reference = await downloadNoteImage(url);
+      if (currentDocumentId.current !== note) return;
+      const next = replaceRemoteImage(lastValue.current, url, reference);
+      if (next === lastValue.current) return;
+      const root = internalRef.current;
+      const caret = root && root.contains(window.getSelection()?.anchorNode ?? null) ? editorCaretOffset(root) : next.length;
+      commitDiscreteEdit();
+      historyCaret.current = caret;
+      flushSync(() => onChangeRef.current(next, caret));
+    } catch (error) {
+      if (button.isConnected) { button.disabled = false; button.textContent = tCore("Download into note"); }
+      if (currentDocumentId.current === note) onNotice?.(tCore("Could not download the picture: {error}", { error: String(error) }));
+    }
+  }
   // Esc right before Tab lets Tab leave the editor, so a keyboard user is
   // never stuck in it now that Tab indents.
   const escapedBeforeTab = useRef(false);
@@ -1728,6 +2031,31 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
   }
   const [toolbarPosition, setToolbarPosition] = useState<{ top: number; left: number } | null>(null);
   const [headingChoicesOpen, setHeadingChoicesOpen] = useState(false);
+  const headingChoices = useRef<HTMLDivElement>(null);
+  const [headingIndex, setHeadingIndex] = useState(0);
+  useEffect(() => {
+    if (!headingChoicesOpen) return;
+    const outside = (event: PointerEvent) => {
+      if (!headingChoices.current?.contains(event.target as Node)) setHeadingChoicesOpen(false);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, [headingChoicesOpen]);
+
+  // CCS/1 RULE:ACTION-MENU Keep focus on the selected text so applying a heading preserves the range.
+  function headingKey(event: KeyboardEvent) {
+    if (!headingChoicesOpen || event.nativeEvent.isComposing) return false;
+    const items = headingChoices.current?.querySelectorAll<HTMLButtonElement>('[role="group"] button');
+    if (!items?.length) return false;
+    if (event.key === "Escape") setHeadingChoicesOpen(false);
+    else if (event.key === "Enter") items[headingIndex]?.click();
+    else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      setHeadingIndex((headingIndex + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length);
+    } else return false;
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
   const [selectedImage, setSelectedImage] = useState<{ image: HTMLImageElement; left: number; top: number; width: number; height: number } | null>(null);
   const [imageOptionsOpen, setImageOptionsOpen] = useState(false);
   const [imageWidthInvalid, setImageWidthInvalid] = useState(false);
@@ -1831,26 +2159,15 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
     const opener = codeMenu?.opener;
     if (!opener) return;
     opener.setAttribute("aria-expanded", "true");
-    tableMenuRef.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true });
     return () => opener.setAttribute("aria-expanded", "false");
   }, [codeMenu]);
 
-  useEffect(() => {
-    if (!tableMenu && !codeMenu && !langMenu) return;
-    const close = () => { setTableMenu(null); setCodeMenu(null); setLangMenu(null); };
-    const closeWhenOutside = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      // A press on the Format button itself is its click's to handle (toggle).
-      if (target && !tableMenuRef.current?.contains(target) && !codeMenu?.opener?.contains(target)) close();
-    };
-    const closeOnEscape = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape") close(); };
-    window.addEventListener("pointerdown", closeWhenOutside);
-    window.addEventListener("keydown", closeOnEscape);
-    return () => {
-      window.removeEventListener("pointerdown", closeWhenOutside);
-      window.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [tableMenu, codeMenu, langMenu]);
+  const formatTrigger = useMemo(() => ({ current: codeMenu?.opener ?? null }), [codeMenu]);
+  useActionMenu(tableMenu ?? codeMenu ?? langMenu, tableMenuRef, () => {
+    setTableMenu(null);
+    setCodeMenu(null);
+    setLangMenu(null);
+  }, formatTrigger);
 
   /** Reveal a rendered block's collapsed source by putting the caret at its
    * end. False when the block isn't rendered, so the caller can fall through. */
@@ -1858,6 +2175,10 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
     const code = pre?.querySelector("code");
     if (!pre || !code || !pre.querySelector(":scope > .core-code-render.nq-ready")) return false;
     internalRef.current?.focus({ preventScroll: true });
+    // Open it first: a widget's collapsed source is visibility: hidden
+    // (WIDGET-SOURCE), and a caret placed in hidden text is moved out of it.
+    pre.classList.add("is-editing");
+    void code.offsetHeight; // apply that style before the caret goes in
     placeCaretAtCodeEnd(code);
     syncEditingCodeBlock(internalRef.current);
     return true;
@@ -1954,7 +2275,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
     // reopened scene keeps showing dialogue dashes as bullets.
     const dashListChanged = lastDashList.current !== dashList;
     if (dashListChanged) lastDashList.current = dashList;
-    if (lastValue.current !== value || internalRef.current.innerHTML === "" || mediaArrived || forced || dashListChanged) {
+    if (lastValue.current !== value || !internalRef.current.firstChild || mediaArrived || forced || dashListChanged) {
       // A rebuild replaces innerHTML and collapses any selection to the top of
       // the editor. If the caret was in here (e.g. the deferred media-ready
       // rebuild after pasting a screenshot), remember where and put it back —
@@ -1979,12 +2300,12 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
       // Synchronously, so an open block doesn't collapse for a frame on rebuild.
       syncEditingCodeBlock(internalRef.current);
     }
-  }, [value, decorate, mediaReady, forceRebuildNonce, dashList, localMarkdownAnchor]);
+  }, [value, valueVersion, decorate, mediaReady, forceRebuildNonce, dashList, localMarkdownAnchor]);
 
   useEffect(() => {
     const root = internalRef.current;
     if (root) return highlightEditorCode(root);
-  }, [value, decorate, mediaReady, forceRebuildNonce, dashList, localMarkdownAnchor]);
+  }, [value, valueVersion, decorate, mediaReady, forceRebuildNonce, dashList, localMarkdownAnchor]);
 
   useEffect(() => {
     const sync = () => syncEditingCodeBlock(internalRef.current);
@@ -2016,7 +2337,18 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
       else { const spacer = document.createTextNode(String.fromCharCode(0x200b)); link.after(spacer); placeSelection(spacer, 1); }
     };
     root?.addEventListener("beforeinput", typeAfterLink);
+    // CCS/1 RULE: The Edit menu, the context menu and the OS send historyUndo/historyRedo, never Ctrl+Z; they use the same stack, as the browser's own was wiped by rebuilds (NO-243, UNDO-NATIVE).
+    const historyInput = (event: InputEvent) => {
+      if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return;
+      if (insidePluginRender(event.target)) return; // E14B-ISOLATE
+      event.preventDefault();
+      const actions = historyActions.current;
+      if (actions.readOnly) return;
+      if (event.inputType === "historyUndo") actions.undo(); else actions.redo();
+    };
+    root?.addEventListener("beforeinput", historyInput);
     return () => {
+      root?.removeEventListener("beforeinput", historyInput);
       document.removeEventListener("selectionchange", sync);
       root?.removeEventListener("focusout", syncLater);
       root?.removeEventListener("focusin", sync);
@@ -2171,6 +2503,8 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
   // gets its note again instead of being left pointing at nothing.
   const removedFootnotes = useRef(new Map<string, string>());
   function syncFootnotes(root: HTMLElement, previous: string) {
+    // TYPING-BUDGET: a note that had no footnote and has none waiting to come back has nothing to sync.
+    if (!previous.includes("[^") && removedFootnotes.current.size === 0) return;
     const next = markdownFromCoreHtml(root);
     const blocks = () => Array.from(root.children) as HTMLElement[];
     const noteOf = (label: string) => blocks().find((block) => (block.textContent ?? "").replace(ZERO_WIDTH_SPACE, "").startsWith(`[^${label}]:`));
@@ -2302,10 +2636,10 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
     {toolbarPosition && <div className="core-selection-toolbar" style={{ top: toolbarPosition.top, left: toolbarPosition.left }} onMouseDown={(event) => event.preventDefault()} onKeyDown={(event) => { if (event.key === "Escape") setHeadingChoicesOpen(false); }}>
       {MARK_BUTTONS.map((button) => <button key={button.kind} type="button" className={`core-selection-toolbar-btn core-selection-toolbar-${button.kind}`} title={t(button.label)} aria-label={t(button.label)} onClick={() => applyMark(button.kind)}>{button.symbol}</button>)}
       <button type="button" className="core-selection-toolbar-btn core-selection-toolbar-heading" title={t("Heading")} aria-label={t("Heading")} onClick={() => applyEdit(toggleHeading)}><Heading2 size={15} /></button>
-      <div className="core-selection-toolbar-heading-levels">
-        <button type="button" className="core-selection-toolbar-btn" title={t("Heading level")} aria-label={t("Heading level")} aria-expanded={headingChoicesOpen} onClick={() => setHeadingChoicesOpen((open) => !open)}><ChevronDown size={14} /></button>
+      <div ref={headingChoices} className="core-selection-toolbar-heading-levels" onKeyDown={headingKey}>
+        <button type="button" className="core-selection-toolbar-btn" title={t("Heading level")} aria-label={t("Heading level")} aria-expanded={headingChoicesOpen} onClick={() => { setHeadingIndex(0); setHeadingChoicesOpen((open) => !open); }}><ChevronDown size={14} /></button>
         {headingChoicesOpen && <div className="core-selection-toolbar-heading-options" role="group" aria-label={t("Heading level")}>
-          {HEADING_LEVELS.map(({ level, name }) => <button key={level} type="button" onClick={() => {
+          {HEADING_LEVELS.map(({ level, name }, index) => <button key={level} type="button" className={index === headingIndex ? "is-active" : undefined} onMouseEnter={() => setHeadingIndex(index)} onClick={() => {
             setHeadingChoicesOpen(false);
             applyEdit((body, start, end) => toggleHeading(body, start, end, level));
           }}>{t(name)}</button>)}
@@ -2332,6 +2666,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
       ref={(node) => { internalRef.current = node; if (typeof ref === "function") ref(node); else if (ref) ref.current = node; }}
       className="core-editor-content"
       contentEditable={!readOnly}
+      spellCheck={spellCheck}
       suppressContentEditableWarning
       data-placeholder={placeholder}
       aria-label={ariaLabel}
@@ -2354,6 +2689,12 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
       onClick={(event) => {
         if (insidePluginRender(event.target)) return; // E14B-ISOLATE
         const element = event.target instanceof HTMLElement ? event.target : null;
+        const remoteDownload = element?.closest<HTMLButtonElement>(".core-md-remote-download");
+        if (remoteDownload) {
+          event.preventDefault();
+          if (!readOnly) void downloadRemoteImage(remoteDownload);
+          return;
+        }
         if (!readOnly && element instanceof HTMLImageElement && element.matches(".core-md-image")) {
           event.preventDefault();
           event.currentTarget.focus({ preventScroll: true });
@@ -2762,6 +3103,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
       }}
       onKeyDown={(event) => {
         if (insidePluginRender(event.target)) return; // E14B-ISOLATE
+        if (headingChoicesOpen && headingKey(event)) return;
         // A focused code toolbar button (Hive #43): Tab moves on to the next
         // button, not into the block. On Format, Enter, Space or ArrowDown open
         // its menu and no key reaches the editing code below.
@@ -2849,42 +3191,14 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
         // Undo a just-pasted screenshot. See pasteUndo: the insertion bypasses
         // the browser's editing commands, so its native undo entry is missing
         // and this press would otherwise be a no-op.
-        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z" && pasteUndo.current) {
-          event.preventDefault();
-          const restored = pasteUndo.current;
-          pasteUndo.current = null;
-          // Leave lastValue.current stale so the value effect really re-renders
-          // the document without the picture (same reasoning as applyMark).
-          onChange(restored.value, restored.caret);
-          const root = internalRef.current;
-          if (root) requestAnimationFrame(() => placeCaretAtMarkdownOffset(root, restored.caret));
-          return;
-        }
-        // General undo/redo: the browser's own contentEditable undo manager
-        // doesn't survive the innerHTML rebuilds several edits above do on
-        // purpose, so it stops covering anything past the first paste/mark
-        // toggle/table edit in a session. This stack is the real one.
         if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
           event.preventDefault();
-          cancelCodeDetection();
-          flushUndoBurst();
-          const previous = undoStack.current.pop();
-          if (previous !== undefined && previous !== lastValue.current) {
-            const root = internalRef.current;
-            const caret = root ? editorCaretOffset(root, lastValue.current) : lastValue.current.length;
-            redoStack.current.push({ value: lastValue.current, caret });
-            onChange(previous, Math.min(caret, previous.length));
-          }
+          undo();
           return;
         }
         if ((event.ctrlKey || event.metaKey) && (event.key.toLowerCase() === "y" || (event.shiftKey && event.key.toLowerCase() === "z"))) {
           event.preventDefault();
-          const next = redoStack.current.pop();
-          if (next !== undefined) {
-            pushUndoValue(lastValue.current);
-            historyCaret.current = next.caret;
-            onChange(next.value, next.caret);
-          }
+          redo();
           return;
         }
         // Backspace next to a code block. Left to the browser, it merges the
@@ -3310,14 +3624,7 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
       <button type="button" role="menuitem" onClick={() => { const table = tableMenu.cell.closest("table"); if (table) insertTableColumn(table, Array.from(tableMenu.cell.parentElement?.children ?? []).indexOf(tableMenu.cell), "after"); syncAfterTableEdit(); }}>{t("Insert column right")}</button>
       <button type="button" role="menuitem" onClick={() => { const table = tableMenu.cell.closest("table"); if (table) deleteTableColumn(table, Array.from(tableMenu.cell.parentElement?.children ?? []).indexOf(tableMenu.cell)); syncAfterTableEdit(); }}>{t("Delete column")}</button>
     </div>}
-    {codeMenu && <div className="core-table-context-menu" role="menu" ref={tableMenuRef} style={{ position: "fixed", left: codeMenu.x, right: codeMenu.right, top: codeMenu.y, bottom: codeMenu.bottom, maxHeight: codeMenu.maxHeight, overflowY: "auto" }} onKeyDown={(event) => {
-      // Arrows move between the items; Esc (closed by the window listener) gives focus back to the Format button.
-      const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]"));
-      const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-      if (step) { event.preventDefault(); items[(items.indexOf(document.activeElement as HTMLElement) + step + items.length) % items.length]?.focus(); }
-      else if (event.key === "Escape") codeMenu.opener?.focus({ preventScroll: true });
-      else if (event.key === "Tab") setCodeMenu(null);
-    }}>
+    {codeMenu && <div className="core-table-context-menu" role="menu" ref={tableMenuRef} style={{ position: "fixed", left: codeMenu.x, right: codeMenu.right, top: codeMenu.y, bottom: codeMenu.bottom, maxHeight: codeMenu.maxHeight, overflowY: "auto" }}>
       {!codeMenu.opener && codeMenu.pre.querySelector(":scope > .core-code-render.nq-ready") && <button type="button" role="menuitem" onClick={() => { openRenderedCodeBlock(codeMenu.pre); setCodeMenu(null); }}>{t("Edit code")}</button>}
       {!codeMenu.opener && <button type="button" role="menuitem" onClick={() => { void navigator.clipboard.writeText(codeMenu.pre.querySelector("code")?.textContent ?? ""); setCodeMenu(null); }}>{t("Copy code")}</button>}
       {!readOnly && <>

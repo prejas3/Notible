@@ -27,7 +27,7 @@ async function connect(cdp) {
   const browser = await chromium.connectOverCDP(cdp);
   const page = browser.contexts()[0].pages()[0];
   await page.getByRole("button", CREATE).first().waitFor({ timeout: 30000 });
-  await page.locator(".core-nav button").first().click();
+  await page.locator(".core-list-heading-link").first().click();
   return { browser, page };
 }
 
@@ -58,7 +58,7 @@ async function connect(cdp) {
     await page.reload();
     await page.getByRole("button", CREATE).first().waitFor({ timeout: 30000 });
     // A scripted click sends no pointerdown, so it doesn't dismiss the intro.
-    await page.locator(".core-nav button").first().evaluate((el) => el.click());
+    await page.locator(".core-list-heading-link").first().evaluate((el) => el.click());
     await nib().waitFor({ timeout: 20000 });
 
     // 1. Corner, caption, intro.
@@ -84,9 +84,17 @@ async function connect(cdp) {
     check(await page.locator(".nib-panel .nib-action").count() >= 3, "the empty panel offers the starter questions");
 
     // 3. Core answers.
-    for (const starter of ["How do I link notes?", "Keyboard shortcuts", "How do I restore a deleted note?"]) {
-      await askNib(starter);
-      const meta = await page.locator(".nib-body-scroll .nib-meta").first().innerText();
+    for (const [starter, title] of [["Keyboard shortcuts", "Commands and shortcuts"], ["Keyboard shortcuts", "Settings"], ["How do I link notes?"], ["How do I restore a deleted note?"]]) {
+      if (title === "Commands and shortcuts") await panel.getByText(starter, { exact: true }).click();
+      else await askNib(starter);
+      const answer = page.locator(".nib-body-scroll");
+      if (title) {
+        const label = `${title} › ${starter}`;
+        await answer.getByText(label, { exact: true }).click({ timeout: 4000 });
+        await answer.getByText(`Help · ${label}`, { exact: true }).waitFor({ timeout: 4000 });
+        if (process.env.NIB_SHOTS) await panel.screenshot({ path: path.join(process.env.NIB_SHOTS, `${title}.png`) });
+      }
+      const meta = await answer.locator(".nib-meta").first().innerText({ timeout: 4000 }).catch(() => answer.innerText());
       const html = await page.locator(".nib-body-scroll").innerHTML();
       check(meta.startsWith("Help ·"), `"${starter}" is answered from Help (${meta})`);
       check(!/<script|\shref=|<img/iu.test(html), `"${starter}": no script, href or image in the answer`);
@@ -132,18 +140,19 @@ async function connect(cdp) {
     await page.keyboard.press("Escape");
     await page.waitForTimeout(200);
     check(await page.locator(".nib-panel").count() === 0, "Escape closes Nib");
-    const row = page.locator(".core-nav button").first();
+    const row = page.locator(".core-list-heading-link").first();
     await row.focus();
     await page.keyboard.press("Control+Shift+H");
     await page.waitForTimeout(300);
     check(await page.evaluate(() => document.activeElement?.id === "nib-question"), "Ctrl+Shift+H opens Nib with focus in the box");
     await page.keyboard.press("Escape");
     await page.waitForTimeout(200);
-    check(await page.evaluate(() => document.activeElement?.classList.contains("is-active") || document.activeElement?.closest(".core-nav") !== null), "Escape returns focus to where it was");
+    check(await page.evaluate(() => document.activeElement?.classList.contains("core-list-heading-link")), "Escape returns focus to where it was");
     await page.getByRole("button", CREATE).first().click();
     await page.locator(".core-create-menu-described button", { hasText: "New note" }).click();
     await page.waitForTimeout(500);
-    await page.keyboard.press("Tab");
+    // Into the body with Enter from the title (Tab reaches the header ⋯ first since NO-256).
+    await page.keyboard.press("Enter");
     await page.keyboard.type("abc", { delay: 20 });
     await page.keyboard.press("Control+Shift+H");
     await page.waitForTimeout(300);
@@ -163,7 +172,7 @@ async function connect(cdp) {
     await page.evaluate(() => { localStorage.setItem("notible-core-theme", "night"); });
     await page.reload();
     await page.getByRole("button", CREATE).first().waitFor({ timeout: 30000 });
-    await page.locator(".core-nav button").first().click();
+    await page.locator(".core-list-heading-link").first().click();
     await page.locator(".nib-wake").waitFor({ timeout: 20000 });
     const bg = await page.locator(".nib-wake").evaluate((el) => getComputedStyle(el).backgroundColor);
     check(bg !== "rgb(255, 255, 255)", `dark theme: Nib is not white (${bg})`);
@@ -171,7 +180,7 @@ async function connect(cdp) {
 
     // The end of the note scrolls clear of the fella.
     const clear = await page.evaluate(() => {
-      const end = document.querySelector(".core-backlinks");
+      const end = document.querySelector(".core-editor-stats");
       const fella = document.querySelector(".nib-wake");
       if (!end || !fella) return null;
       for (let el = end.parentElement; el; el = el.parentElement) if (el.scrollHeight > el.clientHeight + 1) el.scrollTop = el.scrollHeight;

@@ -1,0 +1,3 @@
+```
+\*stays escaped inside code\*
+```

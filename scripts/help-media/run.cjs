@@ -21,7 +21,10 @@ const OUT = path.join(ROOT, "public", "help");
 const ID = "com.notible.app.help-media";
 const PORT = 9225;
 const shots = require("./shots.cjs");
-const only = process.argv.slice(2);
+// `--sandbox` (NO-227): run in a disposable agent sandbox (docs/AGENT_SANDBOX.md) instead of
+// a `tauri dev` of its own; needs a fresh `npm run sandbox:build`.
+const SANDBOX = process.argv.includes("--sandbox");
+const only = process.argv.slice(2).filter((value) => !value.startsWith("--"));
 
 function findFfmpeg() {
   const base = path.join(process.env.LOCALAPPDATA ?? "", "ms-playwright");
@@ -58,22 +61,25 @@ async function seed(page) {
     const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
 
     const reading = await make("folder", "Reading list");
-    await make("note", "Lorem ipsum", { parentId: reading.id, text: "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\nSed do eiusmod tempor incididunt ut labore." });
-    await make("note", "Dolor sit amet", { parentId: reading.id, text: "Ut enim ad minim veniam, quis nostrud exercitation." });
+    await make("note", "Deep Work, chapter notes", { parentId: reading.id, text: "Work in blocks of 90 minutes with no messages.\nPlan tomorrow's blocks before closing the day." });
+    await make("note", "Book ideas for the club", { parentId: reading.id, text: "Three picks for the spring: a novel, a memoir and one on gardening." });
 
     const home = await make("space", "Home");
     const garden = await make("project", "Garden redesign", { parentId: home.id });
-    await make("task", "Measure the beds", { parentId: garden.id, props: { status: "open", priority: "medium" } });
-    await make("task", "Order seeds", { parentId: garden.id, props: { status: "done", priority: "low" } });
-    await make("task", "Plan the path", { parentId: garden.id, props: { status: "in_progress", priority: "high", due: day(5) } });
+    await make("task", "Measure the beds", { parentId: garden.id, props: { status: "todo", priority: "medium", due: day(3) } });
+    await make("task", "Order seeds", { parentId: garden.id, props: { status: "done", priority: "low", due: day(-4) } });
+    await make("task", "Plan the path", { parentId: garden.id, props: { status: "in-progress", priority: "high", due: day(5) } });
+    await make("task", "Buy compost", { parentId: garden.id, props: { status: "todo", priority: "low", due: day(8) } });
+    await make("task", "Fix the fence gate", { parentId: garden.id, props: { status: "in-progress", priority: "medium", due: day(1) } });
     const kitchen = await make("project", "Kitchen refresh", { parentId: home.id });
-    await make("task", "Pick a paint colour", { parentId: kitchen.id, props: { status: "open", priority: "medium", due: day(2) } });
+    await make("task", "Pick a paint colour", { parentId: kitchen.id, props: { status: "todo", priority: "medium", due: day(2) } });
+    await make("task", "Get quotes for new worktops", { parentId: kitchen.id, props: { status: "todo", priority: "high", due: day(9) } });
 
     await make("note", "Weekly review", { text: "## This week\n- [x] Order seeds\n- [ ] Measure the beds\nSee [[Garden redesign]] for the plan." });
     // Whiteboards keep their board in `content` (whiteboard.ts EMPTY_WHITEBOARD shape).
     await invoke("create_object", { type: "whiteboard", title: "Ideas", props: "{}", content: JSON.stringify({ version: 1, edges: [], viewport: { x: 0, y: 0, zoom: 1 }, nodes: [
-      { id: "c1", kind: "card", x: 80, y: 80, width: 220, height: 120, text: "Lorem ipsum dolor" },
-      { id: "c2", kind: "card", x: 440, y: 220, width: 220, height: 120, text: "Consectetur adipiscing" },
+      { id: "c1", kind: "card", x: 80, y: 80, width: 220, height: 120, text: "Raised beds along the south fence" },
+      { id: "c2", kind: "card", x: 440, y: 220, width: 220, height: 120, text: "A gravel path to the shed" },
     ] }) });
   });
   await page.reload();
@@ -115,6 +121,7 @@ function cleanup(child) {
 (async () => {
   const ffmpeg = findFfmpeg();
   fs.mkdirSync(OUT, { recursive: true });
+  if (SANDBOX) return runInSandbox(ffmpeg);
   fresh();
   execSync("npm run build:test-host", { cwd: ROOT, stdio: "inherit" });
   // Config goes through a file: cmd.exe (shell: true) strips the quotes of an
@@ -141,6 +148,18 @@ ${stderr}`); });
     const english = await page.evaluate(() => (document.querySelector(".core-sidebar")?.textContent ?? "").includes("Settings"));
     if (!english) throw new Error("fresh profile is not showing the English UI");
     await seed(page);
+    await shootAll(page, ffmpeg);
+    await browser.close().catch(() => {});
+  } catch (error) {
+    failed = true;
+    console.error(`help-media: ${error.message}`);
+  } finally {
+    cleanup(child);
+  }
+  process.exit(failed ? 1 : 0);
+})();
+
+async function shootAll(page, ffmpeg) {
     const cdp = await page.context().newCDPSession(page);
     // Stills twice: Help shows `<name>.dark.webp` under Midnight (CE76).
     // Clips too (`<name>.dark.webm`): a light recording glares inside Midnight Help.
@@ -164,12 +183,26 @@ ${stderr}`); });
         }
       }
     }
-    await browser.close().catch(() => {});
+}
+
+async function runInSandbox(ffmpeg) {
+  const cli = (...args) => execFileSync("node", [path.join(ROOT, "scripts", "cdp", "sandbox.cjs"), ...args], { encoding: "utf8" });
+  const name = `claude-help-media-${process.pid}`;
+  const info = JSON.parse(cli("start", name, "--size", "1440x900"));
+  let failed = false;
+  const browser = await chromium.connectOverCDP(info.cdp);
+  try {
+    const page = browser.contexts()[0].pages()[0];
+    await page.waitForSelector(".core-sidebar", { timeout: 30000 });
+    await page.evaluate(() => { localStorage.setItem("notible-language", "en"); localStorage.setItem("notible-core-theme", "paper"); });
+    await seed(page);
+    await shootAll(page, ffmpeg);
   } catch (error) {
     failed = true;
     console.error(`help-media: ${error.message}`);
   } finally {
-    cleanup(child);
+    await browser.close().catch(() => {});
+    cli("stop", name);
   }
   process.exit(failed ? 1 : 0);
-})();
+}

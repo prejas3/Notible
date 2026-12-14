@@ -1,5 +1,6 @@
 import type { PluginContext } from "../../packages/plugin-api/src/index.ts";
 import { createBuiltinSurface } from "./scaffold.ts";
+import { boardHasContent } from "./module-content.ts";
 
 /** Obsidian-Canvas-style node. `card` = freeform text; `note` = link to a
  * workspace object; `shape` = a labelled diagram form (rectangle, rounded, ellipse, diamond); `section` = a large frame
@@ -28,7 +29,7 @@ export function parseWhiteboard(content: string): WhiteboardDocument { try { con
 
 export async function createWhiteboard(context: PluginContext, input?: unknown) {
   const value = input && typeof input === "object" ? input as { title?: unknown; parentId?: unknown } : {};
-  const title = typeof value.title === "string" && value.title.trim() ? value.title.trim() : "Whiteboard";
+  const title = typeof value.title === "string" && value.title.trim() ? value.title.trim() : context.i18n?.t("Whiteboard") ?? "Whiteboard";
   const object = await context.data.objects.create({ type: "whiteboard", title, content: JSON.stringify(EMPTY_WHITEBOARD), props: "{}", parentId: typeof value.parentId === "string" ? value.parentId : undefined });
   return { pluginId: context.manifest.id, object };
 }
@@ -49,7 +50,7 @@ export async function ensureContainerBoard(context: PluginContext, containerId: 
   if (existing) return existing.id;
   const created = await context.data.objects.create({
     type: "whiteboard",
-    title: "Whiteboard",
+    title: context.i18n?.t("Whiteboard") ?? "Whiteboard",
     content: JSON.stringify(EMPTY_WHITEBOARD),
     props: JSON.stringify({ _containerBoard: true }),
     parentId: containerId,
@@ -89,6 +90,6 @@ export const whiteboardPlugin = createBuiltinSurface({
     // A folder/project/space gets a "Whiteboard" tab bound to its own
     // dedicated child board (resolved by `containerBoard` in canvas-ui), not to
     // the container object itself — the container keeps its plain note body.
-    { id: "board", label: "Whiteboard", description: "A freeform canvas — cards, shapes, sections, linked notes.", objectTypes: ["folder", "project", "space"], order: 60, viewProps: { containerBoard: true }, viewId: "canvas" },
+    { id: "board", label: "Whiteboard", description: "A freeform canvas — cards, shapes, sections, linked notes.", objectTypes: ["folder", "project", "space"], order: 60, viewProps: { containerBoard: true }, viewId: "canvas", group: "project", hasContent: boardHasContent },
   ],
 });

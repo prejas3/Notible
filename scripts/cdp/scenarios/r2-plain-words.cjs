@@ -5,7 +5,7 @@
 // One check per R2 item, in a fresh sandbox: + menu descriptions and the "All
 // notes" header (S1), labels on + and search (S7), no developer words in
 // Settings (G1–G6), one active nav item, no title jump and no stray scrollbar
-// (G8, L8), Follow system / dropdown font / Compact density (G9), plurals
+// (G8, L8), System / dropdown font / Compact density (G9), plurals
 // (G12), toolbar names (N10), "Open on start" (N13), slash subtitles (E15),
 // "Saved" (E23), the Market's official/community split, quiet Refresh and a
 // centred install dialog with a secondary Cancel (M2, M3, M5), and Help's
@@ -41,16 +41,16 @@ const JARGON = /Core workspace|Core-side SQLite|dist-core|links_to|Name only|Cor
     await create.click();
     const menu = page.locator(".core-create-menu-described");
     const descriptions = await menu.locator("small").allInnerTexts();
-    check(descriptions.length >= 3 && descriptions.every((text) => text.trim().length > 5), `S1: every + menu item has a one-line description (${descriptions.length})`);
+    check(descriptions.length >= 3 && descriptions.every((text) => text.trim().length > 5), `S1: every + menu item has a description (${descriptions.length})`);
     const fits = await page.evaluate(() => {
-      const sidebar = document.querySelector(".core-sidebar").getBoundingClientRect();
-      const clipped = [...document.querySelectorAll(".core-create-menu-described button > span")].filter((span) => span.scrollWidth > span.clientWidth + 1 || span.getBoundingClientRect().right > sidebar.right).length;
-      return { right: Math.round(document.querySelector(".core-create-menu-described").getBoundingClientRect().right), sidebar: Math.round(sidebar.right), clipped };
+      const bounds = document.querySelector(".core-create-menu-described").getBoundingClientRect();
+      const clipped = [...document.querySelectorAll(".core-create-menu-described button > span")].filter((span) => span.scrollWidth > span.clientWidth + 1 || span.getBoundingClientRect().right > bounds.right).length;
+      return { right: Math.round(bounds.right), viewport: innerWidth, clipped };
     });
-    check(fits.right <= fits.sidebar && fits.clipped === 0, `S1: the + menu fits inside the sidebar, nothing cut off (menu ${fits.right}, sidebar ${fits.sidebar}, clipped ${fits.clipped})`);
+    check(fits.right <= fits.viewport && fits.clipped === 0, `S1: the + menu fits inside the window, nothing cut off (menu ${fits.right}, viewport ${fits.viewport}, clipped ${fits.clipped})`);
     await menu.getByRole("button", { name: /New note/ }).click();
     await page.waitForTimeout(500);
-    check((await page.locator(".core-list-heading span").first().innerText()).trim().toLowerCase() === "all notes", "S1: the sidebar header says All notes");
+    check((await page.locator(".core-list-heading-link").first().innerText()).trim().toLowerCase() === "all notes", "S1: the sidebar header says All notes");
 
     // E23, G12: type one word, wait for "Saved", read the footer.
     await page.keyboard.press("Enter");
@@ -62,9 +62,14 @@ const JARGON = /Core workspace|Core-side SQLite|dist-core|links_to|Name only|Cor
     check(/\b1 word\b/.test(footer) && !/\b1 words\b/.test(footer), `G12: "1 word", not "1 words" (${footer.split("\n").join(" · ")})`);
 
     // N10
-    check(await page.getByRole("button", { name: "Move to trash" }).count() >= 1, "N10: the trash button has an accessible name");
+    await page.getByRole("button", { name: "Note actions" }).click();
+    check(await page.getByRole("menuitem", { name: "Move to trash" }).count() >= 1, "N10: Move to trash has an accessible name (NO-256: in the note's ⋯)");
+    await page.keyboard.press("Escape");
     const unnamed = await page.locator(".core-editor-toolbar button").evaluateAll((buttons) => buttons.filter((b) => !(b.getAttribute("aria-label") || b.textContent.trim())).length);
     check(unnamed === 0, `N10: every toolbar button has a name (${unnamed} without)`);
+    // Escape put focus back on ⋯; the next step types in the note.
+    // focus(), not a click and Ctrl+End: scrolling the note would carry into the Settings check (G8).
+    await page.locator(".core-editor-content").focus();
 
     // E15: slash menu subtitles carry no plugin names.
     await page.keyboard.press("Enter");
@@ -89,23 +94,29 @@ const JARGON = /Core workspace|Core-side SQLite|dist-core|links_to|Name only|Cor
 
     // G1/G8/L8: Settings words, one active item, no title jump, no scrollbar.
     const titleY = {};
-    for (const section of ["Appearance", "Languages", "Editor", "Files & links", "Hotkeys", "Recovery", "Updates", "About"]) {
+    for (const section of ["Appearance", "Languages", "Editor", "Keyboard shortcuts", "AI assistants", "Backups and recovery", "About and updates"]) {
       await settings(section);
       const text = await mainText();
       const hit = text.match(JARGON);
       check(!hit, `G1: no developer words on ${section}${hit ? ` ("${hit[0]}")` : ""}`);
-      check(await page.locator(".core-notice").evaluate((el) => getComputedStyle(el).position === "fixed").catch(() => true), `CE47: a notice floats instead of pushing ${section} down`);
+      // NO-220: measure before waiting for anything optional. All sections could be equally scrolled.
+      const scrollTop = await page.locator(".core-main").evaluate((el) => el.scrollTop);
+      check(scrollTop === 0, `G8: ${section} opens at the top (scrollTop=${scrollTop})`);
+      check(await page.locator(".core-notice").evaluateAll((notices) => notices.every((el) => getComputedStyle(el.closest(".core-toast-region") ?? el).position === "fixed")), `CE47: a notice floats instead of pushing ${section} down`);
       titleY[section] = await page.evaluate(() => Math.round(document.querySelector(".core-settings-section h2, .core-settings-detail h2")?.getBoundingClientRect().top ?? -1));
       const active = await page.locator(".core-settings-nav button.is-active").count();
       if (active !== 1) check(false, `G8: one active Settings item on ${section} (${active})`);
     }
     const ys = [...new Set(Object.values(titleY))];
     check(ys.length === 1, `G8: the Settings title does not jump between sections (${JSON.stringify(titleY)})`);
-    await settings("About");
+    // NO-262: About now holds updates too and no longer fits at 720 px; Languages is the short page.
+    await settings("Languages");
     check(await page.evaluate(() => { const m = document.querySelector(".core-main"); return m.scrollHeight <= m.clientHeight; }), "L8: no scrollbar when the page fits");
+    await settings("About and updates");
     check(await page.locator("details.core-about-technical").evaluate((el) => !el.open), "G1: About keeps developer facts under a closed Technical details");
     // hover a different nav item: still one item looks selected
     await page.locator(".core-settings-nav button", { hasText: "Languages" }).hover();
+    await page.waitForTimeout(200); // Let the 160 ms hover transition finish.
     const looksSelected = await page.locator(".core-settings-nav button").evaluateAll((buttons) => {
       const active = buttons.find((b) => b.classList.contains("is-active"));
       const hovered = buttons.find((b) => b.matches(":hover"));
@@ -116,11 +127,12 @@ const JARGON = /Core workspace|Core-side SQLite|dist-core|links_to|Name only|Cor
     // G2, G3, G5
     await settings("Editor");
     check(await page.locator(".core-settings-detail .core-setting-value").count() === 0, "G2: Editor has no read-only value rows");
-    await settings("Files & links");
-    check((await mainText()).includes("Plugin permissions"), "G3: Files & links groups plugin permissions");
+    // NO-262: plugin permissions moved to Plugins → Access, print and PDF to Editor.
     const fontSizes = await page.locator(".core-settings-detail .core-setting-row small").evaluateAll((els) => [...new Set(els.map((el) => getComputedStyle(el).fontSize))]);
-    check(fontSizes.length === 1, `G3/CE48: one description size on Files & links (${fontSizes.join(", ")})`);
-    await settings("Hotkeys");
+    check(fontSizes.length === 1, `G3/CE48: one description size on Editor (${fontSizes.join(", ")})`);
+    await settings("Plugins");
+    check((await mainText()).includes("Let plugins read pasted images"), "G3: Plugins groups plugin access");
+    await settings("Keyboard shortcuts");
     const hotkeys = await mainText();
     check(!/notible\.[a-z-]+/.test(hotkeys), "G5: no plugin ids on Hotkeys");
     check(!/Install work models|Inspect code block|Ensure default view|Show properties status/.test(hotkeys), "G5: no internal commands on Hotkeys");
@@ -128,7 +140,7 @@ const JARGON = /Core workspace|Core-side SQLite|dist-core|links_to|Name only|Cor
     check(!/\boff\b/.test(await page.locator(".core-plugin-hotkey-list").innerText().catch(() => "")), "G5: unassigned shows —, not off");
 
     // G6: Recovery
-    await settings("Recovery");
+    await settings("Backups and recovery");
     check(await page.getByRole("button", { name: "Open folder" }).count() === 0 || (await mainText()).includes("Latest:"), "G6: no Open folder while there are no backups");
     await page.getByRole("button", { name: "Create database backup" }).click();
     await page.waitForTimeout(1200);
@@ -139,21 +151,18 @@ const JARGON = /Core workspace|Core-side SQLite|dist-core|links_to|Name only|Cor
     // G4, G9
     await settings("Appearance");
     check(!/Language/.test(await page.locator(".core-settings-detail").innerText()), "G4: Appearance has no language row; language lives only in Languages");
-    await page.locator("#core-theme").click();
-    const options = await page.getByRole("option").allInnerTexts();
-    check(options.some((text) => text.includes("Follow system")), `G9: Theme offers Follow system (${options.join(", ")})`);
-    const sizes = await page.evaluate(() => ({ control: getComputedStyle(document.querySelector("#core-theme")).fontSize, option: getComputedStyle(document.querySelector('[role="option"]')).fontSize }));
+    await page.locator("#core-theme").getByRole("button", { name: "System", exact: true }).click();
+    await page.locator("#core-zoom").click();
+    const sizes = await page.evaluate(() => ({ control: getComputedStyle(document.querySelector("#core-zoom")).fontSize, option: getComputedStyle(document.querySelector('[role="option"]')).fontSize }));
     check(sizes.control === sizes.option, `G9: the dropdown list uses the control's font size (${sizes.control} / ${sizes.option})`);
-    await page.getByRole("option", { name: "Follow system" }).click();
-    check(await page.evaluate(() => localStorage.getItem("notible-core-theme")) === "system", "G9: Follow system is saved");
+    await page.keyboard.press("Escape");
+    check(await page.evaluate(() => localStorage.getItem("notible-core-theme")) === "system", "G9: System is saved");
     const rowBefore = await page.locator(".core-setting-row").first().evaluate((el) => el.getBoundingClientRect().height);
-    await page.locator("#core-density").click();
-    await page.getByRole("option", { name: "Compact" }).click();
+    await page.locator("#core-density").getByRole("button", { name: "Compact" }).click();
     await page.waitForTimeout(250);
     const rowAfter = await page.locator(".core-setting-row").first().evaluate((el) => el.getBoundingClientRect().height);
     check(rowAfter < rowBefore - 6, `G9/D13: Compact is visibly tighter (row ${Math.round(rowBefore)} → ${Math.round(rowAfter)} px)`);
-    await page.locator("#core-density").click();
-    await page.getByRole("option", { name: "Comfortable" }).click();
+    await page.locator("#core-density").getByRole("button", { name: "Comfortable" }).click();
 
     // M2, M3, M5: Market
     await settings("Plugins");
@@ -191,7 +200,22 @@ const JARGON = /Core workspace|Core-side SQLite|dist-core|links_to|Name only|Cor
     }).length);
     check(duplicates === 0, `L9: no "Group > same name" in Help's contents (${duplicates})`);
     // Marked by an accent outline and bold text, not a filled ribbon (Help review 02.10, H-LOOK-02).
-    check(await page.locator(".core-help-toc button.is-active").evaluate((el) => { const s = getComputedStyle(el); return s.borderTopColor !== "rgba(0, 0, 0, 0)" && s.borderTopWidth === "1px" && Number(s.fontWeight) >= 600; }), "L9: the active Help topic is marked strongly (outline, bold)");
+    const topic = await page.locator(".core-help-toc button.is-active").evaluate((el) => {
+      const s = getComputedStyle(el);
+      const probe = document.createElement("span");
+      probe.style.color = "var(--core-accent)";
+      el.append(probe);
+      const accent = getComputedStyle(probe).color;
+      probe.remove();
+      // WebView2 snaps a 1 CSS px border down to whole device pixels (0.8 CSS px at 125%).
+      const expected = Math.max(1, Math.floor(devicePixelRatio));
+      const outlined = ["Top", "Right", "Bottom", "Left"].every((side) =>
+        Math.round(parseFloat(s[`border${side}Width`]) * devicePixelRatio) === expected &&
+        s[`border${side}Color`] === accent);
+      return { outlined, accent, width: s.borderTopWidth, color: s.borderTopColor, weight: s.fontWeight, dpr: devicePixelRatio };
+    });
+    check(topic.outlined && topic.accent !== "rgba(0, 0, 0, 0)" && Number(topic.weight) >= 600,
+      `L9: the active Help topic is marked strongly (outline, bold) ${JSON.stringify(topic)}`);
 
     // L8: the empty state wraps without an orphan word.
     await page.locator(".core-back-button").click();

@@ -196,6 +196,33 @@ export async function devInvoke<T>(cmd: string, args: Record<string, unknown> = 
       save(store);
       return clone(obj) as T;
     }
+    case "move_to_trash": {
+      const batch = crypto.randomUUID();
+      const moved = (args.ids as string[]).map(id => {
+        const obj = store.objects.find(o => o.id === id);
+        if (!obj || obj.trashed_at) throw new Error("Selection changed");
+        return Object.assign(obj, { trashed_at: Date.now(), batch });
+      });
+      save(store);
+      return clone(moved) as T;
+    }
+    case "trash_snapshot":
+      return clone(store.objects.filter(o => o.trashed_at).map(o => ({
+        ...o, path: [], ai: false, until: null, missing: false,
+      }))) as T;
+    case "apply_trash": {
+      const rows = await devInvoke("trash_snapshot");
+      if (JSON.stringify(rows) !== JSON.stringify(args.expected)) return false as T;
+      const selected = new Set(args.ids as string[]);
+      store.objects = store.objects.filter(o => {
+        if (!selected.has(o.id) || !o.trashed_at) return true;
+        if (!args.restore) return false;
+        o.trashed_at = null;
+        return true;
+      });
+      save(store);
+      return true as T;
+    }
     case "trash_object": {
       const obj = store.objects.find((o) => o.id === args.id);
       if (obj) { obj.trashed_at = Date.now(); save(store); }

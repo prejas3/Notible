@@ -2340,7 +2340,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "notible"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.22.1",
  "calamine",
@@ -2366,6 +2366,7 @@ dependencies = [
  "tiny_http",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
  "zip 7.2.0",
 ]
 

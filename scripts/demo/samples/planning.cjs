@@ -19,17 +19,17 @@ module.exports = { name: "calendar-gantt-whiteboard-and-views", async run(ctx) {
   const projectProps = JSON.parse(current.props || "{}");
   projectProps._views = [
     { id: "tasks", name: "Tasks", layout: "kanban", typeFilter: "task" },
-    { id: "schedule", name: "Schedule", layout: "calendar", typeFilter: "task" },
+    { id: "schedule", name: "Schedule", layout: "table", typeFilter: "task" }, // the Calendar is the module entry (NO-292)
     { id: "gallery", name: "Gallery", layout: "gallery", query: { kind: "group", combinator: "and", children: [{ kind: "condition", field: "status", operator: "not", value: "done" }] } },
   ];
   await ctx.invoke("update_object", { id: project.id, props: JSON.stringify(projectProps) });
   await verify(ctx, [project.id, milestone.id, event.id, task.id, whiteboard.id, meeting.id]);
   const saved = JSON.parse((await ctx.invoke("get_object", { id: project.id })).props)._views;
-  if (!Array.isArray(saved) || saved.length !== 3 || saved[1].layout !== "calendar") throw new Error("Views plugin definitions were not persisted");
+  if (!Array.isArray(saved) || saved.length !== 3 || saved[1].layout !== "table") throw new Error("Views plugin definitions were not persisted");
   await openObject(ctx, "Launch calendar and Gantt");
-  await ctx.page.locator(".core-object-tabs button", { hasText: /Timeline/ }).click();
+  await require("../../cdp/view-picker.cjs").chooseView(ctx.page, "Timeline"); // one view picker since NO-223
   const dashboard = ctx.page.locator(".pd-dashboard");
   await dashboard.filter({ hasText: "Gantt dependency sample" }).filter({ hasText: "Public beta" }).waitFor({ timeout: 10000 });
-  await ctx.page.locator(".core-object-tabs button", { hasText: /Planning/ }).click();
+  await require("../../cdp/view-picker.cjs").chooseView(ctx.page, "Planning");
   await dashboard.getByText("Public beta", { exact: true }).waitFor({ timeout: 10000 });
 } };

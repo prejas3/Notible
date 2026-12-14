@@ -1,9 +1,9 @@
 /*
- * Workspace dashboard.
+ * Workspace dashboard (NO-215: two jobs — into a project, and what is due).
  *
  * Loaded by Core alongside the other builtin stylesheets. Every colour comes
- * from a host token with no literal fallback, so the panel follows Paper and
- * Night and does not need updating when the palette moves.
+ * from a host token with no literal fallback, so the panel follows the themes
+ * and does not need updating when the palette moves.
  */
 
 .wd-root {
@@ -12,14 +12,15 @@
   min-height: 0;
 }
 
+/* One column, at most about 760 px: a reading width, not a dashboard grid. */
 .wd-body {
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 24px;
+  max-width: 760px;
   padding: 4px 2px 24px;
   color: var(--core-text);
 }
-
 
 .wd-section {
   display: flex;
@@ -27,19 +28,11 @@
   gap: 2px;
 }
 
-/* A thin rule between sections — the split should read graphically, not only
-   as whitespace. The first section (right under the metrics strip, which
-   already carries its own bottom border) skips it. */
-.wd-section + .wd-section {
-  border-top: 1px solid var(--core-line-subtle);
-  padding-top: 22px;
-}
-
 .wd-section-head {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .wd-section-title {
@@ -57,45 +50,17 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- counts strip ---------- */
-
-.wd-metrics {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-  gap: 1px;
-  margin-bottom: 4px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--core-line);
-}
-
-.wd-metric {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.wd-metric-value {
-  font-size: 26px;
-  line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-}
-
-.wd-metric-label {
-  font-size: 11px;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--core-muted);
-}
-
-/* ---------- quick capture ---------- */
+/* ---------- quick capture: about the title's width, not the window's ---------- */
 
 .wd-capture {
-  margin-bottom: 4px;
+  width: 100%;
+  max-width: 560px;
 }
 
 .wd-capture-input {
   width: 100%;
-  padding: 9px 12px;
+  min-height: 38px;
+  padding: 8px 12px;
   border: 1px solid var(--core-line);
   border-radius: 8px;
   background: var(--core-surface);
@@ -109,65 +74,66 @@
   outline-offset: -1px;
 }
 
-/* ---------- triage row ---------- */
+/* ---------- projects: one line of chips ---------- */
 
-.wd-triage-row {
+.wd-project-chips {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
-
-.wd-triage-title {
-  flex: 1;
-  min-width: 0;
-}
-
-.wd-triage-select {
-  flex: none;
-  min-width: 120px;
-}
-
-/* ---------- two-column body ---------- */
-
-.wd-columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
-  gap: 26px;
-  align-items: start;
-}
-
-.wd-column {
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-  min-width: 0;
-}
-
-@media (max-width: 900px) {
-  .wd-columns { grid-template-columns: minmax(0, 1fr); }
-}
-
-/* ---------- project rows ---------- */
 
 .wd-project {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  width: 100%;
-  padding: 8px 10px;
-  border: 0;
-  border-bottom: 1px solid var(--notible-border-subtle);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 260px;
+  padding: 4px 12px;
+  border: 1px solid var(--core-line);
+  border-radius: 999px;
   background: transparent;
-  color: inherit;
+  color: var(--core-text);
   font: inherit;
   font-size: 13px;
-  text-align: left;
   cursor: pointer;
 }
 
 .wd-project:hover {
   background: var(--core-hover);
+}
+
+.wd-project:focus-visible,
+.wd-project-fold:focus-visible {
+  outline: 2px solid var(--core-accent);
+  outline-offset: 1px;
+}
+
+.wd-project-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wd-project-count {
+  flex: none;
+  color: var(--core-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wd-project-fold {
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--core-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.wd-project-fold:hover {
+  color: var(--core-text);
 }
 
 /* ---------- rows ---------- */
@@ -178,9 +144,10 @@
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  padding: 7px 10px;
+  padding: 10px 8px;
   border: 0;
-  border-radius: 8px;
+  border-bottom: 1px solid var(--core-line-subtle);
+  border-radius: 0;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -207,89 +174,111 @@
   font-variant-numeric: tabular-nums;
 }
 
-.wd-row.is-overdue .wd-row-meta,
-.wd-overdue-date {
+.wd-row.is-overdue .wd-row-meta {
   color: var(--notible-danger);
+}
+
+.wd-attention-row {
+  display: grid;
+  gap: 4px;
+  justify-content: stretch;
+}
+
+.wd-attention-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+.wd-attention-heading .wd-row-label {
+  font-weight: 600;
 }
 
 /* ---------- row context chips ---------- */
 
 .wd-row-tags {
   display: flex;
-  flex: 1 1 auto;
-  gap: 6px;
-  justify-content: flex-end;
-  overflow: hidden;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  justify-content: flex-start;
 }
 
 .wd-chip {
   flex: none;
-  max-width: 140px;
+  max-width: 180px;
   overflow: hidden;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--core-hover);
   color: var(--core-muted);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.wd-chip[class*="wd-priority-"] {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  max-width: none;
+  padding: 0 6px;
+  line-height: 1.4;
+  border: 1px solid var(--notible-border);
+  border-radius: 999px;
+  background: var(--notible-hover);
+}
+
 .wd-chip.wd-priority-high,
 .wd-chip.wd-priority-urgent {
-  background: var(--core-danger-surface);
-  color: var(--core-danger);
+  border-color: transparent;
+  color: var(--notible-danger);
+  background: var(--notible-danger-surface);
 }
 
-/* ---------- dismissible "no due date" rows ---------- */
+/* ---------- triage ---------- */
 
-.wd-row-wrap {
+.wd-triage-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  border-bottom: 1px solid var(--core-line-subtle);
 }
 
-.wd-row-wrap .wd-row {
+.wd-triage-title {
   flex: 1;
   min-width: 0;
 }
 
-
-/* Reference dashboard: capture first, compact counts, tasks and context. */
-.wd-root { container-type: inline-size; }
-.wd-body { gap: 20px; }
-.wd-capture { order: -1; }
-.wd-capture-input { padding: 12px 14px; min-height: 44px; }
-.wd-metrics { display: flex; flex-wrap: wrap; gap: 10px 24px; padding-bottom: 14px; }
-.wd-metric { flex-direction: row; align-items: baseline; gap: 7px; }
-.wd-metric-value { font-size: 16px; font-weight: 650; }
-.wd-metric-label { font-size: 12px; text-transform: none; letter-spacing: 0; }
-.wd-columns { grid-template-columns: minmax(0, 2fr) minmax(230px, 1fr); gap: 28px; }
-.wd-columns > .wd-column:last-child { padding-inline-start: 24px; border-inline-start: 1px solid var(--core-line-subtle); }
-.wd-row { padding: 11px 8px; border-bottom: 1px solid var(--core-line-subtle); border-radius: 0; }
-.wd-attention-row { display: grid; gap: 4px; justify-content: stretch; }
-.wd-attention-heading { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
-.wd-attention-heading .wd-row-label { font-weight: 600; }
-.wd-attention-row .wd-row-tags { justify-content: flex-start; gap: 4px 10px; }
-.wd-chip { background: transparent; padding-inline: 0; font-size: 11px; }
-@container (max-width: 720px) {
-  .wd-columns { grid-template-columns: minmax(0, 1fr); }
-  .wd-columns > .wd-column:last-child { padding-inline-start: 0; border-inline-start: 0; border-top: 1px solid var(--core-line-subtle); padding-top: 20px; }
+.wd-triage-row .wd-row,
+.wd-triage-select .nb-control-trigger {
+  border-bottom: 0;
 }
 
-.wd-row-tags { flex-wrap: wrap; overflow: visible; }
-.wd-chip[class*="wd-priority-"] {
-  display: inline-flex; align-items: center; flex-shrink: 0;
-  max-width: none; padding: 0 6px; line-height: 1.4;
-  border: 1px solid var(--notible-border); background: var(--notible-hover);
-}
-.wd-chip.wd-priority-high, .wd-chip.wd-priority-urgent {
-  border-color: transparent; color: var(--notible-danger); background: var(--notible-danger-surface);
+.wd-triage-select {
+  flex: none;
+  min-width: 120px;
 }
 
-/* One rule per Triage row: the title and the pickers used to draw their own underlines at different heights. */
-.wd-triage-row { border-bottom: 1px solid var(--core-line-subtle); }
-.wd-triage-row .wd-row, .wd-triage-select .nb-control-trigger { border-bottom: 0; }
-.wd-empty-start { display: grid; gap: 10px; justify-items: start; }
-.wd-empty-start > .wd-empty { padding: 0; text-align: start; justify-items: start; }
-.wd-empty-actions { display: flex; gap: 8px; }
+/* ---------- empty workspace ---------- */
+
+.wd-empty-start {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+.wd-empty-start > .wd-empty {
+  padding: 0;
+  text-align: start;
+  justify-items: start;
+}
+
+.wd-empty-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* Nothing due: one quiet line under its heading, not a centred empty state. */
+.wd-next-up > .wd-empty {
+  display: block;
+  padding: 2px 0 0;
+  text-align: start;
+}

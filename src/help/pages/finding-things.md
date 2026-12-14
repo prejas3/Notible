@@ -25,4 +25,4 @@ Click the **Filters** button at the end of the search box to narrow the results 
 
 ## Backlinks
 
-At the bottom of a note, **Backlinks** lists every note that links to it with `[[its title]]`, while **Backlinks and document stats** is on in Settings → Editor. See [Search and backlinks](help:plugin-search).
+The line at the bottom of a note starts with its number of backlinks, the notes that link to it with `[[its title]]`. Click it to list them, each with the line that holds the link; click one to open it. The line shows while **Backlinks and document stats** is on in Settings → Editor. See [Search and backlinks](help:plugin-search).

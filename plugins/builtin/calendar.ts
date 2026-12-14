@@ -94,7 +94,7 @@ export async function fireDueCalendarReminder(context: PluginContext, event: Plu
   // Same in-app trail Automations' own "notify" action leaves — see
   // executeAutomationRule in automations.ts. Costs nothing if
   // notible.notifications is not installed, and does not require it.
-  await context.data.objects.create({ type: "notification", title, props: JSON.stringify({ body, read: false, at: now }) }).catch(() => {});
+  await context.data.objects.create({ type: "notification", title, props: JSON.stringify({ sourceId: event.id, body, read: false, at: now }) }).catch(() => {});
   await context.data.objects.update(event.id, { props: JSON.stringify({ ...props, _reminderFiredFor: key }) }, event.updated_at).catch(() => {});
 }
 

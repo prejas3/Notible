@@ -26,6 +26,9 @@ for (const name of modules) {
   const source = readFileSync(`${BUILTIN}/${name}`, "utf8");
   const imported = [...source.matchAll(/import "\.\/([\w.-]+\.css)"/g)].map((m) => m[1]);
   const available = new Set(host);
+  if (source.includes('from "../../src/core/ui/index.ts"')) {
+    for (const cls of classesIn(readFileSync("src/core/ui/core-ui.css", "utf8"))) available.add(cls);
+  }
   for (const sheet of imported) {
     assert.ok(sheets.has(sheet), `${name} imports ${sheet}, which does not exist`);
     for (const cls of sheets.get(sheet)) available.add(cls);

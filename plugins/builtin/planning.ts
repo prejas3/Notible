@@ -1,5 +1,7 @@
 import type { PluginContext, PluginType } from "../../packages/plugin-api/src/index.ts";
 import { createBuiltinSurface } from "./scaffold.ts";
+import { ensureCalendarEventType } from "./calendar.ts";
+import { calendarHasContent, planningHasContent, timelineHasContent } from "./module-content.ts";
 
 export interface PlanningTypeDefinition { name: string; icon: string; color: string; fields: Record<string, { type: string; options?: string[] }>; }
 
@@ -43,6 +45,11 @@ export const planningPlugin = createBuiltinSurface({
   // repeated the description. The four object tabs satisfy the surface check.
   onCommand: async (context, input) => input && typeof input === "object" && "title" in input ? createPlanningItem(context, input) : installPlanning(context),
   viewRender: (context) => ({ kind: "react-loader", loader: () => import("./planning-ui"), context }),
+  // NO-224: a project's Calendar (the views plugin's) shows events once this type exists, so make it
+  // when Planning turns on rather than the first time a Planning calendar opens.
+  onActivate: (context) => {
+    void ensureCalendarEventType(context).then(() => window.dispatchEvent(new Event("notible:workspace-changed"))).catch(() => {});
+  },
   extraViews: [
     { id: "project-dashboard", title: "Project dashboard", render: (context) => ({ kind: "react-loader", loader: () => import("./project-dashboard-ui"), context }) },
   ],
@@ -56,8 +63,10 @@ export const planningPlugin = createBuiltinSurface({
   // on `containerId`, so a container with no dated records just shows the
   // "nothing yet" state.
   objectTabs: [
-    { id: "timeline", label: "Timeline", description: "A Gantt timeline of dated tasks, milestones and cycles.", objectTypes: ["project"], order: 1, viewId: "project-dashboard", viewProps: { tab: "timeline" } },
-    { id: "milestones", label: "Planning", description: "Milestones, cycles and releases for this project.", objectTypes: ["project"], order: 2, viewId: "project-dashboard", viewProps: { tab: "milestones" } },
-    { id: "calendar", label: "Calendar", description: "A month calendar of dated records, with external calendar sync.", objectTypes: ["project", "space"], order: 3, viewId: "project-dashboard", viewProps: { tab: "calendar" } },
+    { id: "timeline", label: "Timeline", description: "A Gantt timeline of dated tasks, milestones and cycles.", objectTypes: ["project"], order: 1, viewId: "project-dashboard", viewProps: { tab: "timeline" }, group: "work", rendersViewPicker: true, hasContent: timelineHasContent },
+    { id: "milestones", label: "Planning", description: "Milestones, cycles and releases for this project.", objectTypes: ["project"], order: 2, viewId: "project-dashboard", viewProps: { tab: "milestones" }, group: "project", rendersViewPicker: true, hasContent: planningHasContent },
+    // NO-224: a project's one Calendar is the views plugin's, which shows these events and sync with its dated work.
+    // Workspaces keep this one. Events stay calendar_event objects either way.
+    { id: "calendar", label: "Calendar", description: "A month calendar of dated records, with external calendar sync.", objectTypes: ["space"], order: 3, viewId: "project-dashboard", viewProps: { tab: "calendar" }, group: "work", rendersViewPicker: true, hasContent: calendarHasContent },
   ],
 });

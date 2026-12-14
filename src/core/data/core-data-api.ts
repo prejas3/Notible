@@ -1,3 +1,4 @@
+import type { TrashRow } from "../app/trash.ts";
 import { invoke as tauriInvoke, convertFileSrc } from "@tauri-apps/api/core";
 import { devInvoke, isDevMockActive } from "./dev-mock-invoke.ts";
 import type {
@@ -78,13 +79,16 @@ export function getObject(id: string): Promise<PluginObject | null> {
 }
 
 /** `writer: "editor"` is the note editor's autosave: its history rows coalesce
- * into one per editing session. Everyone else (plugins included) omits it. */
-export function updateObject(id: string, patch: PluginObjectPatch, expectedUpdatedAt?: number, writer?: "editor"): Promise<PluginObject> {
-  return invoke<PluginObject>("update_object", { id, ...patch, expectedUpdatedAt, writer }).then((object) => { notifyWorkspaceChanged(); notifyObjectEvent("updated", object); return object; });
+ * into one per editing session. Everyone else (plugins included) omits it.
+ * `keepReplaced` (editor only): this save wins over another writer's change, so
+ * Rust keeps the replaced version in history even over the size cap (NO-255). */
+export function updateObject(id: string, patch: PluginObjectPatch, expectedUpdatedAt?: number, writer?: "editor", keepReplaced?: boolean): Promise<PluginObject> {
+  return invoke<PluginObject>("update_object", { id, ...patch, expectedUpdatedAt, writer, keepReplaced }).then((object) => { notifyWorkspaceChanged(); notifyObjectEvent("updated", object); return object; });
 }
 
 export type HistorySource = "local" | "sync" | "restore" | "baseline";
-export interface HistoryMeta { id: number; ts: number; source: HistorySource; size: number }
+/** `writer`: "editor" (this device's note editor), "mcp" (the AI), or null (a plugin, sync, a restore). */
+export interface HistoryMeta { id: number; ts: number; source: HistorySource; size: number; writer?: string | null }
 export interface HistoryEntry { id: number; ts: number; source: HistorySource; patch: string }
 
 /** Version history of one object, newest first — metadata only. */
@@ -127,6 +131,22 @@ export function restoreObject(id: string): Promise<PluginObject | null> {
  * items already in the trash (Delete forever, Empty trash). */
 export function deleteObjectForever(id: string): Promise<boolean> {
   return invoke<boolean>("delete_object", { id }).then((deleted) => { notifyWorkspaceChanged(); return deleted; });
+}
+
+export async function moveToTrash(ids: string[]) {
+  const moved = await invoke<PluginObject[]>("move_to_trash", { ids });
+  notifyWorkspaceChanged();
+  for (const object of moved) notifyObjectEvent("trashed", object);
+}
+
+export function trashSnapshot() {
+  return invoke<TrashRow[]>("trash_snapshot");
+}
+
+export async function applyTrash(expected: TrashRow[], ids: string[], restore: boolean) {
+  const applied = await invoke<boolean>("apply_trash", { expected, ids, restore });
+  if (applied) notifyWorkspaceChanged();
+  return applied;
 }
 
 export function listTrash(): Promise<PluginObject[]> {
@@ -176,6 +196,11 @@ export function restoreDatabase(backupPath: string): Promise<string> {
 
 /** Persists an image (e.g. a pasted screenshot) into app_data/media via the
  * backend; returns the absolute filesystem path for `convertFileSrc`. */
+/** NO-253: download a web picture the user chose into media/; returns its `media/<file>` reference. */
+export function downloadNoteImage(url: string): Promise<string> {
+  return invoke("download_note_image", { url });
+}
+
 export function saveMedia(dataBase64: string, ext: string): Promise<string> {
   return invoke("save_media", { dataBase64, ext });
 }

@@ -5,6 +5,32 @@ import { helloPlugin } from "../plugins/examples/hello-plugin.ts";
 import { PluginManifestError } from "../src/core/extensions/manifest.ts";
 import { LocalPluginManager } from "../src/core/extensions/manager.ts";
 
+import { createSidebarBadges } from "../src/core/app/sidebarBadges.ts";
+
+{
+  const badges = createSidebarBadges();
+  const totals = [];
+  const unsubscribe = badges.subscribe(() => totals.push(badges.total()));
+  const first = badges.mount();
+  const second = badges.mount();
+  first.setBadge(2);
+  second.setBadge(3);
+  first.setBadge(1);
+  first.setBadge(1);
+  second.dispose();
+  second.setBadge(9); // late update from a detached widget
+  first.setBadge(NaN);
+  first.setBadge(-1);
+  first.setBadge(0.5);
+  assert.deepEqual(totals, [2, 5, 4, 1, 0]);
+  unsubscribe();
+  first.setBadge(3);
+  first.setBadge(0);
+  assert.equal(badges.total(), 0);
+  assert.equal(totals.length, 5);
+  first.dispose();
+}
+
 const host = new ExtensionHost();
 let loaded = false;
 let unloaded = false;

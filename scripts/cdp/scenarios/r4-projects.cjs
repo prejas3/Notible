@@ -15,6 +15,7 @@ const { execFileSync } = require("node:child_process");
 const { mkdirSync } = require("node:fs");
 const path = require("node:path");
 const { chromium } = require("playwright-core");
+const picker = require("../view-picker.cjs");
 
 const repo = path.resolve(__dirname, "../../..");
 const arg = (name, fallback) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : fallback);
@@ -37,7 +38,7 @@ const tag = `${SIZE}-${THEME}`;
   const board = () => page.locator(".plugin-view-kanban").first();
   const column = (status) => page.locator(`.plugin-view-kanban-col[data-kanban-col="${status}"]`).first();
   const card = (title) => page.locator(".plugin-view-kanban-card", { hasText: title }).first();
-  const layout = async (name) => { await page.locator(".plugin-view-layouts button", { hasText: name }).first().click(); await page.waitForTimeout(500); };
+  const layout = (name) => picker.showAs(page, name); // NO-223
   const openCardMenu = async (title) => { await card(title).click({ button: "right" }); await page.locator(".plugin-view-menu").waitFor(); };
   const menuSub = async (name) => { await page.locator(".plugin-view-menu .plugin-view-submenu-trigger", { hasText: name }).hover(); await page.waitForTimeout(150); };
   try {
@@ -162,10 +163,12 @@ const tag = `${SIZE}-${THEME}`;
     await page.waitForTimeout(600);
 
     // T5: the toolbar says what its parts do.
-    const savedViews = page.getByRole("combobox", { name: "Saved views", exact: true });
-    const savedOption = (name) => page.getByRole("option", { name, exact: true });
-    await savedViews.click();
-    check(await savedOption("Duplicate view").isVisible() && await page.getByRole("combobox", { name: "Showing" }).isVisible(), "Duplicate view is in Saved views and Showing remains in the toolbar");
+    // NO-223: one view picker; its footer edits the current view.
+    const savedViews = picker.trigger(page);
+    check((await picker.pickerState(page)).actions.includes("Duplicate view"), "Duplicate view is in the view picker");
+    // NO-222: the kind of item is chosen with the Show chips in Filter and sort.
+    await page.getByRole("button", { name: "Filter and sort", exact: true }).click();
+    check(await page.getByRole("dialog", { name: "Filter and sort" }).getByRole("button", { name: "All types", exact: true }).isVisible(), "Filter and sort offers All types under Show");
     await page.keyboard.press("Escape");
 
     // T7: the table.
@@ -192,8 +195,7 @@ const tag = `${SIZE}-${THEME}`;
     await shot("table");
 
     // T8: a new view asks for its name; a deleted view comes back with Undo.
-    await savedViews.click();
-    await savedOption("New view").click();
+    await picker.pickerAction(page, "New view");
     const nameBox = page.getByRole("textbox", { name: "View name" });
     await nameBox.waitFor();
     check(await nameBox.evaluate((el) => el === document.activeElement), "New view puts the cursor in its name");
@@ -201,44 +203,41 @@ const tag = `${SIZE}-${THEME}`;
     await page.keyboard.press("Enter");
     await page.waitForTimeout(600);
     check((await savedViews.innerText()).includes("Sprint"), "the new view is called Sprint");
-    await savedViews.click();
-    await savedOption("Delete view").click();
-    await page.locator(".plugin-view-undo").waitFor();
-    await page.locator(".plugin-view-undo button").click();
-    const back = await savedViews.getByText("Sprint", { exact: true }).waitFor({ timeout: 8000 }).then(() => true, () => false);
+    await picker.pickerAction(page, "Delete view");
+    await page.locator(".core-view-undo").waitFor();
+    await page.locator(".core-view-undo button").click();
+    const back = await page.locator(".cvp-trigger", { hasText: "Sprint" }).waitFor({ timeout: 8000 }).then(() => true, () => false);
     check(back, "Undo brings the deleted view back");
-    await savedViews.click();
-    await savedOption("Tasks").click();
-    await page.waitForTimeout(500);
+    await picker.chooseView(page, "Tasks");
 
-    // T9: the calendar.
-    await layout("Calendar");
-    const month = await page.locator(".plugin-view-cal-head strong").innerText();
+    // T9: the calendar (NO-224: the one Calendar, with work and events together).
+    await picker.chooseView(page, "Calendar");
+    const month = await page.locator(".cal-month-header strong").innerText();
     const expected = new Date().toLocaleDateString("en-GB", { month: "long", year: "numeric" });
     check(month === expected, `the calendar month is in the app's language (${month}, expected ${expected})`);
-    check(await page.locator(".plugin-view-cal-today").count() === 1, "today is marked");
+    check(await page.locator(".cal-cell-today").count() === 1, "today is marked");
     const now = new Date();
     const day = (n) => `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(n).padStart(2, "0")}`;
     await page.locator(`[data-cal-day="${day(15)}"]`).dblclick({ position: { x: 40, y: 50 } });
-    await page.locator(".plugin-view-cal-new").waitFor();
+    await page.locator(".cal-quick-new").waitFor();
     await page.keyboard.type("Call the vendor", { delay: 15 });
     await page.keyboard.press("Enter");
     await page.waitForTimeout(900);
-    const chip = page.locator(`[data-cal-day="${day(15)}"] .plugin-view-cal-chip`, { hasText: "Call the vendor" });
+    const chip = page.locator(`[data-cal-day="${day(15)}"] .cal-work`, { hasText: "Call the vendor" });
     check(await chip.count() === 1, "double-clicking a day adds a task right there");
-    const quickAdd = page.locator(".plugin-view-cal-new");
+    const quickAdd = page.locator(".cal-quick-new");
     const blurDay = page.locator(`[data-cal-day="${day(17)}"]`);
-    await blurDay.locator(".plugin-view-cal-daynum").dblclick();
+    await blurDay.dblclick({ position: { x: 40, y: 50 } });
     await quickAdd.fill("  Save this on blur  ");
-    await page.locator(".plugin-view-cal-head strong").click();
-    const blurChip = blurDay.locator(".plugin-view-cal-chip", { hasText: "Save this on blur" });
+    await page.locator(".cal-month-header strong").click();
+    const blurChip = blurDay.locator(".cal-work", { hasText: "Save this on blur" });
     await blurChip.waitFor();
     check(await blurChip.count() === 1, "a calendar title is trimmed and saved once on outside click");
-    await blurDay.locator(".plugin-view-cal-daynum").dblclick();
+    await blurDay.dblclick({ position: { x: 40, y: (await blurDay.boundingBox()).height - 6 } }) /* below its chips */;
     await quickAdd.fill("Discard this title");
     await quickAdd.press("Escape");
     await quickAdd.waitFor({ state: "detached" });
-    check(await blurDay.locator(".plugin-view-cal-chip", { hasText: "Discard this title" }).count() === 0, "Escape discards the quick-add title");
+    check(await blurDay.locator(".cal-work", { hasText: "Discard this title" }).count() === 0, "Escape discards the quick-add title");
     const from = await chip.boundingBox();
     const to = await page.locator(`[data-cal-day="${day(16)}"]`).boundingBox();
     await page.mouse.move(from.x + 10, from.y + from.height / 2);
@@ -246,10 +245,11 @@ const tag = `${SIZE}-${THEME}`;
     for (let i = 1; i <= 10; i += 1) { await page.mouse.move(from.x + 10 + ((to.x + 30 - from.x - 10) * i) / 10, from.y + from.height / 2 + ((to.y + 40 - from.y - from.height / 2) * i) / 10); await page.waitForTimeout(25); }
     await page.mouse.up();
     await page.waitForTimeout(900);
-    check(await page.locator(`[data-cal-day="${day(16)}"] .plugin-view-cal-chip`, { hasText: "Call the vendor" }).count() === 1, "dragging a task to another day moves its due date");
+    check(await page.locator(`[data-cal-day="${day(16)}"] .cal-work`, { hasText: "Call the vendor" }).count() === 1, "dragging a task to another day moves its due date");
     await shot("calendar");
 
     // T10: Manual order — the newest task is last.
+    await picker.chooseView(page, "Tasks");
     await layout("Gallery");
     const gallery = await page.locator(".plugin-view-card .plugin-view-row-title").allInnerTexts();
     check(gallery[gallery.length - 1] === "Save this on blur", `Manual order puts the newest task last (${gallery.join(" · ")})`);
@@ -274,8 +274,8 @@ const tag = `${SIZE}-${THEME}`;
     await page.locator(".core-tree-row, .core-nav-row, [role=treeitem]", { hasText: "Office move" }).first().click().catch(() => {});
     await page.getByRole("button", { name: "Back to parent" }).click().catch(() => {});
     await page.waitForTimeout(800);
-    const modules = page.getByRole("button", { name: "Modules: choose what this shows" });
-    await modules.click();
+    await page.getByRole("button", { name: "Project actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Modules and view settings…", exact: true }).click();
     await page.locator(".cmp-panel").waitFor();
     await page.locator(".cmp-offer", { hasText: "Finance" }).getByRole("button", { name: "Turn on" }).click();
     await page.waitForTimeout(2500);
@@ -286,9 +286,9 @@ const tag = `${SIZE}-${THEME}`;
     await shot("modules");
     await page.locator(".cmp-confirm").click();
     await page.waitForTimeout(1200);
-    const tabs = await page.locator(".core-object-tabs > button").allInnerTexts();
-    check(tabs.some((text) => /Finance/.test(text)) && tabs.some((text) => /Timeline/.test(text)), `the project now has Finance and Timeline tabs (${tabs.join(", ")})`);
-    await page.locator(".core-object-tabs > button", { hasText: "Timeline" }).click();
+    const tabs = (await picker.pickerState(page)).groups.flatMap((group) => group.items);
+    check(tabs.some((text) => /Finance/.test(text)) && tabs.some((text) => /Timeline/.test(text)), `the project now lists Finance and Timeline in its view picker (${tabs.join(", ")})`);
+    await picker.chooseView(page, "Timeline");
     await page.waitForTimeout(1500);
     const gantt = await page.evaluate(() => { const axis = document.querySelector(".pd-gantt-axis"); const rows = document.querySelector(".pd-gantt-rows"); return { axisTop: axis?.getBoundingClientRect().top ?? -1, rowsTop: rows?.getBoundingClientRect().top ?? -1, key: Boolean(document.querySelector(".pd-gantt-key")) }; });
     check(gantt.axisTop >= 0 && gantt.axisTop < gantt.rowsTop && gantt.key, `the timeline has its dates on top and a colour key ${JSON.stringify(gantt)}`);

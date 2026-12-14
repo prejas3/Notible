@@ -35,7 +35,8 @@ const DOW: Record<string, string[]> = {
 // ponytail: a11y strings for the calendar sub-controls. This is a Core-level
 // primitive below the plugin i18n layer, so it carries English here; wire it
 // to a locale table if the picker ever needs localised screen-reader text.
-const A11Y = { prev: "Previous month", next: "Next month", time: "Time", timeHint: "--:--" };
+export const TIME_HINT = "--:--";
+const A11Y = { prev: "Previous month", next: "Next month", time: "Time" };
 
 function monthLabel(year: number, month: number, locale: string): string {
   try {
@@ -175,7 +176,15 @@ export function DatePicker({
             e.preventDefault();
             commitText();
             setOpen(false);
-          } else if (e.key === "Escape") {
+          } else if (e.key === "ArrowDown" && open) {
+            e.preventDefault();
+            const panel = panelRef.current;
+            (panel?.querySelector<HTMLButtonElement>(".nb-dp-day.is-selected:enabled, .nb-dp-day.is-today:enabled")
+              ?? panel?.querySelector<HTMLButtonElement>(".nb-dp-day:enabled"))?.focus();
+          } else if (e.key === "Escape" && open) {
+            e.preventDefault();
+            e.stopPropagation();
+            setRangeAnchor(null);
             setOpen(false);
           }
         }}
@@ -183,7 +192,24 @@ export function DatePicker({
       {invalid && <span id={errorId} className="nb-datepicker-error" role="alert">{tCore("Enter a valid date.")}</span>}
       {open && !disabled && (
         <PopoverLayer>
-          <div ref={panelRef} className={`nb-popover nb-popover-${placement} nb-datepicker-panel`} style={panelStyle}>
+          <div ref={panelRef} className={`nb-popover nb-popover-${placement} nb-datepicker-panel`} style={panelStyle}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                inputRef.current?.focus();
+                setRangeAnchor(null);
+                setOpen(false);
+                return;
+              }
+              if (!(event.target instanceof HTMLButtonElement) || !event.target.matches(".nb-dp-day")) return;
+              const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key];
+              if (!delta) return;
+              event.preventDefault();
+              event.stopPropagation();
+              const days = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(".nb-dp-day")];
+              days[days.indexOf(event.target) + delta]?.focus();
+            }}>
             <div className="nb-dp-head">
               <button type="button" className="nb-dp-nav" aria-label={A11Y.prev} onClick={() => shiftMonth(-1)}>‹</button>
               <span>{monthLabel(view.year, view.month, locale)}</span>
@@ -208,7 +234,7 @@ export function DatePicker({
                       (inRange(iso) ? " in-range" : "")
                     }
                     disabled={(min && iso < min) || (max && iso > max) || undefined}
-                    onClick={() => pickDay(iso)}
+                    onClick={() => { if (!time && (!range || rangeAnchor)) inputRef.current?.focus(); pickDay(iso); }}
                   >
                     {+iso.slice(8, 10)}
                   </button>
@@ -220,7 +246,7 @@ export function DatePicker({
                 className="nb-dp-time"
                 type="text"
                 inputMode="numeric"
-                placeholder={A11Y.timeHint}
+                placeholder={TIME_HINT}
                 defaultValue={timePart}
                 aria-label={A11Y.time}
                 onBlur={(e) => {

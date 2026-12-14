@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // MCP server for the Notible app (SQLite over stdio). What it may do beyond
-// reading is set in Notible: Settings → MCP server (see mcpSettings in lib.js).
+// reading is set in Notible: Settings → AI assistants (see mcpSettings in lib.js).
 
 import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -39,10 +39,10 @@ const INSTRUCTIONS = [
   'While Notible runs, writes go through the app. With the app closed, a write may return queued: true and a requestId: the app applies it when it next starts (within seven days); reads show it only then, and get_write_status reports it.',
   'Items marked Protect from AI can be read but never changed. Trashed and archived items look like missing ids. Finance objects are hidden unless the user turned them on, and are never writable.',
   'Moving notes to the Trash is only a request (preview_trash_notes, request_trash_notes) that the user approves in Notible.',
-  'What the server may do is set by the user in Notible, Settings → MCP server; no tool changes it. If the apply, create, undo or append tools are missing, edits are turned off there.',
+  'What the server may do is set by the user in Notible, Settings → AI assistants; no tool changes it. If the apply, create, undo or append tools are missing, edits are turned off there.',
 ].join('\n');
 
-const server = new McpServer({ name: 'notible', title: 'Notible', version: '1.5.0' }, { instructions: INSTRUCTIONS });
+const server = new McpServer({ name: 'notible', title: 'Notible', version: '1.5.1' }, { instructions: INSTRUCTIONS });
 const proposals = new Map();
 // MCP-SETTINGS (Hive #29): the write tools are listed only when edits are on
 // at start; lib.js checks again on every call, so turning edits off in the

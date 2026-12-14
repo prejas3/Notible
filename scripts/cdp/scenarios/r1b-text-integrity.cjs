@@ -31,8 +31,11 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     await page.locator(".core-title-input").waitFor();
     await page.waitForTimeout(300);
     await type(title);
+    // Into the body as a person does: Enter at the end of the title (E1).
+    // Tab from the title reaches the header (Note actions ⋯) first.
     await page.locator(".core-title-input").focus();
-    await page.keyboard.press("Tab");
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
   }
   /** Opening a note is async: wait up to 3 s for its title to be the open one. */
   async function titleBecomes(title) {
@@ -68,7 +71,7 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
       const click = HTMLAnchorElement.prototype.click;
       HTMLAnchorElement.prototype.click = function () { if (this.download) return; return click.call(this); };
     });
-    await page.getByRole("button", { name: "Download as Markdown (.md)" }).click();
+    await page.getByRole("button", { name: "Note actions" }).click(); await page.getByRole("menuitem", { name: "Download as Markdown (.md)" }).click();
     const text = await page.evaluate(() => window.__exported);
     return text == null ? "<no export>" : text.replace(/\r\n/g, "\n").replace(/^# .*\n+/, "").trim();
   }
@@ -206,6 +209,7 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     await page.keyboard.up("Control");
     await page.waitForTimeout(500);
     check(await titleBecomes("Team meeting"), "E21/E22 Ctrl+click opens the renamed note after the linking note was saved again");
+    await page.locator(".core-backlinks-toggle[aria-expanded=false]").click({ timeout: 3000 }).catch(() => {}); // NO-256: the list unfolds from the count
     await page.locator(".core-backlink-row").first().waitFor({ timeout: 3000 }).catch(() => {});
     const backlinkTitles = await page.locator(".core-backlink-row").allTextContents();
     check(backlinkTitles.some((text) => text.includes("E7 essay")), "E22 the renamed note lists its backlink", JSON.stringify(backlinkTitles));
@@ -217,6 +221,7 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     await page.waitForTimeout(1500);
     await openNote("Team meeting");
     await page.waitForTimeout(500);
+    await page.locator(".core-backlinks-toggle[aria-expanded=false]").click({ timeout: 3000 }).catch(() => {}); // NO-256: the list unfolds from the count
     await page.locator(".core-backlink-row").first().waitFor({ timeout: 3000 }).catch(() => {});
     const renamedSource = await page.locator(".core-backlink-row").allTextContents();
     check(renamedSource.some((text) => text.includes("Essay renamed")), "CP61 a backlink shows its note's new name", JSON.stringify(renamedSource));
@@ -279,7 +284,7 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     const e17 = await savedMarkdown();
     check(e17.includes("## first second [third](https://example.com)"), "E17 the Link button wraps the word, caret in the address", JSON.stringify(e17));
   } catch (error) {
-    check(false, `scenario crashed: ${error.message.split("\n")[0]}`);
+    check(false, `scenario crashed: ${error.message.split("\n")[0]} ${(error.stack.match(/r1b\-text\-integrity\.cjs:\d+/g) || []).join(" ")}`);
   } finally {
     await browser.close().catch(() => {});
     if (!process.argv.includes("--keep-open")) sandboxCli("stop", NAME);

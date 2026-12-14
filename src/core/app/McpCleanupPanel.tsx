@@ -1,4 +1,4 @@
-// MCP-CLEANUP (Hive #13): Settings → MCP server (section id `ai-cleanup`,
+// MCP-CLEANUP (Hive #13): Settings → AI assistants (section id `ai-cleanup`,
 // kept so older links and notices still land here). The user allows scopes,
 // reviews what an AI assistant asked to move to the Trash, approves or
 // rejects each note, and can undo a cleanup for 24 hours. The rules live in
@@ -81,11 +81,12 @@ interface Props {
   /** Save the open editor first, so its unsaved text counts as a change. */
   flush: () => Promise<void>;
   onTrashed: () => Promise<void> | void;
-  onError: (value: unknown) => void;
+  onError: (value: unknown, key: string) => void;
+  onSuccess: (key: string) => void;
   onNotice: (text: string, action?: { label: string; run: () => void }) => void;
 }
 
-export function McpCleanupPanel({ projects, flush, onTrashed, onError, onNotice }: Props) {
+export function McpCleanupPanel({ projects, flush, onTrashed, onError, onSuccess, onNotice }: Props) {
   const { t } = useCoreI18n();
   const [scopes, setScopes] = useState<string[]>([]);
   const [requests, setRequests] = useState<ReviewRequest[]>([]);
@@ -119,8 +120,9 @@ export function McpCleanupPanel({ projects, flush, onTrashed, onError, onNotice 
       window.dispatchEvent(new Event(CHANGED_EVENT));
       setRequests(nextRequests);
       setAudit(nextAudit);
+      onSuccess("cleanup-refresh");
     } catch (value) {
-      onError(value);
+      onError(value, "cleanup-refresh");
     }
   }
 
@@ -135,14 +137,14 @@ export function McpCleanupPanel({ projects, flush, onTrashed, onError, onNotice 
   }, []);
 
   async function changeSetting(key: McpSettingKey, enabled: boolean) {
-    try { await invoke("mcp_settings_set", { key, enabled }); }
-    catch (value) { if (!String(value).includes("Cancelled.")) onError(value); }
+    try { await invoke("mcp_settings_set", { key, enabled }); onSuccess(`setting:${key}`); }
+    catch (value) { if (!String(value).includes("Cancelled.")) onError(value, `setting:${key}`); }
     await refresh();
   }
 
   async function changeScope(scopeId: string, enabled: boolean) {
-    try { await invoke("mcp_cleanup_set_scope", { scopeId, enabled }); }
-    catch (value) { if (!String(value).includes("Cancelled.")) onError(value); }
+    try { await invoke("mcp_cleanup_set_scope", { scopeId, enabled }); onSuccess(`scope:${scopeId}`); }
+    catch (value) { if (!String(value).includes("Cancelled.")) onError(value, `scope:${scopeId}`); }
     await refresh();
   }
 
@@ -162,7 +164,8 @@ export function McpCleanupPanel({ projects, flush, onTrashed, onError, onNotice 
       onNotice(outcome.skipped.length
         ? t("{restored} notes restored. {skipped} were changed or already restored, so they were left as they are.", { restored: outcome.restored.length, skipped: outcome.skipped.length })
         : t("{restored} notes restored.", { restored: outcome.restored.length }));
-    } catch (value) { onError(value); }
+      onSuccess(`cleanup-undo:${operationId}`);
+    } catch (value) { onError(value, `cleanup-undo:${operationId}`); }
     finally { setBusy(false); await refresh(); }
   }
 
@@ -175,8 +178,9 @@ export function McpCleanupPanel({ projects, flush, onTrashed, onError, onNotice 
       const outcome = await invoke<ApplyOutcome>("mcp_cleanup_apply", { requestId: request.id, approvedIds });
       await onTrashed();
       onNotice(t("{count} notes moved to the Trash.", { count: outcome.trashed }), { label: t("Undo"), run: () => void undo(outcome.operation_id) });
+      onSuccess(`cleanup-approve:${request.id}`);
     } catch (value) {
-      if (String(value) !== "Cancelled.") onError(value);
+      if (String(value) !== "Cancelled.") onError(value, `cleanup-approve:${request.id}`);
     } finally {
       setBusy(false);
       await refresh();
@@ -185,8 +189,8 @@ export function McpCleanupPanel({ projects, flush, onTrashed, onError, onNotice 
 
   async function reject(request: ReviewRequest) {
     setBusy(true);
-    try { await invoke("mcp_cleanup_reject", { requestId: request.id }); }
-    catch (value) { onError(value); }
+    try { await invoke("mcp_cleanup_reject", { requestId: request.id }); onSuccess(`cleanup-reject:${request.id}`); }
+    catch (value) { onError(value, `cleanup-reject:${request.id}`); }
     finally { setBusy(false); await refresh(); }
   }
 
@@ -194,12 +198,12 @@ export function McpCleanupPanel({ projects, flush, onTrashed, onError, onNotice 
   const scopeName = (scopeId: string) => scopeId === "workspace" ? t("Whole workspace") : projects.find((project) => project.id === scopeId)?.title || t("Untitled project");
 
   return <article className="core-settings-section core-view-in">
-    <div className="core-settings-section-heading"><div><p className="core-eyebrow">{t("MCP server")}</p><h2>{t("AI assistants")}</h2><p>{t("Connect an AI assistant such as Claude Code or Codex through MCP, choose what it may do, and review what it asks to remove.")}</p></div><span className="core-settings-mark"><Bot size={21} /></span></div>
+    <div className="core-settings-section-heading"><div><h2>{t("AI assistants")}</h2><p>{t("Connect an AI assistant such as Claude Code or Codex through MCP, choose what it may do, and review what it asks to remove.")}</p></div><span className="core-settings-mark"><Bot size={21} /></span></div>
 
     <div className="core-settings-group-heading"><h3>{t("Connection")}</h3><p>{t("The AI assistant starts the server itself. Add this to its settings, then restart it.")}</p></div>
     <div className="core-setting-row"><div><label>{t("Notible is open for AI")}</label><small>{t("Cleanup requests need the app open. Queued edits apply the next time Notible opens.")}</small></div><span className="core-setting-value core-mcp-status">{appLive ? <><span className="core-mcp-dot is-live" aria-hidden="true" />{t("Running")}</> : <><span className="core-mcp-dot" aria-hidden="true" />{t("Not seen yet")}</>}</span></div>
     <div className="core-setting-row"><div><label>{t("Server")}</label><small className="core-mcp-path">{info?.serverScript ?? "…"}</small>{info && !info.bundled && <small>{t("This build has no bundled server.")}</small>}</div></div>
-    <McpClientSetup info={info} onError={onError} onNotice={(text) => onNotice(text)} />
+    <McpClientSetup info={info} onError={onError} onSuccess={onSuccess} onNotice={(text) => onNotice(text)} />
 
     <div className="core-settings-group-heading"><h3>{t("What an AI may do")}</h3><p>{t("For every connected AI assistant. These settings are stored on this computer only and are not synced.")}</p></div>
     <div className="core-collection core-mcp-abilities">
@@ -214,7 +218,11 @@ export function McpCleanupPanel({ projects, flush, onTrashed, onError, onNotice 
     <div className="core-setting-row"><div><label>{t("Include finance data")}</label><small>{t("Lets a connected AI read expenses, time entries, vendors and project budget settings.")}</small></div><CoreSwitch checked={settings?.includeFinance ?? false} disabled={!settings || busy} label={t("Include finance data")} onChange={(value) => void changeSetting("include_finance", value)} /></div>
     <div className="core-settings-group-heading"><h3>{t("Where the AI may ask")}</h3><p>{t("Off everywhere until you turn it on. Notes you protect, the note that opens on start, and notes with items inside are never included.")}</p></div>
     <div className="core-setting-row"><div><label>{t("Whole workspace")}</label><small>{t("Every note in this workspace.")}</small></div><CoreSwitch checked={scopes.includes("workspace")} disabled={busy} label={t("Whole workspace")} onChange={(value) => void changeScope("workspace", value)} /></div>
+    {/* NO-262: one row per project grew with every project; folded, with how many are on. */}
+    {projects.length > 0 && <details className="core-collection-disclosure core-mcp-scopes" open={projects.some((project) => scopes.includes(project.id)) || undefined}>
+    <summary>{t("Projects ({on} of {count} on)", { on: projects.filter((project) => scopes.includes(project.id)).length, count: projects.length })}</summary>
     {projects.map((project) => <div className="core-setting-row" key={project.id}><div><label>{project.title || t("Untitled project")}</label><small>{t("Notes inside this project.")}</small></div><CoreSwitch checked={scopes.includes(project.id)} disabled={busy} label={project.title || t("Untitled project")} onChange={(value) => void changeScope(project.id, value)} /></div>)}
+    </details>}
 
     <div className="core-settings-group-heading"><h3>{t("Waiting for you")}</h3><p>{t("Moving to the Trash and restoring both sync to your other devices. A backup is made before anything moves.")}</p></div>
     {requests.length === 0 && <p className="core-settings-hint">{t("No requests. An AI can ask only while Notible is open, and a request expires after 15 minutes.")}</p>}
@@ -247,7 +255,7 @@ export function McpCleanupPanel({ projects, flush, onTrashed, onError, onNotice 
       </section>;
     })}
 
-    <div className="core-settings-group-heading"><h3>{t("Log")}</h3><p>{t("Every request you decided, kept in this workspace. Undo works for 24 hours.")}</p></div>
+    <div id="cleanup-log" className="core-settings-group-heading"><h3>{t("Log")}</h3><p>{t("Every request you decided, kept in this workspace. Undo works for 24 hours.")}</p></div>
     {audit.length === 0 && <p className="core-settings-hint">{t("Nothing yet.")}</p>}
     {audit.length > 0 && <div className="core-collection">
       {audit.map((entry) => <div className="core-collection-row" key={entry.id}>

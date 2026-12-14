@@ -15,8 +15,12 @@ export function moduleId(pluginId: string, tabId: string): string {
 const tr = (key: string) => key;
 
 const MOVED_MODULES: Record<string, string> = { "notible.planning:finance": "notible.finance:finance" };
+// CCS/1 RULE:CALENDAR-KEPT (NO-229) Planning's project Calendar became the views plugin's (NO-224). A saved
+// `notible.planning:calendar` also turns on the new one, even without Tasks. The old id stays (workspaces
+// still use Planning's Calendar), and a Modules save keeps both: the dialog keeps ids it has no row for.
+const ALSO_MODULES: Record<string, readonly string[]> = { "notible.planning:calendar": ["notible.views:calendar"] };
 export function normaliseModules(ids: readonly string[]): string[] {
-  return [...new Set(ids.map((id) => MOVED_MODULES[id] ?? id))];
+  return [...new Set(ids.flatMap((id) => [MOVED_MODULES[id] ?? id, ...(ALSO_MODULES[id] ?? [])]))];
 }
 
 /**
@@ -42,6 +46,8 @@ type TabLike = {
   objectTypes: readonly string[];
   defaultFor?: readonly string[];
   order?: number;
+  /** Another tab of the same plugin whose module this tab belongs to (NO-211). */
+  module?: string;
 };
 type SnapshotLike = { pluginId: string; objectTabs?: readonly TabLike[] };
 
@@ -63,7 +69,8 @@ export function availableModules(snapshot: readonly SnapshotLike[], objectKind: 
   const rows: ModuleRow[] = [];
   for (const entry of snapshot) {
     for (const tab of entry.objectTabs ?? []) {
-      if (!tab.objectTypes.includes(objectKind)) continue;
+      // A tab that belongs to a sibling's module is not a module of its own.
+      if (!tab.objectTypes.includes(objectKind) || tab.module) continue;
       rows.push({
         id: moduleId(entry.pluginId, tab.id),
         pluginId: entry.pluginId,
@@ -83,11 +90,37 @@ export function defaultModules(snapshot: readonly SnapshotLike[], objectKind: st
   return availableModules(snapshot, objectKind).filter((r) => r.defaultForKind).map((r) => r.id);
 }
 
-export function filterTabsByModules<T extends { pluginId: string; tab: { id: string } }>(
+// CCS/1 RULE:TAB-JOINS-MODULE A tab with `module` is on exactly when its plugin's tab of that id is:
+// one checkbox, no data migration, and only within one plugin (it can't attach to someone else's).
+export function filterTabsByModules<T extends { pluginId: string; tab: { id: string; module?: string } }>(
   items: readonly T[],
   enabled: readonly string[] | undefined,
 ): T[] {
   if (!enabled || enabled.length === 0) return [...items];
   const on = new Set(normaliseModules(enabled));
-  return items.filter((item) => on.has(moduleId(item.pluginId, item.tab.id)));
+  // A tab is also on when its own id is listed (RULE:CALENDAR-KEPT: the Calendar a saved Planning Calendar brings).
+  return items.filter((item) => on.has(moduleId(item.pluginId, item.tab.module || item.tab.id)) || on.has(moduleId(item.pluginId, item.tab.id)));
+}
+
+// CCS/1 RULE:LEGACY-QUIET-MODULES (NO-228) A container with no saved module list (`_modules` absent:
+// made before 1.1, by MCP or by a script) lists in its view picker only: its default modules, modules
+// that say they hold something (`hasContent`), tabs that cannot say (no `hasContent`: a third-party
+// tab stays listed), and the tab the user is on. Read-only: nothing is written to the container.
+type ContentTab = { id: string; module?: string; defaultFor?: readonly string[]; hasContent?: unknown };
+export function legacyListedTabs<T extends { pluginId: string; tab: ContentTab }>(
+  items: readonly T[],
+  objectKind: string,
+  content: ReadonlyMap<string, boolean>,
+  keepTabId?: string,
+): T[] {
+  return items.filter((item) => {
+    if (item.tab.id === keepTabId) return true;
+    // A tab that joins a sibling's module follows that sibling (one module, one answer).
+    const owner = item.tab.module
+      ? items.find((other) => other.pluginId === item.pluginId && other.tab.id === item.tab.module) ?? item
+      : item;
+    if ((owner.tab.defaultFor ?? []).includes(objectKind)) return true;
+    if (typeof owner.tab.hasContent !== "function") return true;
+    return content.get(moduleId(owner.pluginId, owner.tab.id)) === true;
+  });
 }

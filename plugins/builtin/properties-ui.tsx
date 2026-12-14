@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Settings, Pencil } from "lucide-react";
-import { Select, DatePicker } from "../../src/core/ui/index.ts";
+import { Checkbox, Select, DatePicker } from "../../src/core/ui/index.ts";
 import type { PluginContext, PluginObject, PluginType } from "../../packages/plugin-api/src/index.ts";
 import { PropertiesEditor, PropertyOrderEditor, parseTypeSchema } from "./PropertiesEditor.tsx";
 import "./surface.css";
 import "./properties-panel-ui.css";
 import { PluginI18nProvider, useT, type Translate } from "./i18n.tsx";
 import { mergePropsEdit, parsePropsText } from "./props-patch.ts";
+import { splitSchemaFields } from "./core-type-fields.ts";
 
 type CustomFieldType = "text" | "date" | "url" | "number" | "bool";
 interface CustomFieldDef { key: string; label: string; type: CustomFieldType }
@@ -78,11 +79,11 @@ function CustomFieldsSection({ values, onChange }: { values: Record<string, unkn
     {fields.map((field) => <div key={field.key} className="pp-custom-field">
       {field.type === "url"
         ? <UrlField label={field.label} value={values[field.key]} onChange={(next) => setValue(field.key, next)} />
+        : field.type === "bool"
+        ? <Checkbox label={field.label} checked={Boolean(values[field.key])} onChange={(checked) => setValue(field.key, checked)} />
         : <label className="properties-editor-field">
             {field.label}
-            {field.type === "bool"
-              ? <input type="checkbox" checked={Boolean(values[field.key])} onChange={(event) => setValue(field.key, event.target.checked)} />
-              : field.type === "date"
+            {field.type === "date"
               ? <DatePicker
                   value={values[field.key] == null ? "" : String(values[field.key]).slice(0, 10)}
                   ariaLabel={field.label}
@@ -293,7 +294,11 @@ function PropertiesPanelInner({ context: rawContext, initialContainerId }: Props
   }, [context, objectId]);
 
   const typeDef = useMemo(() => types.find((candidate) => candidate.name === object?.type), [types, object]);
-  const hasFields = useMemo(() => Object.keys(parseTypeSchema(typeDef)).length > 0, [typeDef]);
+  // NO-293: a field from another type counts only when this item holds a value in it.
+  const hasFields = useMemo(() => {
+    const { own, other } = splitSchemaFields(typeDef?.name, Object.entries(parseTypeSchema(typeDef)), values, typeDef?.plugin_fields);
+    return own.length > 0 || other.length > 0;
+  }, [typeDef, values]);
   // Activity only makes sense once a note is a task/issue tracked inside a
   // project — a bare note or a planning item has nothing to log against.
   const showActivityTab = object?.type === "task" || object?.type === "issue";

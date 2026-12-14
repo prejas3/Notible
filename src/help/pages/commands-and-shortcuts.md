@@ -12,7 +12,7 @@ keywords: commands shortcuts keyboard hotkeys plus menu slash menu ctrl f1 keys
 | Workspace | A workspace — a dashboard over several projects |
 | Folder | A place to keep things together |
 | Whiteboard | A canvas |
-| Project | A project with task tabs |
+| Project | A project with its views |
 | Task, Issue | A work item |
 
 Plugins you turn on can add entries, such as **Manuscript** from Typewriter. The same entries are under **New inside…** in a row's right-click menu, to create something directly inside that folder, project or workspace.
@@ -39,4 +39,4 @@ Inside a note, `/` inserts blocks — see [Writing notes](help:writing-notes#blo
 | `/` | Insert a block |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Everything bigger / smaller / back to normal |
 
-Plugins can add their own shortcuts. **Settings → Hotkeys** lists them, and you can change a plugin's shortcut there; Notible's own shortcuts are fixed.
+Plugins can add their own shortcuts. **Settings → Keyboard shortcuts** lists them, and you can change a plugin's shortcut there; Notible's own shortcuts are fixed.

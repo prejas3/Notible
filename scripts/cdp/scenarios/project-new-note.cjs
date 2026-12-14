@@ -1,5 +1,8 @@
-// Seed a disposable demo with npm run demo -- --skip-build --name codex-<name>.
-// Run with Playwright Core on NODE_PATH and pass that sandbox name.
+// Run with Playwright Core on NODE_PATH, after npm run sandbox:build.
+// With no argument it seeds its own disposable demo (scripts/demo/run.cjs
+// --skip-build --name codex-pnn-<pid>) and stops and deletes it at the end
+// (NO-257: the suite can run it as is). Or seed one yourself with
+// npm run demo -- --skip-build --name codex-<name> and pass that name; it is kept.
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { join } = require("node:path");
@@ -7,8 +10,18 @@ const { chromium } = require("playwright-core");
 const { create, openObject } = require("../../demo/lib.cjs");
 
 async function run() {
-  const name = process.argv[2];
-  assert.match(name ?? "", /^codex-[a-z0-9-]+$/);
+  const own = !process.argv[2];
+  const name = process.argv[2] ?? `codex-pnn-${process.pid}`;
+  assert.match(name, /^codex-[a-z0-9-]+$/);
+  if (own) execFileSync(process.execPath, [join(__dirname, "../../demo/run.cjs"), "--skip-build", "--name", name], { stdio: "inherit" });
+  try {
+    await runOn(name);
+  } finally {
+    if (own) execFileSync(process.execPath, [join(__dirname, "../sandbox.cjs"), "stop", name], { stdio: "inherit" });
+  }
+}
+
+async function runOn(name) {
   const instances = JSON.parse(execFileSync(process.execPath, [join(__dirname, "../sandbox.cjs"), "list"], { encoding: "utf8" }));
   const sandbox = instances.find((instance) => instance.name === name && instance.running);
   assert.ok(sandbox?.port >= 9301, "A running disposable demo sandbox is required");
@@ -18,7 +31,12 @@ async function run() {
     const page = browser.contexts()[0].pages()[0];
     page.setDefaultTimeout(10000);
     const button = (label) => page.getByRole("button", { name: label, exact: true });
-    const projectTab = (label) => page.locator(".core-object-tabs button").filter({ hasText: new RegExp(`^${label}$`) });
+    // NO-223: one view picker replaces the tab strip; "waitFor" means that view is the one shown.
+    const picker = require("../view-picker.cjs");
+    const projectTab = (label) => ({
+      click: () => picker.chooseView(page, label),
+      waitFor: () => page.locator(".cvp-trigger", { hasText: new RegExp(`^${label}$`) }).waitFor(),
+    });
     const main = page.locator(".core-main");
     const title = main.getByRole("textbox", { name: "Note title", exact: true });
     const toolbar = main.locator(".core-editor-toolbar .core-editor-actions");
@@ -32,11 +50,11 @@ async function run() {
       await page.reload();
       await page.locator(`html[data-notible-mode="${mode}"]`).waitFor();
       await openObject({ page }, "Demo project");
-      await button("Back to parent").waitFor();
+      await button("Project actions").waitFor();
       const actions = toolbar.getByRole("button");
       const labels = await actions.evaluateAll((buttons) =>
         buttons.map((action) => action.getAttribute("aria-label")));
-      assert.deepEqual(labels, ["Back to parent", "Move to…", "Download as Markdown (.md)", "Move to trash"]);
+      assert.deepEqual(labels, ["Back to parent", "Project actions"]);
       const boxes = await Promise.all((await actions.all()).map((action) => action.boundingBox()));
       for (let index = 1; index < boxes.length; index += 1) {
         const previous = boxes[index - 1];
@@ -59,7 +77,7 @@ async function run() {
     }, project.id);
 
     await projectTab("Tasks").click();
-    await page.getByRole("combobox", { name: "Saved views", exact: true }).waitFor();
+    await picker.trigger(page).waitFor();
     await button("New task").click();
     const composer = page.locator(".plugin-view-create-form");
     const composerType = composer.getByRole("combobox", { name: "Type", exact: true });
@@ -70,20 +88,25 @@ async function run() {
     assert.equal(await composerType.innerText(), "Task");
     await closeComposer.click();
 
-    const showing = page.getByRole("combobox", { name: "Showing", exact: true });
-    await showing.click();
-    await page.getByRole("option", { name: "Issue", exact: true }).click();
+    // NO-222: the kind of item is a Show chip in Filter and sort.
+    const show = async (type) => {
+      await button("Filter and sort").click();
+      await page.getByRole("dialog", { name: "Filter and sort" }).getByRole("button", { name: type, exact: true }).click();
+      await page.keyboard.press("Escape");
+    };
+    await show("Issue");
     await button("New issue").click();
     await moreFields.click();
     assert.equal(await composerType.innerText(), "Issue");
     await closeComposer.click();
-    await showing.click();
-    await page.getByRole("option", { name: "Task", exact: true }).click();
+    await show("Task");
 
-    for (const tab of ["Tasks", "Planning"]) {
+    // A second view for the search-open path: Calendar. Planning is listed only when the
+    // project has planning items (older projects list what they use), and the demo has none.
+    for (const tab of ["Tasks", "Calendar"]) {
       await projectTab(tab).click();
       const noteTitle = `Project note regression · ${tab} · ${Date.now()}`;
-      if (tab === "Planning") {
+      if (tab === "Calendar") {
         await button("Search notes and settings").click();
         await page.getByRole("textbox", { name: "Search notes and settings", exact: true }).fill("Demo project");
         await createInProject();
@@ -112,7 +135,7 @@ async function run() {
       const blank = (await projectNotes()).find((note) => !before.has(note.id));
       assert.equal(blank?.title, "");
       await leave();
-      await projectTab("Planning").waitFor();
+      await projectTab("Calendar").waitFor(); // the view left last
       await page.waitForFunction(async (id) => {
         const trash = await window.__TAURI_INTERNALS__.invoke("list_trash");
         return trash.some((object) => object.id === id);
@@ -128,7 +151,7 @@ async function run() {
     await title.press("Escape");
     await title.and(page.locator(":focus")).waitFor();
     await button("Back to parent").click();
-    await projectTab("Planning").waitFor();
+    await projectTab("Calendar").waitFor(); // the view left last
     assert.ok((await projectNotes()).some((note) => note.id === edited.id), "A cleared title still counts as edited");
 
     const invoke = (command, args) => page.evaluate(([command, args]) => window.__TAURI_INTERNALS__.invoke(command, args), [command, args]);
@@ -152,7 +175,7 @@ async function run() {
     const rootFolder = await create({ page, invoke }, { type: "folder", title: "Top-level shortcut folder" });
     await openObject({ page }, rootFolder.title);
     await shortcutNote(rootFolder.id);
-    await button("All notes").click();
+    await page.locator(".core-breadcrumb").getByRole("button", { name: "All notes", exact: true }).click();
     await title.waitFor({ state: "hidden" });
     await shortcutNote(null);
 

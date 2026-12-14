@@ -1,5 +1,6 @@
 import type { PluginContext, PluginObject, PluginType } from "../../packages/plugin-api/src/index.ts";
 import { createBuiltinSurface } from "./scaffold.ts";
+import { financeHasContent } from "./module-content.ts";
 
 const FINANCE_TYPES = [
   { name: "financial_entry", icon: "¤", color: "#6f8f78", fields: { kind: { type: "select", options: ["cost", "income"] }, amount: { type: "number" }, currency: { type: "text" }, date: { type: "date" }, category: { type: "text" }, vendor: { type: "text" }, attachment: { type: "text" }, recurrence: { type: "select", options: ["none", "weekly", "monthly", "quarterly", "yearly"] }, status: { type: "select", options: ["planned", "approved", "paid", "cancelled"] }, milestoneId: { type: "text" } } },
@@ -410,6 +411,6 @@ export const financePlugin = createBuiltinSurface({
     { id: "project-finance", title: "Project finance", render: (context) => ({ kind: "react-loader", loader: () => import("./project-dashboard-ui"), context }) },
   ],
   objectTabs: [
-    { id: "finance", label: "Finance", description: "Budget, costs, income, time entries and a weekly capacity schedule.", objectTypes: ["project"], order: 4, viewId: "project-finance", viewProps: { tab: "finance" } },
+    { id: "finance", label: "Finance", description: "Budget, costs, income, time entries and a weekly capacity schedule.", objectTypes: ["project"], order: 4, viewId: "project-finance", viewProps: { tab: "finance" }, group: "project", rendersViewPicker: true, hasContent: financeHasContent },
   ],
 });

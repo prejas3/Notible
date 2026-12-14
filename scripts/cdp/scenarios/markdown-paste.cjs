@@ -94,7 +94,9 @@ async function run() {
         if (event.target instanceof HTMLAnchorElement && event.target.download.endsWith(".md")) event.preventDefault();
       }, true);
     });
-    const download = page.getByRole("button", { name: "Download as Markdown (.md)", exact: true });
+    // NO-256: a note's Download sits in its ⋯; the row menu's stays a button.
+    if (await page.getByRole("button", { name: "Note actions", exact: true }).isVisible()) await page.getByRole("button", { name: "Note actions", exact: true }).click();
+    const download = page.getByRole("menuitem", { name: "Download as Markdown (.md)", exact: true }).or(page.getByRole("button", { name: "Download as Markdown (.md)", exact: true }));
     if (await download.isVisible()) await download.click();
     else {
       await page.locator(".core-object-row", { hasText: "Paste source" }).first().click({ button: "right" });

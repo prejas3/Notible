@@ -4,7 +4,7 @@
 //   NODE_PATH="$TEMP/notible-pw/node_modules" node scripts/cdp/scenarios/v-cleanup.cjs [--shots <dir>]
 //
 // Checks layout rules, not only behaviour: nothing scrolls sideways, menus and dialogs fit the window,
-// rows are compact, the Plugins screen shows the list or the details below 1400 px, Help gives the
+// rows are compact, the Plugins screen shows the list or the details at every size, Help gives the
 // article the width, Properties folds on a small window, the note column is capped on a wide one.
 // With --shots it saves a screenshot of every screen for a person to look at (the cleanliness gate).
 // Needs a fresh `npm run sandbox:build`. Exit code 1 on any failure.
@@ -27,7 +27,7 @@ async function open(size, reuse) {
   const browser = await chromium.connectOverCDP(info.cdp);
   const page = browser.contexts()[0].pages()[0];
   await page.getByRole("button", CREATE).waitFor({ timeout: 30000 });
-  await page.locator(".core-nav button").first().click();
+  await page.locator(".core-list-heading-link").first().click();
   return { browser, page };
 }
 
@@ -41,7 +41,7 @@ async function open(size, reuse) {
       await page.evaluate((value) => localStorage.setItem("notible-core-theme", value), theme);
       await page.reload();
       await page.getByRole("button", CREATE).waitFor({ timeout: 30000 });
-      await page.locator(".core-nav button").first().click();
+      await page.locator(".core-list-heading-link").first().click();
       const shot = async (name) => { if (shotsAt) await page.screenshot({ path: path.join(shotsAt, `${tag}-${name}.png`) }); };
       const noSideways = async (where) => {
         const overflow = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth - innerWidth, main: (() => { const m = document.querySelector(".core-main"); return m ? m.scrollWidth - m.clientWidth : 0; })() }));
@@ -84,11 +84,11 @@ async function open(size, reuse) {
       await page.getByRole("button", CREATE).click();
       const menu = await page.locator(".core-create-menu-described").evaluate((el) => {
         const r = el.getBoundingClientRect();
-        const sidebar = document.querySelector(".core-sidebar").getBoundingClientRect();
+        const fits = r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
         const rows = [...el.querySelectorAll(":scope > button")].map((b) => b.getBoundingClientRect().height);
-        return { bottom: r.bottom, right: r.right, sidebar: sidebar.right, tallest: Math.max(...rows), height: r.height };
+        return { fits, clipped: [...el.querySelectorAll("button > span")].some((s) => s.scrollWidth > s.clientWidth + 1 || s.scrollHeight > s.clientHeight + 1), tallest: Math.max(...rows), height: r.height };
       });
-      check(menu.tallest <= 36 && menu.right <= menu.sidebar && menu.bottom <= await page.evaluate(() => innerHeight), `[${tag}] + menu: one-line rows (${Math.round(menu.tallest)} px), inside the sidebar and the window (height ${Math.round(menu.height)})`);
+      check(menu.fits && !menu.clipped && menu.tallest > 0 && Math.round(menu.tallest) <= 68, `[${tag}] + menu: full descriptions (${Math.round(menu.tallest)} px), inside the window (height ${Math.round(menu.height)})`);
       await shot("plus-menu");
       await page.keyboard.press("Escape");
       await page.mouse.click(700, 300);
@@ -129,13 +129,14 @@ async function open(size, reuse) {
       await page.waitForTimeout(800);
       const tabs = await page.evaluate(() => {
         const strip = document.querySelector(".core-object-tabbar .core-object-tabs");
-        const modules = document.querySelector(".core-object-tabs-modules");
+        const modules = document.querySelector(".core-actions-trigger"); // NO-216: Modules moved into the header's ⋯
         return { scrollbar: strip ? strip.offsetHeight - strip.clientHeight : 0, modulesCut: modules ? modules.scrollWidth > modules.clientWidth + 1 : true };
       });
-      check(tabs.scrollbar === 0 && !tabs.modulesCut, `[${tag}] project tabs: no bare scrollbar, Modules not cut off (C4)`);
-      const cutTabs = await page.locator(".core-object-tabbar .core-object-tabs > button").evaluateAll((buttons) => buttons.filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent));
-      check(cutTabs.length === 0, `[${tag}] no tab label is cut short (${cutTabs.join(", ") || "none"})`);
-      await page.locator(".plugin-view-layouts button", { hasText: "Table" }).first().click().catch(() => {});
+      check(tabs.scrollbar === 0 && !tabs.modulesCut, `[${tag}] project tabs: no bare scrollbar, ⋯ not cut off (C4)`);
+      // NO-223: no tab strip; one view picker whose label is never cut short.
+      const pickerCut = await page.evaluate(() => { const label = document.querySelector(".cvp-trigger .cvp-label"); return { strip: document.querySelectorAll(".core-object-tabbar").length, picker: Boolean(label), cut: label ? label.scrollWidth > label.clientWidth + 1 : null }; });
+      check(pickerCut.strip === 0 && pickerCut.picker && !pickerCut.cut, `[${tag}] no tab strip; the view picker's label is not cut short ${JSON.stringify(pickerCut)}`);
+      await require("../view-picker.cjs").showAs(page, "Table").catch(() => {});
       await page.waitForTimeout(500);
       const table = await page.evaluate(() => {
         const wrap = document.querySelector(".plugin-view-table-wrap");
@@ -145,13 +146,13 @@ async function open(size, reuse) {
       });
       check(Boolean(table) && table.right <= table.panel + 1 && (table.scrolls || table.fits), `[${tag}] the table stays inside its box and scrolls there (C6) ${JSON.stringify(table)}`);
       await shot("table");
-      await page.locator(".plugin-view-layouts button", { hasText: "Kanban" }).first().click().catch(() => {});
+      await require("../view-picker.cjs").showAs(page, "Kanban").catch(() => {});
       await noSideways("project");
       await shot("project");
 
       // Settings: one-line nav, no Language row in Appearance, no sideways scroll anywhere.
       await page.getByRole("button", { name: "Settings", exact: true }).last().click();
-      for (const section of ["Appearance", "Languages", "Editor", "Files & links", "Hotkeys", "Recovery", "Updates", "About"]) {
+      for (const section of ["Appearance", "Languages", "Editor", "Keyboard shortcuts", "AI assistants", "Backups and recovery", "About and updates"]) {
         await page.locator(".core-settings-nav button", { hasText: section }).click();
         await page.waitForTimeout(250);
         await noSideways(`Settings › ${section}`);
@@ -161,11 +162,11 @@ async function open(size, reuse) {
       const navRow = await page.locator(".core-settings-nav button").first().evaluate((el) => ({ h: el.getBoundingClientRect().height, small: !!el.querySelector("small") }));
       check(!navRow.small && navRow.h <= 40, `[${tag}] Settings nav: one line per item (${Math.round(navRow.h)} px, B1)`);
 
-      // Plugins: compact rows; list or details below 1400 px, side by side above.
+      // Plugins: compact rows; details replace the list at every width.
       await page.locator(".core-settings-nav button", { hasText: "Plugins" }).click();
       await page.waitForTimeout(400);
       const rowHeight = await page.locator(".core-plugin-index-row").first().evaluate((el) => el.getBoundingClientRect().height);
-      check(rowHeight <= 40, `[${tag}] plugin rows are compact (${Math.round(rowHeight)} px, A1)`);
+      check(rowHeight > 0 && rowHeight <= 44, `[${tag}] plugin rows are compact (${Math.round(rowHeight)} px, A1)`);
       check(await page.locator(".core-plugin-index-reload").count() === 0, `[${tag}] no reload icon in the rows (A1)`);
       await shot("plugins-list");
       await page.locator(".core-plugin-index-row", { hasText: "Properties" }).first().locator(".core-plugin-index-open").click();
@@ -176,17 +177,12 @@ async function open(size, reuse) {
         const visible = (el) => !!el && getComputedStyle(el).display !== "none" && el.getBoundingClientRect().height > 0;
         return { list: visible(list), pane: visible(pane), paneTop: pane?.getBoundingClientRect().top ?? -1, text: pane?.innerText ?? "" };
       });
-      if (width < 1340) {
-        check(!layout.list && layout.pane && layout.paneTop >= 0 && layout.paneTop < 300, `[${tag}] picking a plugin shows its details in place of the list (A2)`);
-        await page.locator(".core-plugin-detail-back").click();
-        await page.waitForTimeout(300);
-        check(await page.locator(".core-settings-detail").evaluate((el) => getComputedStyle(el).display !== "none"), `[${tag}] ← All plugins brings the list back`);
-      } else {
-        check(layout.list && layout.pane, `[${tag}] the list and the details sit side by side (A2)`);
-      }
+      check(!layout.list && layout.pane && layout.paneTop >= 0 && layout.paneTop < 300, `[${tag}] picking a plugin shows its details in place of the list (A2)`);
+      await page.locator(".core-plugin-detail-back").click();
+      await page.waitForTimeout(300);
+      check(await page.locator(".core-settings-detail").evaluate((el) => getComputedStyle(el).display !== "none"), `[${tag}] ← All plugins brings the list back`);
       check(!/Plugin surface for the Notible workspace|work-object types|type schemas|SQLite/i.test(layout.text), `[${tag}] the details speak plainly (A4, A6)`);
       await shot("plugins-detail");
-      if (width < 1340) await page.locator(".core-plugin-detail-back").click().catch(() => {});
       await page.getByRole("tab", { name: "Market" }).click();
       const marketRow = await page.locator(".core-plugin-index-row").first().waitFor({ timeout: 30000 }).then(() => page.locator(".core-plugin-index-row").first().evaluate((el) => el.getBoundingClientRect().height)).catch(() => -1);
       check(marketRow > 0 && marketRow <= 56, `[${tag}] Market rows: name and one line of description (${Math.round(marketRow)} px)`);

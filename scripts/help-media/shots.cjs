@@ -71,7 +71,9 @@ module.exports = [
   {
     name: "move-to", kind: "clip",
     steps: async (page) => {
-      await openRow(page, "Dolor sit amet");
+      // Self-contained, so `help:media -- --sandbox move-to` works alone (NO-240).
+      await expandRow(page, "Reading list");
+      await openRow(page, "Book ideas for the club");
       await page.locator('button[aria-label="Move to…"]').first().click();
       await page.waitForTimeout(1200);
       await page.keyboard.press("Escape");

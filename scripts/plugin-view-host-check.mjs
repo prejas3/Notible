@@ -29,7 +29,8 @@ for (const plugin of plugins) {
 const combined = new ExtensionHost();
 for (const plugin of plugins) await combined.enable(plugin);
 // 19: Finance registers its own project tab view since 0.93.3 (D8).
-assert.equal(combined.getSnapshot().flatMap((snapshot) => snapshot.views).length, 19);
+// 20: Views registers the Notes view (NO-211); 21: and the Calendar view (NO-224).
+assert.equal(combined.getSnapshot().flatMap((snapshot) => snapshot.views).length, 21);
 for (const plugin of [...plugins].reverse()) await combined.disable(plugin.manifest.id);
 assert.equal(combined.getSnapshot().length, 0);
 

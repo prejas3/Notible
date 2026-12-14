@@ -707,7 +707,7 @@ assert.equal(disconnected.queued, true, 'an app that stopped responding leaves a
   assert.equal(on.protocolVersion, LATEST_PROTOCOL_VERSION);
   assert.equal(on.client.getServerVersion().version, JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url))).version);
   const instructions = on.client.getInstructions();
-  for (const needle of ['propose_object_update', 'apply_object_update', 'CREATE', 'queued: true', 'Protect from AI', 'Finance', 'Settings → MCP server']) {
+  for (const needle of ['propose_object_update', 'apply_object_update', 'CREATE', 'queued: true', 'Protect from AI', 'Finance', 'Settings → AI assistants']) {
     assert.ok(instructions.includes(needle), `instructions mention ${needle}`);
   }
   assert.deepEqual(on.tools.map((t) => t.name).sort(), Object.keys(expected).sort());

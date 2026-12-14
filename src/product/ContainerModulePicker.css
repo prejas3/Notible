@@ -3,9 +3,9 @@
 .cmp-title { margin: 0; font-size: 17px; }
 .cmp-intro { margin: 0; color: var(--core-muted); font-size: 13px; }
 .cmp-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.cmp-row { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; padding: 10px; border: 1px solid var(--core-line); border-radius: 9px; cursor: pointer; }
+.cmp-row, .cmp-row.nb-checkbox { display: grid; white-space: normal; grid-template-columns: auto 1fr; gap: 10px; align-items: start; padding: 10px; border: 1px solid var(--core-line); border-radius: 9px; cursor: pointer; }
 .cmp-row:hover { background: var(--core-background); }
-.cmp-row input { margin-top: 2px; accent-color: var(--core-accent); }
+.cmp-row .nb-checkbox-label { min-width: 0; }
 .cmp-row-text { display: grid; gap: 2px; }
 .cmp-row-text small { color: var(--core-muted); font-size: 12px; }
 .cmp-actions { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
@@ -29,3 +29,14 @@
 .cmp-turn-on { flex: none; border: 1px solid var(--core-accent); border-radius: 8px; padding: 5px 12px; background: transparent; color: var(--core-accent); font: inherit; font-size: 13px; cursor: pointer; }
 .cmp-turn-on:hover:not(:disabled) { background: var(--core-selected-soft); }
 .cmp-turn-on:disabled { opacity: .6; cursor: default; }
+
+/* NO-215: view settings under a module's row ("Next up" horizon). */
+.cmp-setting { display: grid; gap: 6px; margin: 6px 0 4px; padding: 0 10px 0 34px; border: 0; min-width: 0; }
+.cmp-setting legend { padding: 0; margin-bottom: 6px; font-size: 13px; }
+.cmp-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cmp-custom-days { box-sizing: border-box; width: 72px; height: 26px; border: 1px solid var(--core-line); border-radius: 8px; padding: 3px 8px; background: var(--core-surface); color: var(--core-text); font: inherit; font-size: 13px; }
+.cmp-custom-days:focus { border-color: var(--core-accent); outline: none; }
+.cmp-custom-days[aria-invalid="true"] { border-color: var(--notible-danger); }
+.cmp-setting-hint { color: var(--core-muted); font-size: 12px; }
+.cmp-setting-hint.is-invalid { color: var(--notible-danger); }
+.cmp-confirm:disabled { opacity: .55; cursor: default; }

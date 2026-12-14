@@ -29,7 +29,7 @@ const CREATE = { name: "Create a note, folder or project", exact: true };
   const row = (title) => page.locator(".core-object-tree-row", { has: page.locator(".core-object-row strong", { hasText: new RegExp(`^${title}$`) }) }).first();
   const rowMenu = async (title) => { await row(title).locator(".core-object-row").click({ button: "right" }); await page.locator(".core-row-context-menu").waitFor(); };
   const typeTitle = async (text) => { await page.keyboard.press("Control+A"); await page.keyboard.type(text, { delay: 10 }); await page.waitForTimeout(900); };
-  const notes = async () => { await page.locator(".core-nav button", { hasText: "Notes" }).first().click(); await page.waitForTimeout(300); };
+  const notes = async () => { await page.locator(".core-list-heading-link").first().click(); await page.waitForTimeout(300); };
   try {
     await page.getByRole("button", CREATE).waitFor({ timeout: 30000 });
     await notes();
@@ -79,10 +79,15 @@ const CREATE = { name: "Create a note, folder or project", exact: true };
     await page.waitForTimeout(800);
     check((await page.locator(".core-title-input").inputValue()) === "Garden plan", "S2/S8: the typed name is the project's name");
     check(await row("Garden plan").locator("xpath=..").count() >= 0 && await page.locator(".core-breadcrumb button").count() === 1, "S4: \"Top level instead\" created it at the top level");
-    const modules = page.locator(".core-object-tabs-modules");
-    check(await modules.count() === 1 && await modules.getAttribute("role") !== "tab" && (await modules.evaluate((el) => getComputedStyle(el).borderStyle)) !== "none", "S6: Modules is a button, not a tab");
+    // NO-216: Modules lives in the project's ⋯ menu, never among the tabs.
+    await page.getByRole("button", { name: "Project actions", exact: true }).click();
+    const modules = page.getByRole("menuitem", { name: "Modules and view settings…", exact: true });
+    check(await modules.count() === 1 && await page.locator(".core-object-tabs [role=tab]", { hasText: "Modules" }).count() === 0, "S6: Modules is a menu item, not a tab");
+    await page.keyboard.press("Escape");
 
     // N6: rename from the menu, F2, double-click; Duplicate; Export group.
+    // NO-306: opening Garden plan folded Reading (auto-expand keeps only the current path); unfold it by hand.
+    if (await row("Chapter one").count() === 0) await page.getByRole("button", { name: "Expand Reading", exact: true }).click();
     await rowMenu("Chapter one");
     const menuText = await page.locator(".core-row-context-menu").innerText();
     check(/Rename/.test(menuText) && /Move to/.test(menuText) && /Duplicate/.test(menuText) && /Export and print/.test(menuText), "N6: the row menu has Rename, Move to…, Duplicate and Export");
@@ -109,7 +114,9 @@ const CREATE = { name: "Create a note, folder or project", exact: true };
     // N7: Move lists notes; never itself or its children.
     await row("Reading").locator(".core-object-row").click();
     await page.waitForTimeout(400);
-    await page.getByRole("button", { name: "Move to…" }).click();
+    // NO-216: a folder's Move to… is in its ⋯ menu.
+    await page.getByRole("button", { name: "Folder actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Move to…", exact: true }).click();
     const targets = await page.locator(".core-move-menu button").allInnerTexts();
     check(!targets.some((text) => /Chapter 1/.test(text)), `N7: a folder cannot move into its own notes (${targets.join(", ")})`);
     check(targets.some((text) => /Garden plan/.test(text)), "N7: other items are targets");
@@ -132,20 +139,24 @@ const CREATE = { name: "Create a note, folder or project", exact: true };
     check(remembered >= 1, `N8: open folders are remembered (${remembered})`);
 
     // N3: delete, notice floats, Undo brings it back and opens it.
+    const waitForChapter = () => page.waitForFunction(
+      () => document.querySelector(".core-title-input")?.value === "Chapter 1",
+      undefined, { timeout: 10000 },
+    );
     await row("Chapter 1").locator(".core-object-row").click();
-    await page.waitForTimeout(400);
+    await waitForChapter();
     const titleTop = await page.locator(".core-title-input").evaluate((el) => el.getBoundingClientRect().top);
-    await page.getByRole("button", { name: "Move to trash" }).click();
-    const undo = page.locator(".core-notice .core-notice-action", { hasText: "Undo" });
+    await page.getByRole("button", { name: "Note actions" }).click(); await page.getByRole("menuitem", { name: "Move to Trash" }).click();
+    const undo = page.locator(".core-notice", { hasText: "moved to the trash" }).getByRole("button", { name: "Undo", exact: true });
     await undo.waitFor({ timeout: 4000 });
-    check(await page.locator(".core-notice").evaluate((el) => getComputedStyle(el).position === "fixed"), "N2: the notice floats");
+    check(await page.locator(".core-notice").evaluate((el) => getComputedStyle(el.closest(".core-toast-region") ?? el).position === "fixed"), "N2: the notice floats");
     await undo.click();
-    await page.waitForTimeout(900);
+    await waitForChapter();
     check((await page.locator(".core-title-input").inputValue()) === "Chapter 1", "N3: Undo restores the note and opens it again");
     check(Math.abs((await page.locator(".core-title-input").evaluate((el) => el.getBoundingClientRect().top)) - titleTop) < 2, "N2: the page did not jump");
 
     // N4: Trash with visible buttons.
-    await page.getByRole("button", { name: "Move to trash" }).click();
+    await page.getByRole("button", { name: "Note actions" }).click(); await page.getByRole("menuitem", { name: "Move to Trash" }).click();
     await page.waitForTimeout(700);
     await page.getByRole("button", { name: "Settings", exact: true }).last().click();
     await page.locator(".core-settings-nav button", { hasText: "Recovery" }).click();
@@ -154,9 +165,10 @@ const CREATE = { name: "Create a note, folder or project", exact: true };
     check(await trashRow.getByRole("button", { name: "Restore" }).count() === 1 && await trashRow.getByRole("button", { name: "Delete forever" }).count() === 1, "N4: a trashed item has Restore and Delete forever");
     check(await page.getByRole("button", { name: "Empty trash" }).count() === 1, "N4: Empty trash is there");
     // N5: the tree stays in the sidebar on Settings.
-    check(await page.locator(".core-sidebar .core-object-tree-row").count() >= 3, "N5: the note tree stays in the sidebar on Settings");
+    // NO-306: with nothing open, auto-expand folds every group, so only the top level is listed.
+    check(await row("Reading").isVisible() && await row("Garden plan").isVisible(), "N5: the note tree stays in the sidebar on Settings");
     await trashRow.getByRole("button", { name: "Delete forever" }).click();
-    await page.locator(".core-restore-confirm").getByRole("button", { name: "Delete forever" }).click();
+    await page.locator(".core-restore-confirm").getByRole("button", { name: "Delete 1 item forever" }).click();
     await page.waitForTimeout(900);
     check(await page.locator(".core-collection-row", { hasText: "Chapter 1" }).count() === 0, "N4: Delete forever removes it from the trash");
 
@@ -227,7 +239,7 @@ const CREATE = { name: "Create a note, folder or project", exact: true };
     await page.waitForTimeout(300);
     check(await page.evaluate(() => document.querySelector(".core-main").scrollTop) === 0, "N14: a new screen starts at the top");
   } catch (error) {
-    check(false, `scenario crashed: ${error.message.split("\n")[0]}`);
+    check(false, `scenario crashed: ${error.message.split("\n")[0]} ${(error.stack.match(/r3\-structure\.cjs:\d+/g) || []).join(" ")}`);
   } finally {
     await browser.close().catch(() => {});
     sandboxCli("stop", NAME);

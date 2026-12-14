@@ -6,9 +6,15 @@ keywords: write editor format bold italic underline highlight inline code headin
 
 Notes are written in plain text with a few marks, the way Markdown works. What you type is what gets saved, so a note exported as Markdown looks the same anywhere.
 
+Notible saves as you type, without a message. A line under the title appears only when a save takes longer than two seconds, or fails: then your text stays in the note and **Try again** saves it again.
+
+Next to the title, the panel icon shows or hides **Properties** on a narrow window, and **⋯** (**Note actions**) holds **Move to…**, **Download as Markdown (.md)**, **Print / Save as PDF**, **Version history** and **Move to trash**.
+
 ## Blocks from the / menu
 
-Type `/` at the start of a line or after a space to open writing commands. Inside a word, as in `abc/`, the slash stays literal, so `and/or` or a path such as `docs/notes` stays as you typed it. Keep typing to filter the list; if nothing matches, your text simply stays in the note. A command changes only the block you are in.
+Type `/` at the start of a line or after a space to open writing commands. Inside a word, as in `abc/`, the slash stays literal, so `and/or` or a path such as `docs/notes` stays as you typed it. Keep typing to filter the list; if nothing matches, your text simply stays in the note. `↑` and `↓` choose and `Enter` applies. A command changes only the block you are in.
+
+The commands are grouped under **Text**, **Lists**, **Blocks**, **Insert** and **Create**, and the chosen one shows what it does. The six heading levels share one **Heading** row: click a level, or pick one with `←` and `→` and press `Enter`. `/h2` goes straight to Heading 2, and the same works for the other levels.
 
 | Block | What it is |
 |---|---|
@@ -53,7 +59,7 @@ Marks need a word boundary, so underscores inside names such as `file_name`, ast
 
 ## Links between notes
 
-Type `[[` and start typing a note's title, then pick it from the list. The link shows the note's title; `Ctrl+click` opens it, and a plain click puts the cursor in it so you can change it. `Alt+←` takes you back to the note you came from. Rename a note and every link to it shows the new title. The bottom of a note lists the other notes that link to it — its **backlinks** — while **Backlinks and document stats** is on in Settings → Editor.
+Type `[[` and start typing a note's title, then pick it from the list. The link shows the note's title; `Ctrl+click` opens it, and a plain click puts the cursor in it so you can change it. `Alt+←` takes you back to the note you came from. Rename a note and every link to it shows the new title. The line at the bottom of a note counts the other notes that link to it, its **backlinks**: click the count to list them. Hover over the line for when the note was created and last edited, and how many characters it has. The line shows while **Backlinks and document stats** is on in Settings → Editor.
 
 ## The Tab key
 
@@ -83,6 +89,16 @@ An image is a block of its own: text you type next to it goes on the line above 
 
 Pasted Markdown keeps its structure: headings, nested and tab-indented lists, checklists, tables, quotes, links and code blocks. Code copied from an editor or a web page stays a code block, with its indentation.
 
+A picture copied from a web page keeps its web address and description. Notible does not load it, so the site never learns the note was opened: the note shows a small card with the description, the site and **Download into note**. Click it to save a copy of the picture into the note; from then on it shows like a pasted screenshot and works offline. Only PNG, JPEG, WebP and GIF pictures up to 20 MB, from https:// addresses, can be downloaded.
+
 ## Undo
 
-`Ctrl+Z` undoes, `Ctrl+Y` redoes. Each note keeps its own undo history: in a note you have just opened, `Ctrl+Z` does nothing until you change that note.
+`Ctrl+Z` undoes, `Ctrl+Y` redoes, and so do **Undo** and **Redo** in the Edit or right-click menu. Each note keeps its own undo history: in a note you have just opened, `Ctrl+Z` does nothing until you change that note.
+
+Undo only takes back your own edits. When sync, a plugin or an AI assistant changes the note you have open, their text stays when you undo. If they rewrote the very words you would undo, undo stops there instead.
+
+## Version history
+
+Every saved version of a note is kept in **Version history**: click **Edited …** under the note, choose it in the **⋯** menu next to the title, or right-click the note in the sidebar. Each version says where it came from: **This device**, **Another device** (sync), **AI** (an AI assistant through the MCP server), **Restored**, or **Earlier version**. Pick one to see it, then **Restore this version** if you want it back. Restoring is a version too, so it can be undone the same way.
+
+If another device, a plugin or an AI assistant changes the note while you are typing in it, your text is kept and theirs is not mixed into it. Their version is always saved in Version history first, and a message says **This note was also changed elsewhere. Your text was kept.** It stays until you close it, also when you move to another note. **Show the other version** opens Version history at their version, so you can copy from it or restore it.

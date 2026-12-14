@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { TrashPanel } from "./TrashPanel.tsx";
+import { units } from "./trash.ts";
+import { useActionMenu } from "../ui/index.ts";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -14,6 +17,7 @@ import {
   BriefcaseBusiness,
   CalendarDays,
   CircleAlert,
+  ChevronDown,
   ChevronRight,
   Download,
   Pencil,
@@ -37,6 +41,8 @@ import {
   Star,
   Table2,
   SlidersHorizontal,
+  Zap,
+  Hash,
   Languages,
   Trash2,
   Upload,
@@ -45,18 +51,24 @@ import {
   Info,
   LifeBuoy,
   PanelRight,
+  Printer,
   Menu,
   Bot,
   Shield,
+  BookOpen,
+  ChartColumn,
+  Braces,
+  RefreshCw,
+  GitCompareArrows,
 } from "lucide-react";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { ExtensionHost } from "../extensions/host.ts";
-import { Select, DatePicker, formatTimestamp } from "../ui/index.ts";
+import { Select, DatePicker, Segmented, formatShortTimestamp, formatTimestamp } from "../ui/index.ts";
 import { LocalPluginManager } from "../extensions/manager.ts";
 import { loadLocalPluginDirectory } from "../extensions/loader.ts";
 import { hydrateActiveLocalPlugins } from "../extensions/hydrate.ts";
-import { CoreOverlayHost, CorePluginViewPane, PluginCorner, PluginSlot, cornerCandidates, corePluginViewItems, coreOverlayApi, coreStyleSink, pickCornerOccupant, requestPluginSelection, setCorePluginBridge, useCodeBlockDecorator, useCornerChoice, useCorePluginHotkeys } from "./CorePluginSurfaces.tsx";
-import { HELP_PAGES } from "../../help/pages.ts";
+import { CoreOverlayHost, CorePluginViewPane, PluginCorner, PluginSlot, SidebarWidgetsButton, SidebarWidgetsPanel, cornerCandidates, corePluginViewItems, coreOverlayApi, coreStyleSink, pickCornerOccupant, requestPluginSelection, setCorePluginBridge, useCodeBlockDecorator, useCornerChoice, useCorePluginHotkeys } from "./CorePluginSurfaces.tsx";
+import { helpFor } from "../../help/pages.ts";
 import { EXTENSION_API_VERSION, validatePluginManifest } from "../extensions/manifest.ts";
 import { compareVersions } from "../extensions/update.ts";
 import packageJson from "../../../package.json";
@@ -84,8 +96,7 @@ import {
   pickPluginPackage,
   scaffoldPlugin,
   listPluginRegistry,
-  listTrash,
-  deleteObjectForever,
+  moveToTrash,
   pickPluginFolder,
   readPluginFile,
   removePluginRegistry,
@@ -99,6 +110,8 @@ import {
   listLocales,
   installPluginZip,
   readThemeAsset,
+  listHistory,
+  getHistoryEntry,
   type LocaleBundle,
 } from "../data/core-data-api.ts";
 import type { CommandRegistration, PluginObject, PluginRelation, PluginType } from "../../../packages/plugin-api/src/index.ts";
@@ -110,31 +123,36 @@ import { applyCodeLook, CODE_LINE_HEIGHTS, CODE_LOOK_DEFAULT, CODE_SIZES, CODE_T
 import { NOTICE_SOUNDS, playNoticeSound, readNoticeSound, SOUND_KEY, type NoticeSound } from "./sounds.ts";
 import { exactTitlesFirst, matchesAllWords, snippetFor } from "./search-results.ts";
 import { CoreMovePicker } from "./CoreMovePicker.tsx";
+import { CoreActionsMenu } from "./CoreActionsMenu.tsx";
+import { NEW_NOTE_EVENT, OPEN_CONTAINER_MODULES_EVENT, OPEN_CONTAINER_TAB_EVENT } from "./container-events.ts";
 import { moveGroups } from "./move-targets.ts";
 import { expandSidebarTree, readSidebarTreeMode, saveSidebarTreeMode, type SidebarTreeMode } from "./sidebar-tree.ts";
 import { applyInstalledLocales, currentLocaleTag, readCoreLanguage, setCoreLanguage, tCore, translateForPlugin, tr, useCoreI18n, type CoreLanguage } from "./core-i18n.ts";
-import { CODE_FORMAT_COMMAND, CODE_FORMAT_COMMANDS, CORE_COMMANDS, CORE_COMMAND_REQUIRES, CORE_COMMAND_SOURCE, codeFormatCommandOffered, codeFormatInBody, objectMenuEntries, objectMenuMatches, pluginBlockInsertion } from "./coreCommands.ts";
+import { CODE_FORMAT_COMMAND, CODE_FORMAT_COMMANDS, CORE_COMMANDS, CORE_COMMAND_REQUIRES, CORE_COMMAND_SOURCE, SLASH_GROUPS, codeFormatCommandOffered, codeFormatInBody, headingShortcutMatches, objectMenuEntries, objectMenuMatches, pluginBlockInsertion, slashMenuItems } from "./coreCommands.ts";
 import type { CodeFormatAction } from "./codeFormat.ts";
 import { exportObjectTreeJson, importObjectTreeJson } from "./coreTransfer.ts";
 import { CoreSwitch } from "./CoreSwitch.tsx";
-import { McpCleanupPanel, listHeldIds, useMcpCleanupHeartbeat } from "./McpCleanupPanel.tsx";
+import { McpCleanupPanel, useMcpCleanupHeartbeat } from "./McpCleanupPanel.tsx";
 import { startMcpWriteEvents } from "./mcpStartup.ts";
 import { settleDrafts } from "./settleDrafts.ts";
 import { documentFromText, readableDocumentText, textFromDocument } from "./coreDocument.ts";
 import { objectToMarkdown, parseMarkdownTransfer, validateMarkdownWorkProps } from "./coreMarkdownTransfer.ts";
 import { GrantedFolderSettings, PluginHotkeySettings } from "./CoreSettingsPanels.tsx";
+import { PluginSettingsBlocks } from "./CorePluginSettingsBlocks.tsx";
+import settingsIndex from "./settings-index.generated.json";
+import { buildCoreRows, buildPluginRows, searchSettings, type GeneratedSettingsRow, type SettingsSearchRow } from "./settings-search.ts";
 import { mediaSharingStatus, saveMedia, setMediaSharing, setTrayTexts, setUiLanguage, setBeforeExit, quitApp, watchExternalChanges } from "../data/core-data-api.ts";
 import { collapseMediaReference } from "./mediaRef.ts";
 import { calendarSharingStatus, setCalendarSharing } from "../data/calendar-api.ts";
 import { CoreMarkdownEditor, documentWithEditorLayout, markdownFromCoreHtml, markdownOffsetAt, placeCaretAtMarkdownOffset, renderCoreMarkdown, type LocalMarkdownAnchor } from "./CoreMarkdownEditor.tsx";
 import { CORE_PRINT_DEFAULTS, normalizeCorePrintOptions, printDocumentHtml, printableDocument, type CorePrintOptions } from "./corePrint.ts";
-import { detectWikilinkTrigger, resolveBacklinks, resolveWikilinkTarget, wikilinkSuggestions } from "./coreBacklinks.ts";
-import { countWords, LINK_URL } from "./coreMarkdownMarks.ts";
+import { backlinkSnippetText, detectWikilinkTrigger, resolveBacklinks, resolveWikilinkTarget, wikilinkSuggestions } from "./coreBacklinks.ts";
+import { countWords, LINK_URL, readerMarkdown } from "./coreMarkdownMarks.ts";
 import { CoreLanguagesPanel } from "./CoreLanguagesPanel.tsx";
 import { isPluginUpdateCompatible } from "../extensions";
 import { getThemePackState, selectThemePack, setThemePackHost, setThemePacks, useThemePacks, type ThemePackHost } from "./themePacks.ts";
 import { fillThemeAssets, sanitizeThemeCss } from "./themeCss.ts";
-import { arrayBufferToBase64, fetchWithByteCeiling, isOfficialReleaseUrl, isReservedPluginId, MAX_PACKAGE_BYTES, resolveGithubRelease, resolveRepoRelease, themeAsCatalogSource } from "./marketSource.ts";
+import { arrayBufferToBase64, fetchWithByteCeiling, isOfficialInstall, isOfficialReleaseUrl, isReservedPluginId, MAX_PACKAGE_BYTES, resolveGithubRelease, resolveRepoRelease, themeAsCatalogSource } from "./marketSource.ts";
 import { CoreUpdateSection } from "./CoreUpdateSection.tsx";
 // English only — see the file's own header comment. Rendered locally
 // (Settings → About) instead of linking out, since notible.app/releases
@@ -143,18 +161,20 @@ import RELEASE_NOTES_MD from "../../../docs/RELEASE_NOTES.md?raw";
 import { HelpScreen } from "../../help/HelpScreen.tsx";
 import { buildBugReportUrl, buildFeedbackUrl, GITHUB_REPOSITORY_URL } from "./github-links.ts";
 import { searchHelp } from "../../help/parse.ts";
-import { HELP_SECTIONS } from "../../help/pages.ts";
 import { CoreUpdateToast } from "./CoreUpdateToast.tsx";
 import { ContainerModulePicker } from "../../product/ContainerModulePicker";
+import { filterTabsByModules } from "../../product/container-modules";
 import "./core-only.css";
 import "./midnight-theme.css";
 
-function markdownSnippet(source: string, query: string) {
+function markdownSnippet(source: string, query: string, widgetLanguages: ReadonlySet<string>) {
   if (!query.trim()) return "";
   const template = document.createElement("template");
   template.innerHTML = renderCoreMarkdown(source);
   const content = template.content;
-  for (const marker of content.querySelectorAll(".core-md-link-mark, .core-md-task-box, .core-md-block-label")) marker.remove();
+  // READER-TEXT (NO-254): a widget's source (a data table's JSON) is not text of the note.
+  for (const pre of content.querySelectorAll<HTMLElement>("pre[data-lang]")) if (widgetLanguages.has((pre.dataset.lang ?? "").trim().toLowerCase())) pre.remove();
+  for (const marker of content.querySelectorAll(".core-md-link-mark, .core-md-task-box, .core-md-block-label, .core-md-remote-card")) marker.remove();
   for (const link of content.querySelectorAll(".core-md-wikilink")) {
     const raw = (link.textContent ?? "").slice(2, -2);
     link.textContent = (raw.includes("|") ? raw.slice(raw.indexOf("|") + 1) : raw).trim();
@@ -183,62 +203,22 @@ const PLUGIN_VIEW_SECTION_PREFIX = "plugin-view:";
 const pluginViewSection = (key: string): CorePluginViewSection => `${PLUGIN_VIEW_SECTION_PREFIX}${key}`;
 const pluginViewKeyOf = (section: CoreSection): string | null =>
   section.startsWith(PLUGIN_VIEW_SECTION_PREFIX) ? section.slice(PLUGIN_VIEW_SECTION_PREFIX.length) : null;
-type CoreSettingsSection = "appearance" | "languages" | "editor" | "files" | "hotkeys" | "plugins" | "recovery" | "ai-cleanup" | "updates" | "about";
+type CoreSettingsSection = "appearance" | "languages" | "editor" | "hotkeys" | "plugins" | "sync" | "recovery" | "ai-cleanup" | "about";
+/** Sections folded into others by NO-262: links to them still land where their settings went. */
+type LegacySettingsSection = "files" | "updates";
 type PluginsTab = "all" | "market";
 
 const CONTAINER_KINDS = new Set(["project", "folder", "space"]);
 /** localStorage prefix for a note's text whose save failed after the user left it. */
 const UNSAVED_DRAFT_KEY = "notible.unsavedDraft.";
 
-/**
- * Everything in Settings, as things you can search for.
- *
- * Written by hand rather than derived from the rendered panels, and that is a
- * real cost: add a setting and it is findable only once it is listed here.
- * The alternative — scraping the JSX — would index the words a developer
- * happened to use, and people search for what they want ("dark", "kopia",
- * "images"), not for our headings. `keywords` is where those live, including
- * the Polish ones, because the app is used in Polish and the panels are not
- * all translated.
- */
-const SETTINGS_INDEX: { section: CoreSettingsSection; tab?: PluginsTab; label: string; hint: string; keywords: string }[] = [
-  { section: "appearance", label: tr("Appearance"), hint: tr("Theme, dark mode, density"), keywords: "theme dark night midnight light paper colour color density compact motyw ciemny jasny wyglad" },
-  { section: "appearance", label: tr("Sidebar tree"), hint: tr("Auto-expand to the open note"), keywords: "sidebar tree auto expand manual folders navigation drzewo boczny automatycznie rozwijanie recznie foldery" },
-  { section: "languages", label: tr("Languages"), hint: tr("Interface language and language packs"), keywords: "language languages translation translate polish english pack install jezyk jezyki tlumaczenie polski angielski pakiet" },
-  { section: "editor", label: tr("Editor"), hint: tr("Writing, slash menu, print"), keywords: "editor writing slash markdown pdf print font edytor pisanie drukuj backlinks document stats words characters odnosniki statystyki" },
-  { section: "files", label: tr("Files & links"), hint: tr("Workspace structure and links"), keywords: "files links folders structure import export pliki linki foldery" },
-  { section: "hotkeys", label: tr("Hotkeys"), hint: tr("Keyboard shortcuts"), keywords: "hotkeys keyboard shortcuts keys skroty klawisze klawiatura" },
-  { section: "plugins", tab: "all", label: tr("Plugins"), hint: tr("Everything installed, plus the market"), keywords: "plugins features optional wtyczki funkcje enabled active core market install catalogue instalacja sklep katalog" },
-  { section: "plugins", tab: "market", label: tr("Plugin market"), hint: tr("Install plugins from the market"), keywords: "install plugin folder zip developer pack instalacja wtyczka market sklep" },
-  // Worth its own row: it is a switch people go looking for by name after
-  // reading about it, and it lives three clicks deep.
-  { section: "files", label: tr("Let plugins read pasted images"), hint: tr("Needed to sync pictures and to put them in reports"), keywords: "images pictures screenshots sync media reports export obrazy zdjecia zrzuty synchronizacja raport eksport" },
-  { section: "files", label: tr("Let plugins read your calendars"), hint: tr("Needed to connect Google or Outlook in the Calendar tab"), keywords: "calendar google outlook events sync kalendarz wydarzenia synchronizacja" },
-  { section: "plugins", tab: "all", label: tr("Plugin settings"), hint: tr("Configure active plugins"), keywords: "plugin settings configure ustawienia wtyczek panels panele" },
-  { section: "recovery", label: tr("Recovery"), hint: tr("Backups, trash, restore"), keywords: "backup backups restore trash bin recovery safety kopia zapasowa kosz przywroc" },
-  { section: "ai-cleanup", label: tr("MCP server"), hint: tr("Connect AI assistants, choose what they may do, review cleanup requests"), keywords: "ai mcp server cleanup delete trash assistant model claude codex connect edits finance serwer sprzatanie usun kosz polacz edycja finanse" },
-  { section: "updates", label: tr("Updates"), hint: tr("Version and installing updates"), keywords: "update updates version install upgrade aktualizacja wersja" },
-  { section: "about", label: tr("About"), hint: tr("Version, API, storage"), keywords: "about version wersja api storage build o programie informacje licencja" },
-];
-
-/** Rank settings rows against a typed query. Name first, then the words. */
-function matchSettings(query: string) {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [];
-  return SETTINGS_INDEX
-    .map((entry) => {
-      const label = entry.label.toLowerCase();
-      if (label.startsWith(needle)) return { entry, rank: 0 };
-      if (label.includes(needle)) return { entry, rank: 1 };
-      if (entry.hint.toLowerCase().includes(needle)) return { entry, rank: 2 };
-      if (entry.keywords.includes(needle)) return { entry, rank: 3 };
-      return null;
-    })
-    .filter((hit): hit is { entry: typeof SETTINGS_INDEX[number]; rank: number } => hit !== null)
-    .sort((left, right) => left.rank - right.rank)
-    .slice(0, 6)
-    .map((hit) => hit.entry);
-}
+/** Settings nav names in English: search says where a row lives by them (NO-263). */
+const SETTINGS_SECTION_NAMES: Record<CoreSettingsSection, string> = {
+  appearance: tr("Appearance"), languages: tr("Languages"), editor: tr("Editor"), hotkeys: tr("Keyboard shortcuts"),
+  plugins: tr("Plugins"), sync: tr("Sync"), "ai-cleanup": tr("AI assistants"), recovery: tr("Backups and recovery"), about: tr("About and updates"),
+};
+/** The sync plugins. Their settings get Settings → Sync, one level down (NO-232 variant B). */
+const SYNC_PLUGIN_IDS = ["notible.sync", "notible.sync.simple"];
 
 type CoreTheme = "paper" | "night";
 type CoreThemeChoice = CoreTheme | "system";
@@ -360,6 +340,19 @@ type LinkDraft = {
 /** Built-in tree containers. Plugin-declared types with `behaviour.container`
  * in their schema are merged in at runtime — see `containerTypes` useMemo. */
 const STATIC_CONTAINER_TYPES = new Set(["space", "folder", "project"]);
+
+/** Tabs a container reaches from its ⋯ menu (`placement: "actions"`), with its own module choice applied. */
+function containerActionTabs(container: { type: string; props: string }) {
+  let enabled: string[] | undefined;
+  try {
+    const mods = (JSON.parse(container.props || "{}") as { _modules?: unknown })._modules;
+    enabled = Array.isArray(mods) && mods.every((m) => typeof m === "string") ? mods as string[] : undefined;
+  } catch { enabled = undefined; }
+  const tabs = coreHost.getSnapshot().flatMap((entry) => (entry.objectTabs ?? [])
+    .filter((tab) => tab.placement === "actions" && tab.objectTypes.includes(container.type as never))
+    .map((tab) => ({ pluginId: entry.pluginId, tab })));
+  return filterTabsByModules(tabs, enabled);
+}
 /** Fixed set of lucide glyphs a plugin type may name in its schema `icon`
  * (same closed-set approach as `navIcon`). Anything else falls back to the
  * generic puzzle piece. Kept small on purpose. */
@@ -489,15 +482,18 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   const [section, setSection] = useState<CoreSection>("notes");
   const [helpTarget, setHelpTarget] = useState<{ id: string; slug?: string }>({ id: "getting-started" });
   const [settingsSection, setSettingsSection] = useState<CoreSettingsSection>("appearance");
+  // NO-257: a new screen (Settings, Help, Trash…) starts at its top: .core-main is one
+  // scroller for every screen, and kept the previous page's scroll.
+  useLayoutEffect(() => {
+    document.querySelector(".core-main")?.scrollTo({ top: 0 });
+  }, [section, settingsSection]);
   const [pluginsTab, setPluginsTab] = useState<PluginsTab>("all");
   const [objects, setObjects] = useState<PluginObject[]>([]);
   /** Unfiltered workspace, for lookups that must not follow the search filter. */
   const [allObjects, setAllObjects] = useState<PluginObject[]>([]);
   const allObjectsRef = useRef(allObjects);
   allObjectsRef.current = allObjects;
-  const [trashObjects, setTrashObjects] = useState<PluginObject[]>([]);
-  /** Ids waiting for "Delete forever" confirmation (one item, or the whole trash). */
-  const [purgeConfirm, setPurgeConfirm] = useState<{ ids: string[]; label: string } | null>(null);
+  const [trashRevision, setTrashRevision] = useState(0);
   /** Registered object types (built-in + plugin), reloaded alongside `objects`.
    * Drives the runtime `containerTypes` / `treeHiddenTypes` behaviour sets. */
   const [loadedTypes, setLoadedTypes] = useState<PluginType[]>([]);
@@ -516,13 +512,24 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   const [backupRetention, setBackupRetentionState] = useState(10);
   const newestBackup = backups.length === 0 ? null : backups.reduce((latest, item) => item.modified_at > latest.modified_at ? item : latest);
   const [restoreTarget, setRestoreTarget] = useState<BackupInfo | null>(null);
+  const [settingsQuery, setSettingsQuery] = useState("");
+  // NO-262: deleting a backup and removing a plugin ask first.
+  const [deleteBackupTarget, setDeleteBackupTarget] = useState<BackupInfo | null>(null);
+  const [removePluginTarget, setRemovePluginTarget] = useState<typeof pluginEntries[number] | null>(null);
   const [showReleaseNotes, setShowReleaseNotes] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Narrow windows (D5): the sidebar slides over the page; going anywhere closes it.
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [selected, setSelected] = useState<PluginObject | null>(null);
   const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
+  const [body, setBodyValue] = useState("");
+  // CCS/1 WHY: TYPING-BUDGET (NO-247). Typing leaves body state behind the
+  // editor (bodyRef), so it can still equal a new value (Ctrl+A, Backspace
+  // after typing into an empty note) and React would skip that setBody. Every
+  // body change also bumps this tick: it renders, re-arms autosave and tells
+  // the editor (valueVersion) to compare its text with the value.
+  const [bodyTick, bumpBodyTick] = useReducer((tick: number) => tick + 1, 0);
+  const setBody = useCallback((value: string) => { setBodyValue(value); bumpBodyTick(); }, []);
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   // The filter chips show when asked for (F3), and stay while any filter is set.
@@ -552,6 +559,15 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     const timer = window.setTimeout(() => setJustSaved(false), 1600);
     return () => window.clearTimeout(timer);
   }, [saving]);
+  // NOTE-LOOK-B (NO-256): the save status shows only when it needs attention:
+  // a save running over 2 s, or one that failed (saveFailed, set by saveNote).
+  const [slowSave, setSlowSave] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  useEffect(() => {
+    if (!saving) { setSlowSave(false); return; }
+    const timer = window.setTimeout(() => setSlowSave(true), 2000);
+    return () => window.clearTimeout(timer);
+  }, [saving]);
   // The global "+" button disables while `busy` (creating/deleting/saving
   // objects) to stop double-clicks — correct, but most of those operations
   // (e.g. switching a Views layout) resolve in under 30ms, so the raw flag
@@ -564,11 +580,23 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     const timer = setTimeout(() => setBusyVisible(true), 150);
     return () => clearTimeout(timer);
   }, [busy]);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<{ message: string; key?: string } | null>(null);
   // A notice may carry one action (Undo after a delete, D10).
-  const [notice, setNotice] = useState<{ text: string; action?: { label: string; run: () => void } } | null>(null);
+  // CCS/1 STATE:notice.screenBound -> cleared when the screen changes; notice.screen = the screen it was first shown on (NOTICE-SCREEN)
+  const [notice, setNotice] = useState<{ id: number; text: string; action?: { label: string; run: () => void }; screenBound: boolean } | null>(null);
+  const noticeScreenRef = useRef<{ id: number; screen: string } | null>(null);
+  const noticeIdRef = useRef(0);
+  const [toastRegion, setToastRegion] = useState<{ plugin: HTMLElement | null; update: HTMLElement | null }>({ plugin: null, update: null });
+  const pluginNoticeSlotRef = useCallback((el: HTMLDivElement | null) => setToastRegion((current) => current.plugin === el ? current : { ...current, plugin: el }), []);
+  const updateToastSlotRef = useCallback((el: HTMLDivElement | null) => setToastRegion((current) => current.update === el ? current : { ...current, update: el }), []);
   const noticeTimer = useRef<number | null>(null);
   const [snapshots, setSnapshots] = useState(() => coreHost.getSnapshot());
+  /** Code-block languages drawn by a persistent renderer (widgets such as notible-table): their source is hidden (NO-250, NO-254). */
+  const widgetLanguages = useMemo(() => {
+    const languages = new Set<string>();
+    for (const snapshot of snapshots) for (const block of snapshot.codeBlocks ?? []) if (block.persistent) languages.add(block.id);
+    return languages;
+  }, [snapshots]);
   /** Object types some active plugin contributes a container tab for — drives
    * `hasContainerSurface` for plugin-declared container types. */
   const objectTabTypes = useMemo(() => {
@@ -727,15 +755,18 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   // needs only one.
   const [deleteConfirm, setDeleteConfirm] = useState<{ id: string; step: 1 | 2 } | null>(null);
   const [movePickerOpen, setMovePickerOpen] = useState(false);
+  /** The container header's ⋯ menu and its delete confirmation step (NO-216). */
+  const [containerMenuOpen, setContainerMenuOpen] = useState(false);
+  const [containerDeleteStep, setContainerDeleteStep] = useState<0 | 1 | 2>(0);
   // Row actions in a collection live under the right button (standing project
   // convention), which is also what keeps a collection row one line high.
-  // Off unless the user turned it on. Both switches render in Settings →
-  // Files & links. Read once when that section opens rather than at mount:
+  // Off unless the user turned it on. Both switches render in Settings → Plugins →
+  // Access (NO-262). Read once when that section opens rather than at mount:
   // they are Settings-only controls and the command hits the DB.
   const [mediaSharing, setMediaSharingState] = useState(false);
   const [calendarSharing, setCalendarSharingState] = useState(false);
   useEffect(() => {
-    if (section !== "settings" || settingsSection !== "files") return;
+    if (section !== "settings" || settingsSection !== "plugins") return;
     void mediaSharingStatus().then(setMediaSharingState).catch(() => {});
     void calendarSharingStatus().then(setCalendarSharingState).catch(() => {});
   }, [section, settingsSection]);
@@ -754,31 +785,38 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     await flushPendingSaveStrict(); setConflictCopyId(copyId); setSection("sync-conflicts");
   };
   useEffect(() => {
-    const refresh = () => { void conflictDescriptors().then(setSyncConflicts).catch(showError); };
+    const refresh = () => { reportAction("conflicts", conflictDescriptors().then(setSyncConflicts)); };
     refresh(); window.addEventListener("notible:workspace-changed",refresh);
     return () => window.removeEventListener("notible:workspace-changed",refresh);
   }, []);
   const [historyFor, setHistoryFor] = useState<PluginObject | null>(null);
-  const [rowMenu, setRowMenu] = useState<{ x: number; y: number; items: { label: string; danger?: boolean; run: () => void }[] } | null>(null);
+  // The version Version history opens at ("Show the other version", NO-242).
+  const [historyEntry, setHistoryEntry] = useState<number | null>(null);
+  /** Typing won over someone else's change (NO-242): stays until closed, survives autosave and navigation. */
+  const [overwriteNotice, setOverwriteNotice] = useState<{ key: number; objectId: string; title: string; entryId: number | null } | null>(null);
+  const [rowMenu, setRowMenu] = useState<{ x: number; y: number; items: { label: string; icon?: ReactNode; danger?: boolean; run: () => void }[] } | null>(null);
   const [statsEnabled, setStatsEnabled] = useState(() => localStorage.getItem("notible-core-stats") !== "false");
+  // CCS/1 RULE:NOTE-LOOK-B (NO-256) Spelling marks are off unless Settings → Editor turns them on.
+  const [spellCheckOn, setSpellCheckOn] = useState(() => localStorage.getItem("notible-core-spellcheck") === "true");
+  useEffect(() => { localStorage.setItem("notible-core-spellcheck", String(spellCheckOn)); }, [spellCheckOn]);
+  /** The note header's ⋯ menu (NO-256), and the footer's folded backlinks list. */
+  const [noteMenuOpen, setNoteMenuOpen] = useState(false);
+  const [backlinksOpen, setBacklinksOpen] = useState(false);
   const [printOptions, setPrintOptions] = useState<CorePrintOptions>(() => {
     try { return normalizeCorePrintOptions(JSON.parse(localStorage.getItem("notible-core-print") ?? "{}")); } catch { return CORE_PRINT_DEFAULTS; }
   });
   const [selectedRelations, setSelectedRelations] = useState<PluginRelation[]>([]);
   const [sidebarTreeMode, setSidebarTreeMode] = useState<SidebarTreeMode>(readSidebarTreeMode);
-  // Async creation/move callbacks must use the current preference too.
+  // Async move callbacks must use the current preference too.
   const sidebarTreeModeRef = useRef(sidebarTreeMode);
   sidebarTreeModeRef.current = sidebarTreeMode;
   useEffect(() => { saveSidebarTreeMode(sidebarTreeMode); }, [sidebarTreeMode]);
   // Remembered across restarts (N8): a tree that folds itself up on every
   // start makes people re-open the same folders each morning.
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => {
+  const [manualIds, setManualIds] = useState<Set<string>>(() => {
     try { return new Set(JSON.parse(localStorage.getItem("notible-core-expanded") ?? "[]") as string[]); } catch { return new Set(); }
   });
-  useEffect(() => { try { localStorage.setItem("notible-core-expanded", JSON.stringify([...expandedIds])); } catch { /* not remembered */ } }, [expandedIds]);
-  function revealInSidebar(ids: readonly string[]) {
-    setExpandedIds((current) => expandSidebarTree(current, ids, sidebarTreeModeRef.current));
-  }
+  useEffect(() => { try { localStorage.setItem("notible-core-expanded", JSON.stringify([...manualIds])); } catch { /* not remembered */ } }, [manualIds]);
   /** Drag over a row: its top quarter puts the item above it, the rest puts it inside (N7). */
   const [dragMode, setDragMode] = useState<"before" | "inside">("before");
   /** The row being renamed in place (N6: Rename, F2, double-click). */
@@ -796,6 +834,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   const rowCreateMenuRef = useRef<HTMLDivElement | null>(null);
   const movePickerRef = useRef<HTMLDivElement | null>(null);
   const rowMenuRef = useRef<HTMLDivElement | null>(null);
+  const searchTrigger = useRef<HTMLButtonElement>(null);
   const sidebarSearchRef = useRef<HTMLInputElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
   const sidebarTreeRef = useRef<HTMLDivElement | null>(null);
@@ -810,6 +849,8 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   const [slashFilter, setSlashFilter] = useState("");
   const [slashRange, setSlashRange] = useState<{ start: number; end: number } | null>(null);
   const [slashActiveIndex, setSlashActiveIndex] = useState(0);
+  // The level chip picked on the folded "Heading" row (NO-256), 0 = Heading 1.
+  const [slashHeadingIndex, setSlashHeadingIndex] = useState(0);
   const [slashMenuPosition, setSlashMenuPosition] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const slashMenuRef = useRef<HTMLDivElement>(null);
   const selectedSlashLink = useRef<LinkDraft | null>(null);
@@ -846,11 +887,18 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     historyRef.current.push({ section, settingsSection });
     setSection(next);
   }
-  function navigateToSettingsSection(next: CoreSettingsSection, tab?: PluginsTab) {
+  function navigateToSettingsSection(requested: CoreSettingsSection | LegacySettingsSection, tab?: PluginsTab) {
+    // NO-262: "Files & links" and "Updates" were folded into other sections; old links land where their settings went.
+    const next: CoreSettingsSection = requested === "files" ? "editor" : requested === "updates" ? "about" : requested;
+    setSettingsQuery("");
     historyRef.current.push({ section, settingsSection });
     setSettingsSection(next);
     if (next === "plugins" && tab) setPluginsTab(tab);
     setSection("settings");
+    // NO-257: a section opens at its top, also the one already shown. Focusing a nav
+    // button during the shell's entry animation scrolled .core-main by the button's
+    // offset (Appearance opened 143 px down); this runs after that focus scroll.
+    requestAnimationFrame(() => document.querySelector(".core-main")?.scrollTo({ top: 0 }));
   }
   function openHelp(id = "getting-started", slug?: string) {
     setHelpTarget({ id, slug });
@@ -869,6 +917,14 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   openObjectRef.current = openObject;
   const addNoteRef = useRef(addNote);
   addNoteRef.current = addNote;
+  useEffect(() => {
+    const onNewNote = (event: Event) => {
+      const parentId = (event as CustomEvent<{ parentId?: string }>).detail?.parentId;
+      if (typeof parentId === "string" && parentId) void addNoteRef.current(parentId);
+    };
+    window.addEventListener(NEW_NOTE_EVENT, onNewNote);
+    return () => window.removeEventListener(NEW_NOTE_EVENT, onNewNote);
+  }, []);
   // A plugin view can have its own internal sub-states (ReportIt's builder vs.
   // generated-preview screen) that never touch `section`, so the history stack
   // above knows nothing about them. Without this, Back skips straight past
@@ -931,9 +987,12 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     emptyState: pluginsEmptyState,
     onToggleLocal: (pluginId) => { const entry = pluginEntries.find((item) => item.plugin_id === pluginId); if (entry) void changePluginState(entry, entry.state === "active" ? "disabled" : "active"); },
     onReloadLocal: (pluginId) => { const entry = pluginEntries.find((item) => item.plugin_id === pluginId); if (entry) void reloadPlugin(entry); },
-    onRemoveLocal: (pluginId) => { const entry = pluginEntries.find((item) => item.plugin_id === pluginId); if (entry) void uninstallPlugin(entry); },
-    onError: showError,
-    onInstall: (installPath, sourceUrl) => installFromRoot(installPath, "package", sourceUrl),
+    onRemoveLocal: (pluginId) => { const entry = pluginEntries.find((item) => item.plugin_id === pluginId); if (entry) setRemovePluginTarget(entry); },
+    onError: value => showError(value, "market-install"),
+    onInstall: async (installPath, sourceUrl) => {
+      await installFromRoot(installPath, "package", sourceUrl);
+      actionSucceeded("market-install");
+    },
   });
 
   // Generic, plugin-driven "+" menu: any active plugin can opt a command
@@ -996,7 +1055,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   }, [allObjects, menuMode, selectedId, slashFilter, slashMenuOpen]);
   function slashCommandMatches({ pluginId, command }: (typeof allCommands)[number], filter: string) {
     const needle = filter.trim().toLocaleLowerCase();
-    return !needle || [command.name, shownTitle(pluginId, command.name), command.id, pluginId, command.description ?? ""]
+    return !needle || headingShortcutMatches(pluginId, command.id, needle) || [command.name, shownTitle(pluginId, command.name), command.id, pluginId, command.description ?? ""]
       .some((value) => value.toLocaleLowerCase().includes(needle));
   }
   const slashMatches = useMemo(() => {
@@ -1006,10 +1065,16 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     const insideCode = Boolean(element?.closest(".core-editor-content pre.core-code-block > code"));
     return allCommands
       .filter(({ pluginId, command }) => !selectedSlashLink.current || (pluginId === CORE_COMMAND_SOURCE && command.id === "link"))
-      .filter(({ command }) => !command.id.startsWith(CODE_FORMAT_COMMAND) || (insideCode && codeFormatCommandOffered(command.id, body, slashRange?.start ?? -1)))
+      .filter(({ command }) => !command.id.startsWith(CODE_FORMAT_COMMAND) || (insideCode && codeFormatCommandOffered(command.id, bodyRef.current, slashRange?.start ?? -1)))
       .filter((entry) => slashCommandMatches(entry, slashFilter))
       .slice(0, 40);
   }, [allCommands, body, menuMode, slashFilter, slashMenuOpen, slashRange, t]);
+  /** The menu's rows (SLASH-GROUPS, NO-256): grouped, headings folded. Arrow keys move over these. */
+  const slashItems = useMemo(() => slashMenuItems(slashMatches), [slashMatches]);
+  useEffect(() => { setSlashHeadingIndex(0); }, [slashFilter, slashMenuOpen]);
+  function slashItemCommand(item: (typeof slashItems)[number]) {
+    return item.headings ? item.headings[Math.min(slashHeadingIndex, item.headings.length - 1)] : item.entry;
+  }
 
   /** Detects an unclosed "/query" token immediately before the cursor, on
    * the current line, with no whitespace inside it — e.g. "/manage" narrows
@@ -1164,6 +1229,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       requestAnimationFrame(() => bodyEditorRef.current?.focus());
       return;
     }
+    const body = bodyRef.current;
     const nextBody = body.slice(0, slashRange.start) + text + body.slice(slashRange.end);
     localMarkdownAnchor.current = slashEditAnchor(slashRange.end, slashRange.start + text.length);
     draftVersion.current += 1;
@@ -1198,6 +1264,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       return;
     }
     applyTitle(field.value.slice(0, field.selectionStart).trimEnd());
+    const body = bodyRef.current;
     const nextBody = body ? `${tail}\n${body}` : tail;
     bodyVersion.current += 1;
     bodyRef.current = nextBody;
@@ -1229,12 +1296,17 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
 
   useLayoutEffect(() => {
     const menu = slashMenuRef.current;
-    const row = menu?.children[slashActiveIndex];
+    const row = menu?.querySelectorAll('[role="option"]')[slashActiveIndex];
     if (!slashMenuOpen || !menu || !row) return;
     const item = row.getBoundingClientRect();
+    // The first row of a group brings its heading into view; the sticky hint line covers the top.
+    const heading = row.previousElementSibling?.classList.contains("core-slash-group") ? row.previousElementSibling.getBoundingClientRect() : item;
+    const hint = menu.querySelector(".core-slash-hint")?.getBoundingClientRect().height ?? 0;
     const box = menu.getBoundingClientRect();
-    if (item.top < box.top) menu.scrollTop -= box.top - item.top;
-    else if (item.bottom > box.bottom) menu.scrollTop += item.bottom - box.bottom;
+    if (slashActiveIndex === 0) menu.scrollTop = 0;
+    else if (heading.top < box.top + hint) menu.scrollTop -= box.top + hint - heading.top;
+    // Clear of the bottom fade (28 px), which is gone once the list is scrolled to its end.
+    else if (item.bottom > box.bottom - 28) menu.scrollTop += item.bottom - box.bottom + 28;
   }, [slashActiveIndex, slashFilter, slashMenuOpen, slashMenuPosition]);
 
   /** "/Image": a picture from a file goes where the command was typed, stored
@@ -1268,8 +1340,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       setDirty(true);
       setSlashInsertNonce((value) => value + 1);
       pendingCaretRef.current = position + markdown.length;
+      actionSucceeded("insert-image");
     } catch (value) {
-      showError(value);
+      showError(value, "insert-image");
     }
   }
 
@@ -1283,7 +1356,8 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     const version = draftVersion.current;
     const anchor = slashEditAnchor(range.end);
     let source: unknown;
-    try { source = await entry.command.execute(); } catch (value) { showError(value); return; }
+    const key = `insert:${entry.pluginId}:${entry.command.id}`;
+    try { source = await entry.command.execute(); actionSucceeded(key); } catch (value) { showError(value, key); return; }
     if (selectedIdRef.current !== noteId || draftVersion.current !== version || typeof source !== "string") return;
     const inserted = pluginBlockInsertion(bodyRef.current, range.start, range.end, language, source);
     if (!inserted) return;
@@ -1306,7 +1380,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     }
     // CODE-FORMAT (Hive #35): rewrite the code block the "/" was typed in.
     if (entry.pluginId === CORE_COMMAND_SOURCE && entry.command.id.startsWith(CODE_FORMAT_COMMAND)) {
-      const formatted = slashRange ? codeFormatInBody(body, slashRange.start, slashRange.end, entry.command.id.slice(CODE_FORMAT_COMMAND.length) as CodeFormatAction) : null;
+      const formatted = slashRange ? codeFormatInBody(bodyRef.current, slashRange.start, slashRange.end, entry.command.id.slice(CODE_FORMAT_COMMAND.length) as CodeFormatAction) : null;
       if (formatted) {
         localMarkdownAnchor.current = slashRange ? slashEditAnchor(slashRange.end, formatted.caret) : undefined;
         if (formatted.error) showNotice(t(formatted.error.error, formatted.error.values));
@@ -1329,6 +1403,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     const replacement = entry.pluginId === CORE_COMMAND_SOURCE ? entry.command.execute() : "";
     if (slashRange) {
       let insertion = typeof replacement === "string" ? replacement : "";
+      const body = bodyRef.current;
       const after = body.slice(slashRange.end);
       const prefilled = entry.pluginId === CORE_COMMAND_SOURCE && PREFILLED_CODE_COMMAND_IDS.has(entry.command.id);
       if (prefilled) {
@@ -1384,22 +1459,34 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   shortcutNoteParent.current = section === "notes" && selected
     ? nearestContainer?.id
     : undefined;
-  // Auto mode reveals the open item (N11); Manual keeps the user's tree.
-  useEffect(() => {
-    if (selectedPath.length === 0) return;
-    revealInSidebar(selectedPath.map((ancestor) => ancestor.id));
-  }, [selectedPath, sidebarTreeMode]);
+  // Replace the transient path on navigation, including a move of the open note.
+  // Refreshes of the same objects must not undo an explicit collapse.
+  const pathKey = JSON.stringify([selectedId, sidebarTreeMode, ...selectedPath.map((ancestor) => ancestor.id)]);
+  const [reveal, setReveal] = useState<{ key: string; ids: string[] }>({ key: "", ids: [] });
+  if (reveal.key !== pathKey) {
+    setReveal({ key: pathKey, ids: sidebarTreeMode === "auto" ? selectedPath.map((ancestor) => ancestor.id) : [] });
+  }
+  const expandedIds = useMemo(() => expandSidebarTree(manualIds, reveal.ids, sidebarTreeMode), [manualIds, reveal.ids, sidebarTreeMode]);
+  function toggleSidebarGroup(id: string) {
+    const next = new Set(manualIds);
+    if (expandedIds.has(id)) {
+      next.delete(id);
+      setReveal({ key: pathKey, ids: reveal.ids.filter((item) => item !== id) });
+    } else next.add(id);
+    setManualIds(next);
+  }
   const selectedText = selected ? textFromDocument(selected.content) : "";
-  const backlinks = useMemo(() => resolveBacklinks(selected, allObjects, selectedRelations), [allObjects, selected, selectedRelations]);
+  const backlinks = useMemo(() => resolveBacklinks(selected, allObjects, selectedRelations, widgetLanguages), [allObjects, selected, selectedRelations, widgetLanguages]);
   const wikilinkTitle = useCallback((target: string) => {
     const object = resolveWikilinkTarget(target, allObjects);
     return object ? object.title || t("Untitled note") : null;
   }, [allObjects, t]);
-  const noteStats = useMemo(() => ({
-    backlinks: backlinks.length,
-    words: countWords(selectedText),
-    characters: selectedText.length,
-  }), [backlinks.length, selectedText]);
+  const noteStats = useMemo(() => {
+    // READER-TEXT (NO-254): count what the reader sees, not a widget's source.
+    // A zero-width space is the caret placeholder after a block, not text.
+    const shown = readerMarkdown(selectedText, widgetLanguages).replaceAll("\u200b", "").trim();
+    return { backlinks: backlinks.length, words: countWords(shown), characters: shown.length };
+  }, [backlinks.length, selectedText, widgetLanguages]);
   const sortedObjects = useMemo(() => sortNotes(objects), [objects]);
   // The tree itself must stay in a stable order — sorting it by updated_at
   // (recency) reshuffled the whole sidebar on every keystroke, since
@@ -1500,11 +1587,10 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   }, [expandedIds, treeOrderObjects, containerTypes]);
   const treeRows = filtersActive && !searching ? searchObjects : treeObjects;
   const visibleObjects = searching ? searchObjects : treeRows;
-  // CCS/1 RULE:TREE-REVEAL-AFTER-EXPAND The ancestor reveal (useEffect above) runs after this layout effect and inserts rows above the selection; the reveal counts as done only once that path is expanded (NO-124).
-  const selectedPathExpanded = sidebarTreeMode === "manual" || selectedPath.every((ancestor) => expandedIds.has(ancestor.id));
+  // CCS/1 RULE:TREE-REVEAL-AFTER-EXPAND The path is ready before layout, including when old groups fold (NO-124).
   useLayoutEffect(() => {
     if (!selectedId) revealedTreeSelection.current = null;
-    if (searching || revealedTreeSelection.current === selectedId) return;
+    if (searching || revealedTreeSelection.current === pathKey) return;
     const scroller = sidebarTreeRef.current;
     const content = sidebarContentRef.current;
     if (!scroller || !content) return;
@@ -1522,10 +1608,10 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     if (rowBox.top < top) scroller.scrollTop -= top - rowBox.top;
     else if (rowBox.bottom > bottom) scroller.scrollTop += Math.min(rowBox.bottom - bottom, rowBox.top - top);
     const visibleRow = row.getBoundingClientRect();
-    if (selectedPathExpanded && visibleRow.top >= top - 0.5 && visibleRow.bottom <= bottom + 0.5) {
-      revealedTreeSelection.current = selectedId;
+    if (visibleRow.top >= top - 0.5 && visibleRow.bottom <= bottom + 0.5) {
+      revealedTreeSelection.current = pathKey;
     }
-  }, [searching, selectedId, treeRows, sidebarOpen, focusModeOn, selectedPathExpanded]);
+  }, [searching, selectedId, treeRows, sidebarOpen, focusModeOn, pathKey]);
   /** Option lists for the search filter row, from the whole workspace. */
   const filterOptions = useMemo(() => {
     const kinds = new Set<string>();
@@ -1571,7 +1657,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
 
   useEffect(() => {
     const listener = (event: Event) => {
-      const detail = (event as CustomEvent<{ section?: CoreSection; settingsSection?: CoreSettingsSection }>).detail;
+      const detail = (event as CustomEvent<{ section?: CoreSection; settingsSection?: CoreSettingsSection | LegacySettingsSection }>).detail;
       if (detail?.settingsSection) navigateToSettingsSection(detail.settingsSection);
       else if (detail?.section) navigateToSection(detail.section);
     };
@@ -1617,7 +1703,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   useEffect(() => { localStorage.setItem("notible-core-print", JSON.stringify(printOptions)); }, [printOptions]);
   useEffect(() => { if (favouriteId) localStorage.setItem("notible-core-favourite", favouriteId); else localStorage.removeItem("notible-core-favourite"); }, [favouriteId]);
   // MCP-CLEANUP (Hive #13): lets MCP see the app is open, and protects the favourite.
-  const cleanupPending = useMcpCleanupHeartbeat(favouriteId, () => showNotice(t("An AI assistant asks to move notes to the Trash."), { label: t("Review"), run: () => navigateToSettingsSection("ai-cleanup") }));
+  const cleanupPending = useMcpCleanupHeartbeat(favouriteId, () => showNotice(t("An AI assistant asks to move notes to the Trash."), { label: t("Review"), run: () => navigateToSettingsSection("ai-cleanup") }, { screenBound: false }));
 
   useEffect(() => {
     if (!selected?.id) {
@@ -1631,33 +1717,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     return () => { active = false; };
   }, [selected?.id, objects]);
 
-  useEffect(() => {
-    if (!createMenuOpen) return;
-
-    const closeWhenOutside = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (target && !createMenuRef.current?.contains(target)) setCreateMenuOpen(false);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setCreateMenuOpen(false);
-      }
-    };
-    const closeWhenFocusLeaves = (event: FocusEvent) => {
-      const next = event.relatedTarget as Node | null;
-      if (next && !createMenuRef.current?.contains(next)) setCreateMenuOpen(false);
-    };
-
-    window.addEventListener("pointerdown", closeWhenOutside);
-    window.addEventListener("keydown", closeOnEscape);
-    window.addEventListener("focusout", closeWhenFocusLeaves);
-    return () => {
-      window.removeEventListener("pointerdown", closeWhenOutside);
-      window.removeEventListener("keydown", closeOnEscape);
-      window.removeEventListener("focusout", closeWhenFocusLeaves);
-    };
-  }, [createMenuOpen]);
+  const createList = useRef<HTMLDivElement>(null);
+  const createButton = useRef<HTMLButtonElement>(null);
+  useActionMenu(createMenuOpen && !!createMenuBox, createList, () => setCreateMenuOpen(false), createButton);
 
   // CCS/1 RULE:CREATE-MENU-FIXED The + menu is fixed to the viewport, placed
   // under its button: inside the scrolling .core-sidebar-content (NO-124) an
@@ -1669,7 +1731,8 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       if (!button) return;
       const rect = button.getBoundingClientRect();
       const width = Math.min(240, window.innerWidth - 24);
-      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 12));
+      // + sits at the right end of the top row (NO-261): the menu opens leftwards from its right edge, inside the sidebar.
+      const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 12));
       const top = Math.round(rect.bottom + 6);
       setCreateMenuBox({ left: Math.round(left), top, maxHeight: Math.max(120, window.innerHeight - top - 8) });
     };
@@ -1683,20 +1746,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     };
   }, [createMenuOpen]);
 
-  useEffect(() => {
-    if (!rowCreateMenuFor) return;
-    const closeWhenOutside = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (target && !rowCreateMenuRef.current?.contains(target)) { setRowCreateMenuFor(null); setDeleteConfirm(null); }
-    };
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") { setRowCreateMenuFor(null); setDeleteConfirm(null); } };
-    window.addEventListener("pointerdown", closeWhenOutside);
-    window.addEventListener("keydown", closeOnEscape);
-    return () => {
-      window.removeEventListener("pointerdown", closeWhenOutside);
-      window.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [rowCreateMenuFor]);
+  useActionMenu(rowCreateMenuFor, rowCreateMenuRef, () => { setRowCreateMenuFor(null); setDeleteConfirm(null); });
 
   // The menu opens at the cursor; near the bottom of a long tree a container's
   // longer menu ran past the window and its last items were unreachable. Shift
@@ -1706,25 +1756,13 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   useLayoutEffect(() => {
     const menu = rowCreateMenuRef.current;
     if (!menu || !rowCreateMenuFor) return;
+    if (!menu.contains(document.activeElement)) menu.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
     const { width, height } = menu.getBoundingClientRect();
     menu.style.left = `${Math.max(8, Math.min(rowCreateMenuFor.x, window.innerWidth - width - 8))}px`;
     menu.style.top = `${Math.max(8, Math.min(rowCreateMenuFor.y, window.innerHeight - height - 8))}px`;
   }, [rowCreateMenuFor, deleteConfirm]);
 
-  useEffect(() => {
-    if (!rowMenu) return;
-    const closeWhenOutside = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (target && !rowMenuRef.current?.contains(target)) setRowMenu(null);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setRowMenu(null); };
-    window.addEventListener("pointerdown", closeWhenOutside);
-    window.addEventListener("keydown", closeOnEscape);
-    return () => {
-      window.removeEventListener("pointerdown", closeWhenOutside);
-      window.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [rowMenu]);
+  useActionMenu(rowMenu, rowMenuRef, () => setRowMenu(null));
 
   useEffect(() => {
     if (!showReleaseNotes) return;
@@ -1746,9 +1784,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         x: Number(detail?.x) || 0,
         y: Number(detail?.y) || 0,
         items: [
-          { label: t("Download as Markdown (.md)"), run: () => exportObjectAsMarkdown(object) },
-          { label: t("Print / Save as PDF"), run: () => printObjectAsPdf(object) },
-          { label: t("Export JSON (with children)"), run: () => exportObjectTreeAsJson(object) },
+          { label: t("Download as Markdown (.md)"), icon: <Download size={15} aria-hidden="true" />, run: () => exportObjectAsMarkdown(object) },
+          { label: t("Print / Save as PDF"), icon: <Printer size={15} aria-hidden="true" />, run: () => printObjectAsPdf(object) },
+          { label: t("Export JSON (with children)"), icon: <Braces size={15} aria-hidden="true" />, run: () => exportObjectTreeAsJson(object) },
         ],
       });
     };
@@ -1767,6 +1805,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     document.addEventListener("keydown", dismissActionLabels);
     return () => document.removeEventListener("keydown", dismissActionLabels);
   }, []);
+
+  // A ⋯ menu (and its delete step) belongs to the container that was open.
+  useEffect(() => { setContainerMenuOpen(false); setContainerDeleteStep(0); }, [selectedId]);
 
   useEffect(() => {
     if (!movePickerOpen) return;
@@ -1811,6 +1852,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       // Ctrl+K opens search too (D14): Alt+Space is also Windows' window menu.
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        // SETTINGS-LOOK-B (NO-297): in Settings, Ctrl+K is "Find a setting", as its hint says.
+        const settingsFind = document.querySelector<HTMLInputElement>(".core-settings-search input");
+        if (settingsFind) { settingsFind.focus(); settingsFind.select(); return; }
         navigateToSection("notes");
         setSearchOpen(true);
         return;
@@ -1856,6 +1900,8 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   // Bumped by every block/link insertion: forces the editor to re-render and
   // the caret effect below to run, even when the body text did not change.
   const [slashInsertNonce, setSlashInsertNonce] = useState(0);
+  /** Moves on each load of the open note from storage, so the editor rebases its undo history (NO-243). */
+  const [editorLoadNonce, setEditorLoadNonce] = useState(0);
   useEffect(() => {
     const target = pendingCaretRef.current;
     if (target === null) return;
@@ -1944,7 +1990,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       notifyChanged: () => window.dispatchEvent(new Event("notible:workspace-changed")),
       // API 1.22. Through refs: this bridge outlives the render it was made in.
       openSyncConflicts: (copyId) => openSyncConflictsRef.current(copyId),
-      openHelp: (pageId, slug) => openHelpRef.current(pageId && HELP_PAGES.has(pageId) ? pageId : undefined, slug),
+      openHelp: (pageId, slug) => openHelpRef.current(pageId && helpFor(readCoreLanguage()).pages.has(pageId) ? pageId : undefined, slug),
       openPluginSettings: (pluginId) => {
         // Before navigating: the list takes the pending selection when it
         // mounts, and its 500 ms click guard must already be running then.
@@ -1962,7 +2008,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   knowledgeRef.current = { builtinCatalog, pluginEntries };
   useEffect(() => {
     coreHost.setKnowledgeProvider({
-      pages: () => [...HELP_PAGES.values()].map((page) => ({ id: page.id, title: page.title, keywords: page.keywords, body: page.body, plugin: page.plugin })),
+      pages: () => [...helpFor(readCoreLanguage()).pages.values()].map((page) => ({ id: page.id, title: page.title, keywords: page.keywords, body: page.body, plugin: page.plugin })),
       plugins: () => {
         const { builtinCatalog: shipped = [], pluginEntries: installed } = knowledgeRef.current;
         const fromRegistry = installed.flatMap((entry) => {
@@ -2021,7 +2067,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   }
 
   async function refreshTrash() {
-    setTrashObjects(await listTrash());
+    setTrashRevision(n => n + 1);
   }
 
   function formatBackupSize(bytes: number): string {
@@ -2056,25 +2102,36 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     return () => lifetime.abort();
   }, []);
   useEffect(() => {
-    if (section === "settings" && settingsSection === "recovery") { void refreshTrash().catch(showError); void refreshBackups(); }
+    if (section === "settings" && settingsSection === "recovery") { void refreshBackups(); }
   }, [section, settingsSection]);
 
   function reportBug() {
-    void openUrl(buildBugReportUrl(packageJson.version, navigator.platform)).catch(showError);
+    reportAction("bug-report", openUrl(buildBugReportUrl(packageJson.version, navigator.platform)));
   }
 
   function sendFeedback() {
-    void openUrl(buildFeedbackUrl()).catch(showError);
+    reportAction("feedback", openUrl(buildFeedbackUrl()));
   }
 
   function openRepository(event: React.MouseEvent<HTMLAnchorElement>) {
     event.preventDefault();
-    void openUrl(GITHUB_REPOSITORY_URL).catch(showError);
+    reportAction("repository", openUrl(GITHUB_REPOSITORY_URL));
   }
 
-  function showError(value: unknown) {
-    setError(messageOf(value));
-    setNotice(null);
+  // CCS/1 RULE:NOTICE-ERROR (NO-221)
+  // One latest error, independent of notice text, screen and Undo timer.
+  // Match successful operations by action key, scoped by target for saves and object commands.
+  // Unkeyed external reports have no matching completion. Only × or a newer error replaces them.
+  function showError(value: unknown, key?: string) {
+    setError({ message: messageOf(value), key });
+  }
+
+  function reportAction(key: string, operation: Promise<unknown>) {
+    void operation.then(() => actionSucceeded(key), value => showError(value, key));
+  }
+
+  function actionSucceeded(key: string) {
+    setError(current => current?.key === key ? null : current);
   }
 
   /**
@@ -2082,21 +2139,40 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
    * to stay on screen until something else replaced it, so "X reloaded" sat
    * above whatever you opened next and read as part of that note.
    */
-  showNoticeRef.current = (text: string) => showNotice(text);
-  function showNotice(value: string, action?: { label: string; run: () => void }) {
-    setNotice({ text: value, action });
-    setError("");
+  // Reminders and in-app notifications are not about the screen you are on: not screen-bound (NO-218).
+  showNoticeRef.current = (text: string) => showNotice(text, undefined, { screenBound: false });
+  /**
+   * CCS/1 RULE:NOTICE-RULE (NO-218)
+   * RULE:4s; 8s with an action | every notice has a close button | shown in the bottom-right notice stack
+   * RULE:screenBound (default) -> cleared when you leave the screen it was shown on
+   * WHY:a notice used to follow you to the next screen and sit on its header, reading as part of it
+   */
+  function showNotice(value: string, action?: { label: string; run: () => void }, options?: { screenBound?: boolean }) {
+    noticeIdRef.current += 1;
+    const screenBound = options?.screenBound ?? true;
+    setNotice({ id: noticeIdRef.current, text: value, action, screenBound });
     if (noticeTimer.current) window.clearTimeout(noticeTimer.current);
     noticeTimer.current = window.setTimeout(() => setNotice(null), action ? 8000 : 4000);
   }
 
-  async function runPluginCommand(pluginId: string, command: { name: string; execute: (input?: unknown) => unknown | Promise<unknown> }, input?: unknown) {
+  // CCS/1 RULE:NOTICE-SCREEN (NO-218) | a screen-bound notice belongs to the screen of its first render; leaving that screen clears it
+  // WHY:stamping at first render, not at showNotice(), keeps notices that callers raise right after navigating (Imported, moved to the trash + Undo) on the screen they land on
+  const noticeScreen = section === "settings" ? `settings:${settingsSection}` : section === "notes" ? `notes:${selectedId ?? ""}` : section;
+  useEffect(() => {
+    if (!notice || !notice.screenBound) { noticeScreenRef.current = null; return; }
+    const stamped = noticeScreenRef.current;
+    if (!stamped || stamped.id !== notice.id) { noticeScreenRef.current = { id: notice.id, screen: noticeScreen }; return; }
+    if (stamped.screen !== noticeScreen) setNotice(null);
+  }, [notice, noticeScreen]);
+
+  async function runPluginCommand(pluginId: string, command: { id: string; name: string; execute: (input?: unknown) => unknown | Promise<unknown> }, input?: unknown) {
     try {
       const result = await command.execute(input);
       showNotice(`${coreHost.getPluginContext(pluginId)?.manifest.name ?? pluginId} · ${commandResultMessage(command.name, result)}`);
       await reload();
+      actionSucceeded(`command:${pluginId}:${command.id}`);
     } catch (value) {
-      showError(value);
+      showError(value, `command:${pluginId}:${command.id}`);
     }
   }
 
@@ -2132,7 +2208,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         const fresh = await getObject(id);
         if (!fresh) throw first;
         try {
-          return { updated: await updateObject(id, patch, fresh.updated_at, "editor"), fresh };
+          // KEEP-REPLACED over_cap (NO-255): Rust keeps the version replaced
+          // here even when it is over the history size cap.
+          return { updated: await updateObject(id, patch, fresh.updated_at, "editor", true), fresh };
         } catch (value) {
           if (!isConflictError(value) || attempt >= 8) throw value;
         }
@@ -2140,10 +2218,49 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     }
   }
 
-  async function saveLeftNote(note: { id: string; title: string; content?: string; updatedAt: number | undefined }) {
+  /** Did a save that won a conflict replace someone else's change? `base` is the version the editor started from. */
+  function overwroteOtherWriter(fresh: PluginObject | undefined, base: { title: string; content: string }, patch: { title: string; content?: string }) {
+    if (!fresh) return false;
+    const changed = fresh.title !== base.title || fresh.content !== base.content;
+    return changed && (patch.title !== fresh.title || (patch.content !== undefined && patch.content !== fresh.content));
+  }
+
+  /**
+   * CCS/1 RULE:OVERWRITE-NOTICE (NO-242, NO-231 R2)
+   * RULE:typing wins over a simultaneous outside change (sync, plugin, AI), never silently | the replaced version is a history row (Rust KEEP-REPLACED) | a message stays until closed and offers "Show the other version", which opens Version history at that row
+   * RULE:no merge, no text inserted while typing
+   * WHY:a sync write landing within the 700 ms autosave delay vanished from the note with a 4 s notice at most
+   */
+  async function announceOverwrite(objectId: string, fresh: PluginObject, title: string) {
+    let entryId: number | null = null;
+    try {
+      // Newest first; the replaced version is the newest row with exactly its text (our own save is newer).
+      for (const meta of (await listHistory(objectId)).slice(0, 12)) {
+        const entry = await getHistoryEntry(objectId, meta.id);
+        if (!entry) continue;
+        const snap = JSON.parse(entry.patch) as { title?: string; content?: string };
+        if ((snap.title ?? "") === (fresh.title ?? "") && (snap.content ?? "") === (fresh.content ?? "")) { entryId = meta.id; break; }
+      }
+    } catch { /* the message still shows; the button opens the history list */ }
+    noticeIdRef.current += 1;
+    setOverwriteNotice({ key: noticeIdRef.current, objectId, title, entryId });
+  }
+
+  async function showOtherVersion(target: { objectId: string; entryId: number | null }) {
+    setOverwriteNotice(null);
+    if (selectedIdRef.current !== target.objectId) await openObject(target.objectId);
+    const object = await getObject(target.objectId).catch(() => null);
+    if (!object) return;
+    setHistoryEntry(target.entryId);
+    setHistoryFor(object);
+  }
+
+  async function saveLeftNote(note: { id: string; title: string; content?: string; updatedAt: number | undefined; base: { title: string; content: string } }) {
     const patch = { title: note.title, content: note.content };
     try {
-      const { updated } = await updateWinningConflicts(note.id, patch, note.updatedAt);
+      const { updated, fresh } = await updateWinningConflicts(note.id, patch, note.updatedAt);
+      actionSucceeded(`save:${note.id}`);
+      if (fresh && overwroteOtherWriter(fresh, note.base, patch)) void announceOverwrite(note.id, fresh, note.title);
       setObjects((current) => current.map((item) => item.id === updated.id ? updated : item));
       // allObjects too: links and backlinks read it, and a save can bring new
       // props from Rust (a renamed note's previousTitles, E22).
@@ -2152,7 +2269,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       // The editor has already moved on to the next note, so this text exists
       // nowhere else: keep it, and loadEditor puts it back when the note is opened.
       try { localStorage.setItem(UNSAVED_DRAFT_KEY + note.id, JSON.stringify({ title: note.title, content: note.content })); } catch { /* storage unavailable */ }
-      showError(value);
+      // Plain words, not the raw error (NO-259); the technical text goes to the log.
+      console.error("[notible] saving the note you left failed:", value);
+      showError(tCore("Notible couldn't save “{title}” just now. Your text is kept and comes back when you open it.", { title: note.title || tCore("Untitled note") }), `save:${note.id}`);
     }
   }
 
@@ -2165,7 +2284,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   function leaveBlankNote() {
     const note = untouchedBlankNote();
     newBlankNote.current = null;
-    if (note) void trashObject(note.id, note.updatedAt).then(() => refreshTrash()).catch(showError);
+    if (note) reportAction(`trash:${note.id}`, trashObject(note.id, note.updatedAt).then(() => refreshTrash()));
   }
 
   useEffect(() => {
@@ -2190,7 +2309,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     // words typed: switching clears the pending timer and resets `dirty`
     // below. Save them from a snapshot first.
     if (dirtyRef.current && selectedIdRef.current && selectedIdRef.current !== object.id) {
-      void saveLeftNote({ id: selectedIdRef.current, title: titleRef.current.trim(), content: editorDocumentForSave(), updatedAt: selectedUpdatedAtRef.current });
+      void saveLeftNote({ id: selectedIdRef.current, title: titleRef.current.trim(), content: editorDocumentForSave(), updatedAt: selectedUpdatedAtRef.current, base: lastPersistedRef.current });
     }
     if (selectedIdRef.current && selectedIdRef.current !== object.id) {
       if (!untouchedBlankNote()) {
@@ -2216,6 +2335,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     titleRef.current = titleValue;
     const bodyValue = textFromDocument(object.content);
     savedBodyVersion.current = bodyVersion.current;
+    setEditorLoadNonce((current) => current + 1);
     setBody(bodyValue);
     bodyRef.current = bodyValue;
     setDirty(false);
@@ -2249,7 +2369,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
 
   // Not a busy operation: it runs after every save anywhere, and disabling
   // unrelated buttons for it read as random flicker.
-  async function reload(nextQuery = query, options?: { keepEmpty?: boolean }) {
+  async function reload(nextQuery = query, options?: { keepEmpty?: boolean; reuseWorkspace?: boolean }) {
     const selectedIdAtStart = selectedIdRef.current;
     try {
       // Plugins can own object types that are never notes — a habit tracked
@@ -2266,8 +2386,13 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       // is empty, and a search asks Rust for its matches instead of pulling
       // every object's content over IPC on each keystroke.
       const needle = nextQuery.trim();
+      // CCS/1 RULE:SEARCH-RELOAD-FRESH Only a keystroke in the search box
+      // (`reuseWorkspace`) reuses the loaded workspace list. Every other
+      // reload reads it again: after a delete with search open, the old list
+      // kept the trashed items, so a parent's "Delete all" counted them,
+      // trashed them again and its Undo restored them (NO-217).
       const [allSource, nextTypes, found] = await Promise.all([
-        needle && allObjectsRef.current.length ? allObjectsRef.current : listObjects(5000),
+        needle && options?.reuseWorkspace && allObjectsRef.current.length ? allObjectsRef.current : listObjects(5000),
         coreDataApi.types.list(),
         needle ? searchObjectsText(needle) : null,
       ]);
@@ -2321,8 +2446,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
           if (current) loadEditor(current);
         }
       }
+      actionSucceeded("reload");
     } catch (value) {
-      showError(value);
+      showError(value, "reload");
     }
   }
 
@@ -2332,16 +2458,17 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       if (result.status === "failed") {
         const values = { name: result.name };
         if (result.reason === "too_large") {
-          showError(tCore('Markdown file "{name}" exceeds the 5 MB limit.', values));
+          showError(tCore('Markdown file "{name}" exceeds the 5 MB limit.', values), "open-markdown");
         } else if (result.reason === "invalid_utf8") {
-          showError(tCore('Markdown file "{name}" must be encoded as UTF-8.', values));
+          showError(tCore('Markdown file "{name}" must be encoded as UTF-8.', values), "open-markdown");
         } else {
-          showError(tCore('Could not open Markdown file "{name}".', values));
+          showError(tCore('Could not open Markdown file "{name}".', values), "open-markdown");
         }
         continue;
       }
       const { note } = result;
       triedFavouriteRef.current = true;
+      actionSucceeded("open-markdown");
       const token = result.reimport_token;
       if (token) {
         showNotice(
@@ -2352,8 +2479,11 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
             label: tCore("Import again"),
             run: () => {
               void invoke<PluginObject>("reimport_markdown_open", { token })
-                .then((imported) => acceptMarkdownOpen.current([{ status: "opened", note: imported, source: "no_notice", reimport_token: null }]))
-                .catch(() => showError(tCore("Could not import Markdown again.")));
+                .then(imported => {
+                  actionSucceeded("reimport-markdown");
+                  acceptMarkdownOpen.current([{ status: "opened", note: imported, source: "no_notice", reimport_token: null }]);
+                })
+                .catch(() => showError(tCore("Could not import Markdown again."), "reimport-markdown"));
             },
           },
         );
@@ -2413,12 +2543,13 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
 
   useEffect(() => {
     if (!searchOpen) return;
-    const timer = window.setTimeout(() => { void reload(query); }, 180);
+    const timer = window.setTimeout(() => { void reload(query, { reuseWorkspace: true }); }, 180);
     return () => window.clearTimeout(timer);
   }, [query, searchOpen]);
 
-  useEffect(() => {
-    if (searchOpen) requestAnimationFrame(() => sidebarSearchRef.current?.focus());
+  useLayoutEffect(() => {
+    // Let the first keystroke after Ctrl+K reach search even before the next frame.
+    if (searchOpen) sidebarSearchRef.current?.focus();
   }, [searchOpen]);
 
   function closeSearch() {
@@ -2550,9 +2681,10 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         // Marked as "being tried": cleared once the app has run with it for a few seconds.
         try { localStorage.setItem("notible-theme-pack-pending", id); } catch { /* fine */ }
         coreStyleSink.apply(THEME_PACK_STYLE_ID, [{ path: "theme", css }]);
+        actionSucceeded(`theme:${id}`);
         window.setTimeout(() => { try { localStorage.removeItem("notible-theme-pack-pending"); } catch { /* fine */ } }, 4000);
       } catch (value) {
-        if (!cancelled) { showError(value); selectThemePack(null); }
+        if (!cancelled) { showError(value, `theme:${id}`); selectThemePack(null); }
       }
     })();
     return () => { cancelled = true; };
@@ -2575,8 +2707,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         const { containerTypes: ct, objectTabTypes: tt } = containerSetsRef.current;
         announceObjectOpened(object, hasContainerSurface(object.type, ct, tt) ? "tab" : "editor");
       }
+        actionSucceeded(`open:${id}`);
     } catch (value) {
-      showError(value);
+      showError(value, `open:${id}`);
     } finally {
       setBusy(false);
     }
@@ -2589,15 +2722,15 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       if (searchOpen) closeSearch();
       setObjects((current) => [object, ...current.filter((item) => item.id !== object.id)]);
       setAllObjects((current) => [object, ...current.filter((item) => item.id !== object.id)]);
-      if (parentId) revealInSidebar([parentId]);
       focusTitleFor.current = object.id;
       loadEditor(object);
       newBlankNote.current = { id: object.id, version: draftVersion.current, updatedAt: object.updated_at };
       setSection("notes");
       setCreateMenuOpen(false);
       setRowCreateMenuFor(null);
+      actionSucceeded("create-note");
     } catch (value) {
-      showError(value);
+      showError(value, "create-note");
     } finally {
       setBusy(false);
     }
@@ -2615,14 +2748,23 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       loadEditor(updated);
       setSection("notes");
       showNotice(t("Imported “{title}”.", { title }));
+      actionSucceeded("import-markdown");
     } catch (value) {
-      showError(value);
+      showError(value, "import-markdown");
     } finally {
       setBusy(false);
     }
   }
 
-  function exportObjectAsMarkdown(object: PluginObject) {
+  /** The open note as typed: its draft document waits for a pause in typing (TYPING-BUDGET). */
+  function withLiveDraft(object: PluginObject): PluginObject {
+    return object.id === selectedIdRef.current && bodyVersion.current !== savedBodyVersion.current
+      ? { ...object, content: documentFromText(bodyRef.current) }
+      : object;
+  }
+
+  function exportObjectAsMarkdown(target: PluginObject) {
+    const object = withLiveDraft(target);
     const markdown = objectToMarkdown(object);
     const blob = new Blob([markdown], { type: "text/markdown" });
     const url = URL.createObjectURL(blob);
@@ -2639,7 +2781,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
    * exporting .md and feeding it to an outside converter. */
   function printObjectAsPdf(object: PluginObject) {
     const title = object.title || "Untitled";
-    const html = printableDocument(title, renderCoreMarkdown(textFromDocument(object.content)), printOptions);
+    const html = printableDocument(title, renderCoreMarkdown(textFromDocument(withLiveDraft(object).content)), printOptions);
     void printDocumentHtml(html, document, title || "Untitled");
     showNotice(t("Opening the print dialog for “{title}” — choose “Save as PDF”.", { title }));
   }
@@ -2668,8 +2810,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       });
       await reload();
       showNotice(t("Imported {count} objects.", { count }));
+      actionSucceeded("import-tree");
     } catch (value) {
-      showError(value);
+      showError(value, "import-tree");
     } finally {
       setBusy(false);
       importTargetRef.current = null;
@@ -2702,15 +2845,15 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       const object = await coreDataApi.objects.create({ type: kind, title, content: documentFromText(""), props, parentId });
       setObjects((current) => [object, ...current.filter((item) => item.id !== object.id)]);
       setAllObjects((current) => [object, ...current.filter((item) => item.id !== object.id)]);
-      if (parentId) revealInSidebar([parentId]);
       // No name typed yet: the title is selected, so typing names it (S3).
       if (!name) focusTitleFor.current = object.id;
       loadEditor(object);
       setSection("notes");
       setCreateMenuOpen(false);
       setRowCreateMenuFor(null);
+      actionSucceeded(`create:${kind}`);
     } catch (value) {
-      showError(value);
+      showError(value, `create:${kind}`);
     } finally {
       setBusy(false);
     }
@@ -2722,8 +2865,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     try {
       await command.execute({ objectId: object.id, objectType: object.type });
       await reload();
+      actionSucceeded(`object-command:${command.id}:${object.id}`);
     } catch (value) {
-      showError(value);
+      showError(value, `object-command:${command.id}:${object.id}`);
     } finally {
       setBusy(false);
     }
@@ -2755,7 +2899,6 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       }
       setObjects((current) => [object, ...current.filter((item) => item.id !== object.id)]);
       setAllObjects((current) => [object, ...current.filter((item) => item.id !== object.id)]);
-      if (parentId) revealInSidebar([parentId]);
       if (!name) focusTitleFor.current = object.id;
       loadEditor(object);
       setSection("notes");
@@ -2765,8 +2908,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       // plugin-declared container type). Reload types/objects so the tree and
       // `hasContainerSurface` see it without waiting for the next sync.
       window.dispatchEvent(new Event("notible:workspace-changed"));
+      actionSucceeded(`create:${_pluginId}:${command.id}`);
     } catch (value) {
-      showError(value);
+      showError(value, `create:${_pluginId}:${command.id}`);
     } finally {
       setBusy(false);
     }
@@ -2797,16 +2941,47 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       if (selectedIdRef.current === updated.id) setSelected(updated);
       setMovePickerOpen(false);
       // Show where it went (N8).
-      if (parentId) revealInSidebar([parentId]);
+      if (parentId && sidebarTreeModeRef.current === "auto") setReveal((current) => ({ ...current, ids: [...new Set([...current.ids, parentId])] }));
       if (undoFrom !== undefined) showNotice(t("Move undone."));
       else showNotice(parentId ? t("Moved.") : t("Moved to top level."),
         { label: t("Undo"), run: () => void moveObjectTo(objectId, previousParent, parentId) });
+      actionSucceeded(`move:${objectId}`);
     } catch (value) {
-      showError(value);
+      showError(value, `move:${objectId}`);
     } finally {
       setBusy(false);
     }
   }
+
+  /** CCS/1 WHY: TYPING-BUDGET (NO-247). The open note's draft document feeds
+   * the word count, the sidebar and search. Rebuilding it, and re-rendering
+   * every object row, on each key cost a long note ~10 ms a key, so it follows
+   * typing after a short pause instead. Saving reads bodyRef, never this. */
+  const draftContentTimer = useRef<number | undefined>(undefined);
+  /** Plain typing: the editor's DOM already shows bodyRef, and the editor gets
+   * bodyRef as its value, so the body state (autosave, slash menu) follows
+   * after a pause instead of re-rendering the app on every key. Each React
+   * commit also walks the whole focused editor to save its selection. */
+  const bodyStateTimer = useRef<number | undefined>(undefined);
+  function scheduleBodyState() {
+    window.clearTimeout(bodyStateTimer.current);
+    bodyStateTimer.current = window.setTimeout(() => setBody(bodyRef.current), 150);
+  }
+  useEffect(() => () => window.clearTimeout(bodyStateTimer.current), []);
+  function applyDraftContent(id: string | null) {
+    if (!id || selectedIdRef.current !== id) return;
+    const draftContent = documentFromText(bodyRef.current);
+    setSelected((current) => current?.id === id ? { ...current, content: draftContent } : current);
+    setObjects((current) => current.map((item) => item.id === id ? { ...item, content: draftContent } : item));
+  }
+  /** Plain typing waits for a pause; any other change (paste, a command) is applied now. */
+  function scheduleDraftContent(typing: boolean) {
+    window.clearTimeout(draftContentTimer.current);
+    const id = selectedIdRef.current;
+    if (!typing) { applyDraftContent(id); return; }
+    draftContentTimer.current = window.setTimeout(() => applyDraftContent(id), 250);
+  }
+  useEffect(() => () => window.clearTimeout(draftContentTimer.current), []);
 
   function editorDocumentForSave() {
     // A title edit must preserve the stored document bytes, including any
@@ -2837,15 +3012,42 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       // falls back to "Untitled note" for display, and the title field shows a
       // placeholder instead of a literal string the user has to delete.
       const patch: { title: string; content?: string } = { title: titleRef.current.trim(), content: editorDocumentForSave() };
+      // CCS/1 RULE: NET-ZERO-SAVE (NO-247). An edit that undid itself (Enter then
+      // Backspace, "/" then Escape) writes nothing: no new updated_at, no history row.
+      if ((patch.content === undefined || patch.content === lastPersistedRef.current.content) && patch.title === lastPersistedRef.current.title) {
+        if (selectedIdRef.current === selectedIdAtStart) {
+          savedBodyVersion.current = bodyVersionAtStart;
+          if (draftVersion.current === versionAtStart) setDirty(false);
+        }
+        return;
+      }
 
       // Saves are serialized (savingRef), so a conflict means another writer.
-      // Typing wins; theirs is already in history (sync and plugin writes record it).
+      // Typing wins; Rust keeps the version it replaces as a history row
+      // (KEEP-REPLACED), and announceOverwrite says so (OVERWRITE-NOTICE).
       const { updated, fresh } = await updateWinningConflicts(id, patch, selectedUpdatedAtRef.current);
-      const changedElsewhere = fresh ? fresh.title !== lastPersistedRef.current.title || fresh.content !== lastPersistedRef.current.content : false;
+      actionSucceeded(`save:${id}`);
+      const overwrote = overwroteOtherWriter(fresh, lastPersistedRef.current, patch);
+      // A title-only save leaves the other writer's body on disk: the editor takes it
+      // instead of overwriting it with its stale copy on the next keystroke.
+      const theirBodyKept = Boolean(fresh) && patch.content === undefined && updated.content !== lastPersistedRef.current.content;
       if (selectedIdRef.current === selectedIdAtStart) {
-        lastPersistedRef.current = { title: updated.title, content: updated.content };
-        selectedUpdatedAtRef.current = updated.updated_at;
-        if (patch.content !== undefined) savedBodyVersion.current = bodyVersionAtStart;
+        if (theirBodyKept && bodyVersion.current !== bodyVersionAtStart) {
+          // The body was typed into during this save: keep the old base, so the
+          // next save conflicts and says so instead of replacing theirs silently.
+          lastPersistedRef.current = { title: updated.title, content: lastPersistedRef.current.content };
+        } else {
+          lastPersistedRef.current = { title: updated.title, content: updated.content };
+          selectedUpdatedAtRef.current = updated.updated_at;
+          if (patch.content !== undefined) savedBodyVersion.current = bodyVersionAtStart;
+          if (theirBodyKept) {
+            const bodyValue = textFromDocument(updated.content);
+            savedBodyVersion.current = bodyVersion.current;
+            setEditorLoadNonce((current) => current + 1);
+            setBody(bodyValue);
+            bodyRef.current = bodyValue;
+          }
+        }
       }
       setObjects((current) => current.map((item) => item.id === updated.id ? updated : item));
       // allObjects too: links and backlinks read it, and a save can bring new
@@ -2856,18 +3058,21 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         // would discard the browser selection and make the caret disappear.
         setSelected(updated);
         setDirty(false);
-        setNotice(null);
       } else {
         setSelected((current) => current?.id === updated.id ? updated : current);
       }
-      // After the reset above, which would otherwise wipe it straight away.
-      if (changedElsewhere) showNotice(t("This note was also changed elsewhere. The other version is in Version history."));
+      if (overwrote && fresh) void announceOverwrite(id, fresh, updated.title);
     } catch (value) {
+      // CCS/1 RULE: SAVE-FAILED-ONE-LINE (NO-259). The line under the title
+      // ("Not saved yet… Try again") is the only message: no toast with the raw
+      // error ("database is locked"). The technical text goes to the log. A note
+      // left meanwhile is still dirty, so saveLeftNote retried it and speaks for it.
       lastSaveFailedRef.current = true;
-      showError(value);
+      console.error("[notible] note save failed:", value);
     } finally {
       savingRef.current = false;
       setSaving(false);
+      setSaveFailed(lastSaveFailedRef.current && selectedIdRef.current === id);
       if (pendingSaveRef.current) {
         pendingSaveRef.current = false;
         void saveNote();
@@ -2932,7 +3137,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     if (!selected || !dirty) return;
     const timer = window.setTimeout(() => { void saveNote(); }, 700);
     return () => window.clearTimeout(timer);
-  }, [body, dirty, selected?.id, title]);
+  }, [body, bodyTick, dirty, selected?.id, title]);
+  // The failed-save line belongs to the note it failed on; the header's ⋯ closes with it.
+  useEffect(() => { setSaveFailed(false); setNoteMenuOpen(false); setBacklinksOpen(false); }, [selected?.id]);
 
   function descendantIdsOf(id: string): string[] {
     const ids: string[] = [];
@@ -2940,7 +3147,10 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     const stack = [id];
     while (stack.length > 0) {
       const current = stack.pop() as string;
-      for (const candidate of objects) {
+      // CCS/1 RULE:DESCENDANTS-FROM-WORKSPACE The whole workspace, not `objects`
+      // (the search result): with search open, a container's children don't
+      // match, so the delete count read 0 and "Delete all" left them behind (NO-216).
+      for (const candidate of allObjects) {
         if (objectParentId(candidate) === current && !seen.has(candidate.id)) {
           seen.add(candidate.id);
           ids.push(candidate.id);
@@ -2976,8 +3186,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       const { updated } = await updateWinningConflicts(id, { title: next }, current.updated_at);
       setObjects((list) => list.map((item) => item.id === updated.id ? updated : item));
       setAllObjects((list) => list.map((item) => item.id === updated.id ? updated : item));
+      actionSucceeded(`rename:${id}`);
     } catch (value) {
-      showError(value);
+      showError(value, `rename:${id}`);
     }
   }
 
@@ -2989,11 +3200,24 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       await reload(query, { keepEmpty: true });
       await openObject(copy.id);
       showNotice(t("Duplicated."));
+      actionSucceeded(`duplicate:${object.id}`);
     } catch (value) {
-      showError(value);
+      showError(value, `duplicate:${object.id}`);
     } finally {
       setBusy(false);
     }
+  }
+
+  const polishTrash = currentLocaleTag().startsWith("pl");
+  const moveLabel = polishTrash ? "Przenieś do kosza" : "Move to Trash";
+  function moveTotal(id: string) {
+    const total = units(descendantIdsOf(id).length + 1, polishTrash);
+    return polishTrash ? "Przenieś " + total + " do kosza" : "Move " + total + " to Trash";
+  }
+  function movePreview(object: PluginObject) {
+    const ids = descendantIdsOf(object.id);
+    return <><p>{objectTypeLabel(object)} {polishTrash ? "„" : "“"}{object.title || t("Untitled note")}” + {units(ids.length, polishTrash)}</p>
+      {!!ids.length && <div className="core-trash-contents">{ids.map(id => allObjects.find(row => row.id === id)?.title || t("Untitled note")).join(", ")}</div>}</>;
   }
 
   async function deleteTreeRow(id: string) {
@@ -3002,12 +3226,13 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     const wasOpen = !!selectedIdRef.current && ids.includes(selectedIdRef.current);
     setBusy(true);
     try {
-      for (const targetId of ids) await trashObject(targetId);
+      await moveToTrash(ids);
       if (wasOpen) {
         setSelected(null);
         setSelectedId(null);
         selectedIdRef.current = null;
         setTitle("");
+        bodyRef.current = "";
         setBody("");
       }
       setDeleteConfirm(null);
@@ -3015,8 +3240,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       await reload(query, { keepEmpty: true });
       if (wasOpen) await returnAfterDelete(ids, openParentId);
       showNotice(t("{count} items moved to the trash.", { count: ids.length }), { label: t("Undo"), run: () => void undoDelete(ids, wasOpen ? id : null) });
+      actionSucceeded(`trash:${id}`);
     } catch (value) {
-      showError(value);
+      showError(value, `trash:${id}`);
     } finally {
       setBusy(false);
     }
@@ -3028,17 +3254,19 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     const openParentId = objectParentId(selected);
     setBusy(true);
     try {
-      await trashObject(deletedId);
+      await moveToTrash([deletedId]);
       setSelected(null);
       setSelectedId(null);
       selectedIdRef.current = null;
       setTitle("");
+      bodyRef.current = "";
       setBody("");
       await reload(query, { keepEmpty: true });
       await returnAfterDelete([deletedId], openParentId);
       showNotice(t("{count} items moved to the trash.", { count: 1 }), { label: t("Undo"), run: () => void undoDelete([deletedId], deletedId) });
+      actionSucceeded(`trash:${deletedId}`);
     } catch (value) {
-      showError(value);
+      showError(value, `trash:${deletedId}`);
     } finally {
       setBusy(false);
     }
@@ -3053,23 +3281,14 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       await reload();
       await refreshTrash();
       if (reopenId) await openObject(reopenId);
+      actionSucceeded(`restore:${ids[0]}`);
     } catch (value) {
-      showError(value);
+      showError(value, `restore:${ids[0]}`);
     } finally {
       setBusy(false);
     }
   }
 
-  /** A trashed item and the trashed items inside it (a deleted folder's notes). */
-  function trashTreeIds(id: string): string[] {
-    const ids = [id];
-    for (let index = 0; index < ids.length; index += 1) {
-      for (const candidate of trashObjects) if (objectParentId(candidate) === ids[index] && !ids.includes(candidate.id)) ids.push(candidate.id);
-    }
-    return ids;
-  }
-
-  /** Delete forever: the item and anything of it still in the trash. */
   /** MCP-CLEANUP (Hive #13): `_protected` is app-owned; MCP cannot change `_` properties. */
   function isCleanupProtected(object: PluginObject) {
     try { return "_protected" in (JSON.parse(object.props || "{}") ?? {}) && JSON.parse(object.props)._protected !== false; } catch { return true; }
@@ -3084,40 +3303,6 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     await updateObject(current.id, { props: JSON.stringify(props) });
     await reload();
     showNotice(props._protected ? t("Protected from AI.") : t("No longer protected from AI."));
-  }
-
-  async function deleteForever(ids: string[]) {
-    setBusy(true);
-    try {
-      // MCP-CLEANUP (Hive #13): an AI cleanup can be undone for 24 hours, so its notes stay (Rust refuses them too).
-      const held = new Set(await listHeldIds().catch(() => [] as string[]));
-      const deletable = ids.filter((id) => !held.has(id));
-      for (const id of deletable) await deleteObjectForever(id);
-      await refreshTrash();
-      setPurgeConfirm(null);
-      showNotice(deletable.length < ids.length
-        ? t("{count} items deleted for good. {held} from an AI cleanup stay until its 24-hour undo ends.", { count: deletable.length, held: ids.length - deletable.length })
-        : t("{count} items deleted for good.", { count: ids.length }));
-    } catch (value) {
-      showError(value);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function restoreFromTrash(id: string) {
-    setBusy(true);
-    try {
-      const restored = await restoreObject(id);
-      if (!restored) throw new Error("Object not found in Trash");
-      await reload();
-      await refreshTrash();
-      showNotice(t("Restored."));
-    } catch (value) {
-      showError(value);
-    } finally {
-      setBusy(false);
-    }
   }
 
   /** "All notes" in the breadcrumb: the top of the tree, nothing open. */
@@ -3158,8 +3343,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       setBackups(list);
       setBackupsDir(dir);
       setBackupRetentionState(retention);
+      actionSucceeded("list-backups");
     } catch (value) {
-      showError(value);
+      showError(value, "list-backups");
     }
   }
 
@@ -3168,8 +3354,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     setBackupRetentionState(next);
     try {
       await setBackupRetention(next);
+      actionSucceeded("backup-retention");
     } catch (value) {
-      showError(value);
+      showError(value, "backup-retention");
     }
   }
 
@@ -3186,8 +3373,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       const result = await sweepOrphanMedia(remove);
       setMediaSweep({ files: result.files, bytes: result.bytes });
       if (remove) showNotice(result.files === 0 ? t("No unused images to remove.") : t("Removed {count} unused images.", { count: result.files }));
+      actionSucceeded(`media-sweep:${remove}`);
     } catch (value) {
-      showError(value);
+      showError(value, `media-sweep:${remove}`);
     } finally {
       setBusy(false);
     }
@@ -3199,8 +3387,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       const path = await backupDatabase();
       showNotice(t("Backup created: {path}", { path }));
       await refreshBackups();
+      actionSucceeded("backup");
     } catch (value) {
-      showError(value);
+      showError(value, "backup");
     } finally {
       setBusy(false);
     }
@@ -3210,11 +3399,12 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     setBusy(true);
     try {
       await restoreDatabase(backup.path);
+      actionSucceeded("restore-backup");
       // The live connection was swapped out from under every already-loaded
       // object; reload rather than trying to reconcile in-memory state.
       window.location.reload();
     } catch (value) {
-      showError(value);
+      showError(value, "restore-backup");
       setBusy(false);
     }
   }
@@ -3224,8 +3414,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     try {
       await deleteBackup(backup.path);
       await refreshBackups();
+      actionSucceeded(`delete-backup:${backup.path}`);
     } catch (value) {
-      showError(value);
+      showError(value, `delete-backup:${backup.path}`);
     } finally {
       setBusy(false);
     }
@@ -3243,8 +3434,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       if (!parent) return;
       const created = await scaffoldPlugin(parent, `local.plugin-${Date.now().toString(36)}`);
       showNotice(t("Starter plugin written to {path}. Add it with “Add plugin folder”.", { path: created }));
+      actionSucceeded("plugin-folder");
     } catch (value) {
-      showError(value);
+      showError(value, "plugin-folder");
     } finally {
       setPluginBusy(false);
     }
@@ -3258,8 +3450,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       if (!parent) return;
       const created = await exportPluginDevkit(parent);
       showNotice(t("Developer pack written to {path}. Start with START.md.", { path: created }));
+      actionSucceeded("devkit");
     } catch (value) {
-      showError(value);
+      showError(value, "devkit");
     } finally {
       setPluginBusy(false);
     }
@@ -3278,8 +3471,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       // grant around is exactly the "20 stale zip links" clutter in Files &
       // links, so drop it the moment install succeeds.
       void revokeGrantedFolder(archive).catch(() => {});
+      actionSucceeded("install-package");
     } catch (value) {
-      showError(value);
+      showError(value, "install-package");
     } finally {
       setPluginBusy(false);
     }
@@ -3339,8 +3533,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       await setPluginRegistryState(artifact.manifest.id, artifact.manifest.version, "active");
       await refreshPlugins();
       showNotice(t("{name} reloaded.", { name: artifact.manifest.name }));
+      actionSucceeded(`reload-plugin:${entry.plugin_id}`);
     } catch (value) {
-      showError(value);
+      showError(value, `reload-plugin:${entry.plugin_id}`);
     } finally {
       setPluginBusy(false);
     }
@@ -3352,8 +3547,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       const root = await pickPluginFolder();
       if (!root) return;
       await installFromRoot(root, "local-file");
+      actionSucceeded("install-folder");
     } catch (value) {
-      showError(value);
+      showError(value, "install-folder");
     } finally {
       setPluginBusy(false);
     }
@@ -3472,22 +3668,62 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       }
       await setPluginRegistryState(entry.plugin_id, entry.version, state);
       await refreshPlugins();
+      actionSucceeded(`plugin-state:${entry.plugin_id}:${state}`);
     } catch (value) {
-      showError(value);
+      showError(value, `plugin-state:${entry.plugin_id}:${state}`);
     } finally {
       setPluginBusy(false);
     }
   }
 
+  function isBuiltinPlugin(pluginId: string) {
+    return Boolean(builtinCatalog?.some((entry) => entry.id === pluginId));
+  }
+  /** A running plugin's name, translated for built-ins. */
+  function pluginDisplayName(pluginId: string) {
+    const builtin = builtinCatalog?.find((entry) => entry.id === pluginId);
+    if (builtin) return t(builtin.name);
+    const entry = pluginEntries.find((item) => item.plugin_id === pluginId);
+    return entry ? pluginEntryName(entry) : pluginId;
+  }
+  /** Open a search hit: its section (and plugin), then show the setting itself. */
+  function openSettingsRow(row: SettingsSearchRow) {
+    if (row.pluginId && row.section === "plugins") {
+      navigateToSettingsSection("plugins", "all");
+      requestPluginSelection(row.pluginId);
+    } else {
+      navigateToSettingsSection(row.section as CoreSettingsSection, row.tab);
+    }
+    if (!row.key.startsWith("section:")) window.setTimeout(() => revealSetting(row), 300);
+  }
+  /** Scroll to a setting and mark it for a moment; unfold it if it is folded. */
+  function revealSetting(row: SettingsSearchRow) {
+    const scope = document.querySelector(".core-settings-shell");
+    if (!scope) return;
+    let target: HTMLElement | null = row.anchor ? document.getElementById(row.anchor) : null;
+    if (!target) target = [...scope.querySelectorAll<HTMLElement>("label, strong, h3, summary, legend")].find((element) => element.textContent?.trim().replace(/\s*\(.*\)$/u, "") === row.label) ?? null;
+    if (!target) return;
+    const fold = target.closest("details");
+    if (fold && !fold.open) fold.open = true;
+    const box = target.closest<HTMLElement>(".core-setting-row, .core-settings-action, .core-settings-group-heading, .core-collection, details, .core-plugin-settings-block, .core-settings-section-heading") ?? target;
+    box.scrollIntoView({ block: "center", behavior: "smooth" });
+    box.classList.add("is-found");
+    window.setTimeout(() => box.classList.remove("is-found"), 1800);
+  }
+  /** The name a person knows a plugin by, translated where Core has it. */
+  function pluginEntryName(entry: typeof pluginEntries[number]) {
+    try { const name = (JSON.parse(entry.manifest) as { name?: unknown }).name; return typeof name === "string" && name ? t(name) : entry.plugin_id; } catch { return entry.plugin_id; }
+  }
   async function uninstallPlugin(entry: typeof pluginEntries[number]) {
     setPluginBusy(true);
     try {
       await corePluginManager.uninstall(entry.plugin_id, entry.version);
       await removePluginRegistry(entry.plugin_id, entry.version);
       await refreshPlugins();
-      showNotice(t("{id} removed from Core registry.", { id: entry.plugin_id }));
+      showNotice(t("{name} was removed.", { name: pluginEntryName(entry) }));
+      actionSucceeded(`uninstall:${entry.plugin_id}`);
     } catch (value) {
-      showError(value);
+      showError(value, `uninstall:${entry.plugin_id}`);
     } finally {
       setPluginBusy(false);
     }
@@ -3529,8 +3765,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         const props = (() => { try { return JSON.parse(candidate.props || "{}") as Record<string, unknown>; } catch { return {}; } })();
         await coreDataApi.objects.update(candidate.id, { props: JSON.stringify({ ...props, _order: order }) }, candidate.updated_at);
       }
+      actionSucceeded("reorder");
     } catch (value) {
-      showError(value);
+      showError(value, "reorder");
       await reload();
     }
   }
@@ -3554,7 +3791,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     const Named = PLUGIN_TYPE_ICONS[named];
     return Named ? <Named size={14} /> : <Puzzle size={14} />;
   };
-  const navIconFor = (navIcon: string | undefined) => navIcon === "network" ? <Network size={15} /> : navIcon === "check-square" ? <CheckSquare size={15} /> : navIcon === "file-text" ? <FileText size={15} /> : <Puzzle size={15} />;
+  const navIconFor = (navIcon: string | undefined) => navIcon === "network" ? <Network size={15} /> : navIcon === "check-square" ? <CheckSquare size={15} /> : navIcon === "file-text" ? <FileText size={15} /> : navIcon === "book" ? <BookOpen size={15} /> : navIcon === "bar-chart" ? <ChartColumn size={15} /> : navIcon === "braces" ? <Braces size={15} /> : <Puzzle size={15} />;
   // The sidebar + never guesses a parent silently: the create menu shows the destination.
   const createTarget = selected && section === "notes"
     ? (containerTypes.has(selected.type) ? selected : objects.find((object) => object.id === objectParentId(selected)) ?? null)
@@ -3572,9 +3809,23 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     if (canMoveInside && (!siblings || position >= 0.25)) return "inside";
     return siblings ? "before" : null;
   }
-  const settingsMatches = matchSettings(query);
+  const settingsRows = useMemo(() => {
+    const plugins = snapshots.filter((snapshot) => snapshot.settings.length > 0).map((snapshot) => {
+      const sync = SYNC_PLUGIN_IDS.includes(snapshot.pluginId);
+      return {
+        pluginId: snapshot.pluginId, name: pluginDisplayName(snapshot.pluginId),
+        section: sync ? "sync" : "plugins", sectionLabel: t(sync ? "Sync" : "Plugins"),
+        settings: snapshot.settings, translate: isBuiltinPlugin(snapshot.pluginId) ? t : (text: string) => text,
+      };
+    });
+    return [...buildCoreRows(settingsIndex as GeneratedSettingsRow[], t, (id) => SETTINGS_SECTION_NAMES[id as CoreSettingsSection] ?? id), ...buildPluginRows(plugins)];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [t, snapshots, pluginEntries, builtinCatalog]);
+  const settingsMatches = searchSettings(settingsRows, query, 6);
+  const settingsHits = searchSettings(settingsRows, settingsQuery);
+  const syncSnapshots = snapshots.filter((snapshot) => SYNC_PLUGIN_IDS.includes(snapshot.pluginId) && snapshot.settings.length > 0);
   // Plain call, not a hook: tens of sections, and it sits below early returns.
-  const helpMatches = searchOpen ? searchHelp(HELP_SECTIONS, query) : [];
+  const helpMatches = searchOpen ? searchHelp(helpFor(language).sections, query) : [];
   const noteTree = <div className="core-object-list">{treeRows.length === 0 && filtersActive ? <div className="core-empty">{t("Nothing matches this search.")}</div> : treeRows.length === 0 ? <div className="core-empty">{t("No notes yet.")}<br /><button type="button" className="core-inline-action" onClick={() => void addNote()}><Plus size={14} /> {t("Create the first note")}</button></div> : treeRows.map(({ object, depth }) => {
     const hasChildren = allObjects.some((candidate) => objectParentId(candidate) === object.id);
     const container = containerTypes.has(object.type);
@@ -3582,7 +3833,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       className={`core-object-tree-row${dragOverRowId === object.id ? (dragMode === "inside" ? " is-drag-into" : " is-drag-over") : ""}`}
       key={object.id}
       style={{ paddingLeft: depth * 14 }}
-      onContextMenu={(event) => { event.preventDefault(); setDeleteConfirm(null); setRowCreateMenuFor({ id: object.id, x: event.clientX, y: event.clientY }); }}
+      onContextMenu={(event) => { event.preventDefault(); event.currentTarget.querySelector<HTMLButtonElement>(".core-object-row")?.focus(); setDeleteConfirm(null); setRowCreateMenuFor({ id: object.id, x: event.clientX, y: event.clientY }); }}
       draggable
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = "move";
@@ -3616,14 +3867,14 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       }}
       onDragEnd={() => { setDraggedRowId(null); setDragOverRowId(null); }}
     >
-      <button type="button" className={`core-tree-toggle ${container || hasChildren ? "is-visible" : ""}`} aria-label={container ? `${expandedIds.has(object.id) ? "Collapse" : "Expand"} ${object.title}` : ""} onClick={() => { if (hasChildren) setExpandedIds((current) => { const next = new Set(current); if (next.has(object.id)) next.delete(object.id); else next.add(object.id); return next; }); }} disabled={!hasChildren}>{hasChildren ? <ChevronRight size={14} className={expandedIds.has(object.id) ? "is-expanded" : ""} /> : null}</button>
+      <button type="button" className={`core-tree-toggle ${container || hasChildren ? "is-visible" : ""}`} aria-label={container ? `${expandedIds.has(object.id) ? "Collapse" : "Expand"} ${object.title}` : ""} onClick={() => { if (hasChildren) toggleSidebarGroup(object.id); }} disabled={!hasChildren}>{hasChildren ? <ChevronRight size={14} className={expandedIds.has(object.id) ? "is-expanded" : ""} /> : null}</button>
       {renamingId === object.id
         ? <input className="core-object-row-rename" autoFocus defaultValue={object.title} aria-label={t("Rename")} onFocus={(event) => event.currentTarget.select()} onBlur={(event) => void renameObject(object.id, event.currentTarget.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } else if (event.key === "Escape") { event.preventDefault(); setRenamingId(null); } }} />
         : <button type="button" className={`core-object-row ${selectedId === object.id ? "is-selected" : selectedPath.some((ancestor) => ancestor.id === object.id) ? "is-ancestor" : ""}`} aria-current={selectedId === object.id ? "true" : undefined} onClick={() => void openObject(object.id)} onDoubleClick={() => setRenamingId(object.id)} onKeyDown={(event) => { if (event.key === "F2") { event.preventDefault(); setRenamingId(object.id); } }}><span className="core-object-row-icon">{iconForObjectType(object.type)}</span><strong title={object.title || undefined}>{object.title || t("Untitled note")}</strong>{favouriteId === object.id && <Star size={12} className="core-object-row-favourite" aria-label={t("Opens on start")} />}</button>}
       {rowCreateMenuFor?.id === object.id && <div className="core-create-menu core-row-context-menu" role="menu" ref={rowCreateMenuRef} style={{ position: "fixed", left: rowCreateMenuFor.x, top: rowCreateMenuFor.y }}>
         {!deleteConfirm && <>
           {objectMenuCommands.filter((entry) => objectMenuMatches(entry, object.type)).map(({ pluginId, command, label }) => <button type="button" key={`row-action:${object.id}:${pluginId}:${command.id}`} onClick={() => { void runObjectMenuCommand(command, object); setRowCreateMenuFor(null); }}><Puzzle size={15} /> {label}</button>)}
-          <button type="button" onClick={() => { setRowCreateMenuFor(null); setRenamingId(object.id); }}><Pencil size={15} /> {t("Rename")}<kbd className="core-menu-hint">F2</kbd></button>
+          <button type="button" onClick={() => { setRowCreateMenuFor(null); setRenamingId(object.id); }}><Pencil size={15} /> {t("Rename")}<kbd className="core-menu-hint">{t("F2")}</kbd></button>
           <button type="button" onClick={() => { setRowCreateMenuFor(null); void openObject(object.id).then(() => setMovePickerOpen(true)); }}><FolderPlus size={15} /> {t("Move to…")}</button>
           {/* Creating comes after the row's own actions, folded (audit V-SCREENS-08):
               seven "New …" items first read as things done to this row. */}
@@ -3637,30 +3888,32 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
           {/* Rare actions under one entry (N6): the menu was a wall of exports. */}
           <button type="button" aria-expanded={rowExportOpen} onClick={() => setRowExportOpen((current) => !current)}><Download size={15} /> {t("Export and print")}<ChevronRight size={13} className={`core-menu-chevron${rowExportOpen ? " is-expanded" : ""}`} /></button>
           {rowExportOpen && <div className="core-menu-group">
-            <button type="button" onClick={() => { exportObjectAsMarkdown(object); setRowCreateMenuFor(null); }}>{t("Download as Markdown (.md)")}</button>
-            <button type="button" onClick={() => { exportObjectTreeAsJson(object); setRowCreateMenuFor(null); }}>{t("Export JSON (with children)")}</button>
-            {container && <button type="button" onClick={() => { importTargetRef.current = object.id; setRowCreateMenuFor(null); importJsonRef.current?.click(); }}>{t("Import here…")}</button>}
-            <button type="button" onClick={() => { printObjectAsPdf(object); setRowCreateMenuFor(null); }}>{t("Print / Save as PDF")}</button>
+            <button type="button" onClick={() => { exportObjectAsMarkdown(object); setRowCreateMenuFor(null); }}><Download size={15} /> {t("Download as Markdown (.md)")}</button>
+            <button type="button" onClick={() => { exportObjectTreeAsJson(object); setRowCreateMenuFor(null); }}><Braces size={15} /> {t("Export JSON (with children)")}</button>
+            {container && <button type="button" onClick={() => { importTargetRef.current = object.id; setRowCreateMenuFor(null); importJsonRef.current?.click(); }}><Upload size={15} /> {t("Import here…")}</button>}
+            <button type="button" onClick={() => { printObjectAsPdf(object); setRowCreateMenuFor(null); }}><Printer size={15} /> {t("Print / Save as PDF")}</button>
           </div>}
-          {syncConflicts.some(d=>d.copyId===object.id || d.originalId===object.id) && <button type="button" onClick={()=>{setRowCreateMenuFor(null);void openSyncConflictsRef.current(conflictCopyFor(object.id)).catch(showError);}}>{t("Resolve conflict")}</button>}
-          {!container && !syncConflicts.some(d=>d.copyId===object.id || d.originalId===object.id) && <button type="button" onClick={()=>{setRowCreateMenuFor(null);void openSyncConflictsRef.current(object.id).catch(showError);}}>{t("Compare with…")}</button>}
+          {syncConflicts.some(d=>d.copyId===object.id || d.originalId===object.id) && <button type="button" onClick={()=>{setRowCreateMenuFor(null);reportAction("compare", openSyncConflictsRef.current(conflictCopyFor(object.id)));}}><GitCompareArrows size={15} /> {t("Resolve conflict")}</button>}
+          {!container && !syncConflicts.some(d=>d.copyId===object.id || d.originalId===object.id) && <button type="button" onClick={()=>{setRowCreateMenuFor(null);reportAction("compare", openSyncConflictsRef.current(object.id));}}><GitCompareArrows size={15} /> {t("Compare with…")}</button>}
           <button type="button" onClick={() => { setRowCreateMenuFor(null); void openObject(object.id).then(() => setHistoryFor(object)); }}><History size={15} /> {t("Version history")}</button>
           <button type="button" onClick={() => { setFavouriteId((current) => current === object.id ? null : object.id); setRowCreateMenuFor(null); }}><Star size={15} /> {favouriteId === object.id ? t("Don't open on start") : t("Open on start")}</button>
-          {object.type === "note" && <button type="button" onClick={() => { setRowCreateMenuFor(null); void toggleCleanupProtection(object).catch(showError); }}><Shield size={15} /> {isCleanupProtected(object) ? t("Stop protecting from AI") : t("Protect from AI")}</button>}
-          <button type="button" className="core-menu-item-danger" onClick={() => setDeleteConfirm({ id: object.id, step: 1 })}><Trash2 size={15} /> {t("Delete")}</button>
+          {object.type === "note" && <button type="button" onClick={() => { setRowCreateMenuFor(null); reportAction(`protection:${object.id}`, toggleCleanupProtection(object)); }}><Shield size={15} /> {isCleanupProtected(object) ? t("Stop protecting from AI") : t("Protect from AI")}</button>}
+          {/* SETTINGS-LOOK-B (NO-297): danger goes last, after a separator, in every menu. */}
+          <hr className="core-actions-menu-separator" aria-hidden="true" />
+          <button type="button" className="core-menu-item-danger" onClick={() => setDeleteConfirm({ id: object.id, step: 1 })}><Trash2 size={15} /> {moveLabel}</button>
         </>}
         {deleteConfirm?.id === object.id && <>
           {deleteConfirm.step === 1 && !container && <>
-            <p>{t("Move {name} to the trash?", { name: `"${object.title || t("Untitled note")}"` })} {t("You can restore it from Settings → Recovery.")}</p>
-            <div className="core-row-delete-actions"><button type="button" onClick={() => setDeleteConfirm(null)}>{t("Cancel")}</button><button type="button" className="core-button-danger" onClick={() => void deleteTreeRow(object.id)} disabled={busy}>{t("Delete")}</button></div>
+            <p>{t("Move {name} to the trash?", { name: `"${object.title || t("Untitled note")}"` })} {t("You can restore it from Settings → Backups and recovery.")}</p>
+            <div className="core-row-delete-actions"><button type="button" onClick={() => setDeleteConfirm(null)}>{t("Cancel")}</button><button type="button" className="core-button-danger" onClick={() => void deleteTreeRow(object.id)} disabled={busy}>{moveLabel}</button></div>
           </>}
           {deleteConfirm.step === 1 && container && <>
-            <p>{t("{name} contains {count} items.", { name: `"${object.title || t("Untitled note")}"`, count: descendantIdsOf(object.id).length })} {t("Everything inside goes to the trash with it.")}</p>
+            {movePreview(object)}<p>{t("Everything inside goes to the trash with it.")}</p>
             <div className="core-row-delete-actions"><button type="button" onClick={() => setDeleteConfirm(null)}>{t("Cancel")}</button><button type="button" className="core-button-danger" onClick={() => setDeleteConfirm({ id: object.id, step: 2 })}>{t("Continue")}</button></div>
           </>}
           {deleteConfirm.step === 2 && <>
-            <p>{t("{count} items will move to the trash, including {name}.", { count: descendantIdsOf(object.id).length + 1, name: `"${object.title || t("Untitled note")}"` })} {t("You can restore them from Settings → Recovery.")}</p>
-            <div className="core-row-delete-actions"><button type="button" onClick={() => setDeleteConfirm(null)}>{t("Cancel")}</button><button type="button" className="core-button-danger" onClick={() => void deleteTreeRow(object.id)} disabled={busy}>{t("Delete all")}</button></div>
+            {movePreview(object)}<p>{t("You can restore them from Settings → Backups and recovery.")}</p>
+            <div className="core-row-delete-actions"><button type="button" onClick={() => setDeleteConfirm(null)}>{t("Cancel")}</button><button type="button" className="core-button-danger" onClick={() => void deleteTreeRow(object.id)} disabled={busy}>{moveTotal(object.id)}</button></div>
           </>}
         </>}
       </div>}
@@ -3668,14 +3921,45 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   })}</div>;
 
   const inlineObjectHeading = section === "notes" && selected && ["project", "folder", "space", "note"].includes(selected.type);
+  // One Move to… picker, anchored to whichever header control opened it (the
+  // note's Move to… button, or a container's ⋯ menu).
+  const movePicker = movePickerOpen && selected ? <CoreMovePicker
+    groups={moveTargets} topLevel={Boolean(objectParentId(selected))} icon={iconForObjectType}
+    onPick={(destination) => void moveObjectTo(selected.id, destination)}
+    onClose={() => {
+      movePickerRef.current?.querySelector("button")?.focus();
+      setMovePickerOpen(false);
+    }}
+  /> : null;
+  // CCS/1 RULE:OFFICIAL-PLUGIN builtin, or an installed package with a `notible.` id (isOfficialInstall).
+  const isTrustedHelper = (pluginId: string) => Boolean(builtinCatalog?.some((manifest) => manifest.id === pluginId)) || pluginEntries.some((entry) => entry.plugin_id === pluginId && isOfficialInstall(entry.plugin_id, entry.source));
   const sidebarToggle = <button type="button" className="core-menu-toggle" aria-controls="core-sidebar" aria-expanded={sidebarOpen} aria-label={t("Show notes and menu")} title={t("Show notes and menu")} onClick={() => setSidebarOpen((open) => !open)}><Menu size={18} aria-hidden="true" /></button>;
+  const nestedContainer = selected && STATIC_CONTAINER_TYPES.has(selected.type) && objectParentId(selected);
+  const breadcrumbItems = nestedContainer && selected ? [...selectedPath, selected] : selectedPath;
   const breadcrumb = <nav className="core-eyebrow core-breadcrumb" aria-label={t("Where this is")}>
             <button type="button" onClick={() => { void goToTopLevel(); }}>{t("All notes")}</button>
-            {selectedPath.map((ancestor) => <span key={ancestor.id}><span aria-hidden="true">›</span><button type="button" onClick={() => void openObject(ancestor.id)}>{ancestor.title || t("Untitled note")}</button></span>)}
+            {breadcrumbItems.map((ancestor) => <span key={ancestor.id}><span aria-hidden="true">›</span><button type="button" aria-current={ancestor.id === selectedId ? "page" : undefined} onClick={() => void openObject(ancestor.id)}>{ancestor.title || t("Untitled note")}</button></span>)}
           </nav>;
   const titleField = selected && <textarea className="core-title-input" rows={1} spellCheck={false} value={title} placeholder={selected.type === "project" ? t("Untitled project") : selected.type === "note" ? t("Untitled note") : t("Untitled")} onKeyDown={(event) => { if (event.nativeEvent.isComposing) return; if (event.key === "Escape" && untouchedBlankNote()) { event.preventDefault(); discardBlankNote(); } else if (event.key === "Enter") { event.preventDefault(); enterBodyFromTitle(event.currentTarget); } }} onChange={(event) => applyTitle(event.target.value)} aria-label={t("Note title")} />;
+  // NOTE-LOOK-B (NO-256): the routine "Saving…/Saved" stays for screen readers and tests
+  // (.core-dirty, visually hidden); a line under the title shows only a slow or failed save.
+  const saveAlert = selected && (saveFailed || slowSave) ? <p className={`core-save-alert${saveFailed ? " is-failed" : ""}`} role="alert">
+    {saveFailed
+      ? <>{t("Not saved yet. Your text is still here.")} <button type="button" onClick={() => void saveNote()}>{t("Try again")}</button></>
+      : t("Still saving…")}
+  </p> : null;
   return (
     <main className={`core-shell core-${density}${focusModeOn ? " core-focus-mode" : ""}${sidebarOpen ? " is-sidebar-open" : ""}`} data-core-only="true" data-notible-density={density}>
+      {removePluginTarget && <div className="core-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setRemovePluginTarget(null); }}>
+        <div className="core-modal core-remove-plugin-dialog" role="alertdialog" aria-modal="true" aria-labelledby="core-remove-plugin-title" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setRemovePluginTarget(null); } }}>
+          <h3 id="core-remove-plugin-title">{t("Remove {name}?", { name: pluginEntryName(removePluginTarget) })}</h3>
+          <p>{t("Its screens, commands and settings go away. What it saved in your notes stays, and you can install it again from the market.")}</p>
+          <div className="core-modal-actions">
+            <button type="button" className="core-button" autoFocus onClick={() => setRemovePluginTarget(null)}>{t("Cancel")}</button>
+            <button type="button" className="core-button core-button-danger" disabled={pluginBusy} onClick={() => { const target = removePluginTarget; setRemovePluginTarget(null); void uninstallPlugin(target); }}>{t("Remove")}</button>
+          </div>
+        </div>
+      </div>}
       {linkDraft && <div className="core-modal-backdrop" role="presentation" onMouseDown={(event) => {
         if (event.target === event.currentTarget) cancelLink();
       }}>
@@ -3696,7 +3980,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
           }} noValidate>
           <h3 id="core-link-dialog-title">{t("Insert link")}</h3>
           <label>{t("Text")}<input name="text" defaultValue={linkDraft.label} autoFocus={!linkDraft.label} /></label>
-          <label>{t("URL")}<input name="url" inputMode="url" placeholder="https://" autoFocus={Boolean(linkDraft.label)} /></label>
+          <label>{t("URL")}<input name="url" inputMode="url" placeholder={t("https://")} autoFocus={Boolean(linkDraft.label)} /></label>
           {linkError && <p role="alert">{linkError}</p>}
           <div className="core-modal-actions">
             <button type="button" className="core-button" onClick={cancelLink}>{t("Cancel")}</button>
@@ -3707,35 +3991,48 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       {sidebarOpen && <div className="core-sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
       <aside className="core-sidebar" data-notible-region="sidebar" id="core-sidebar">
         <div className="core-sidebar-content" ref={sidebarContentRef}>
+          {/* CCS/1 RULE:SIDEBAR-ONE-TOP-ROW Logo, search, the ribbon (bell) and + share one row (NO-261, variant B of NO-230): the bell's own row and the actions row are gone. */}
+          <div className="core-sidebar-top">
           <div className="core-brand"><img className="core-brand-mark" src="/brand/notible-icon.svg" alt="" aria-hidden="true" /><strong className="core-brand-text">Notible</strong></div>
-          <PluginSlot name="workspace.ribbon" inline />
           <div className="core-sidebar-actions">
+            <button type="button" ref={searchTrigger} className={`core-search-action${searchOpen ? " is-active" : ""}`} onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)} aria-expanded={searchOpen} aria-label={t("Search notes and settings")} title={t("Search notes and settings")}><Search size={17} /></button>
+            <PluginSlot name="workspace.ribbon" inline />
             <div className="core-create-wrap" ref={createMenuRef}>
-              <button type="button" className="core-new-button" onClick={() => { if (searchOpen) closeSearch(); setCreateMenuOpen((current) => !current); }} disabled={busyVisible} aria-expanded={createMenuOpen} aria-label={t("Create a note, folder or project")} title={t("Create a note, folder or project")}><Plus size={17} /></button>
+              <button type="button" ref={createButton} className="core-new-button" onClick={() => { if (searchOpen) closeSearch(); setCreateMenuOpen((current) => !current); }} disabled={busyVisible} aria-expanded={createMenuOpen} aria-label={t("Create a note, folder or project")} title={t("Create a note, folder or project")}><Plus size={17} /></button>
               {/* One line per item: first-time users could not tell Workspace from
                   Folder from Project without leaving for Help. */}
-              {createMenuOpen && <div className="core-create-menu core-create-menu-described" role="menu" style={createMenuBox ? { position: "fixed", zIndex: 60, left: createMenuBox.left, top: createMenuBox.top, maxHeight: createMenuBox.maxHeight, overflowY: "auto" } : { visibility: "hidden" }}>
+              {createMenuOpen && <div ref={createList} className="core-create-menu core-create-menu-described" role="menu" style={createMenuBox ? { position: "fixed", zIndex: 60, left: createMenuBox.left, top: createMenuBox.top, maxHeight: createMenuBox.maxHeight, overflowY: "auto" } : { visibility: "hidden" }}>
                 {createTarget && <p className="core-create-target"><span>{createAtTop ? t("At the top level") : t("Inside {name}", { name: createTarget.title || t("Untitled note") })}</span><button type="button" onClick={() => setCreateAtTop((current) => !current)}>{createAtTop ? t("Inside instead") : t("Top level instead")}</button></p>}
-                <button type="button" onClick={() => void addNote(createParentId)}><FileText size={15} /><span><strong>{t("New note")}</strong><small>{t("A page to write in.")}</small></span></button>
+                {creatableCommands.length > 0 && <p className="core-create-group" role="presentation">{t("Core")}</p>}
+                <button type="button" onClick={() => void addNote(createParentId)}><FileText size={15} /><span><strong>{t("New note")}</strong><small>{t("A page to write in.")}</small></span><kbd className="core-menu-hint">Ctrl N</kbd></button>
                 <button type="button" onClick={() => void addWorkspace(createParentId)}><FolderPlus size={15} /><span><strong>{t("Workspace")}</strong><small>{t("Overview of several projects.")}</small></span></button>
                 <button type="button" onClick={() => void addFolder(createParentId)}><Folder size={15} /><span><strong>{t("Folder")}</strong><small>{t("Groups related things.")}</small></span></button>
+                {creatableCommands.length > 0 && <p className="core-create-group" role="presentation">{t("From plugins")}</p>}
                 {creatableCommands.map(({ pluginId, command }) => <button type="button" key={`create:${pluginId}:${command.id}`} onClick={() => void addPluginObject(pluginId, command, createParentId)}>{iconForObjectType(command.creates.objectType)}<span><strong>{shownTitle(pluginId, command.creates.label)}</strong>{command.description && <small title={t(command.description)}>{t(command.description)}</small>}</span></button>)}
+                <hr className="core-create-separator" />
+                {/* Moved here from the sidebar footer (NO-261): bringing notes in is a way of creating them. */}
+                <button type="button" className="core-create-import" onClick={() => { setCreateMenuOpen(false); importFileRef.current?.click(); }} disabled={busyVisible}><Upload size={15} /><span><strong>{t("Import Markdown…")}</strong><small>{t("A .md file becomes a note.")}</small></span></button>
                 {/* M6: the way to more kinds of things, from where you create them. */}
                 <button type="button" className="core-create-more" onClick={() => { setCreateMenuOpen(false); navigateToSettingsSection("plugins"); }}><Puzzle size={15} /><span><strong>{t("More with plugins…")}</strong><small>{t("Timelines, finance, automations, tables and more.")}</small></span></button>
               </div>}
             </div>
-            <button type="button" className={`core-search-action${searchOpen ? " is-active" : ""}`} onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)} aria-expanded={searchOpen} aria-label={t("Search notes and settings")} title={t("Search notes and settings")}><Search size={17} /></button>
           </div>
-          <nav className="core-nav" aria-label={t("Core navigation")}>
-            <button type="button" className={section === "notes" ? "is-active" : ""} onClick={() => { if (searchOpen) closeSearch(); navigateToSection("notes"); }}><FileText size={15} /><span>{t("Notes")}</span></button>
-            {navPluginViews.map((item) => <button
-              type="button"
-              key={item.key}
-              className={`is-plugin-view${section === pluginViewSection(item.key) ? " is-active" : ""}`}
-              title={item.pluginId}
-              onClick={() => navigateToSection(pluginViewSection(item.key))}
-            >{navIconFor(item.registration.navIcon)}<span>{shownTitle(item.pluginId, item.registration.title)}</span>{ambiguousPluginViewTitles.has(item.registration.title) && <small>{item.pluginId}</small>}</button>)}
-          </nav>
+          </div>
+          {/* CCS/1 RULE:SIDEBAR-VIEWS-ICON-ROW Plugin views are one row of icons with the name as tooltip and accessible name (NO-261). No "Notes" entry: the tree is the notes, and its "All notes" heading goes back to them. */}
+          {navPluginViews.length > 0 && <nav className="core-nav" aria-label={t("Core navigation")}>
+            {navPluginViews.map((item) => {
+              const label = shownTitle(item.pluginId, item.registration.title);
+              const tip = ambiguousPluginViewTitles.has(item.registration.title) ? `${label} (${item.pluginId})` : label;
+              return <button
+                type="button"
+                key={item.key}
+                className={`is-plugin-view${section === pluginViewSection(item.key) ? " is-active" : ""}`}
+                title={tip}
+                aria-current={section === pluginViewSection(item.key) ? "page" : undefined}
+                onClick={() => navigateToSection(pluginViewSection(item.key))}
+              >{navIconFor(item.registration.navIcon)}<span className="core-visually-hidden">{tip}</span></button>;
+            })}
+          </nav>}
           {/* Search is not part of the notes screen any more. Someone looking
               for "backups" does not first check which screen they are on, and
               the old placement meant the box vanished exactly where the answer
@@ -3744,7 +4041,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
           {/* Always there (N5): leaving for Settings or Help used to empty the
               sidebar, so the way back to a note was gone. */}
           <section className="core-sidebar-notes" aria-label={t("Workspace notes")}>
-            {searchOpen && <div className="core-search"><Search size={15} /><input ref={sidebarSearchRef} spellCheck={false} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }} placeholder={t("Search notes and settings…")} aria-label={t("Search notes and settings")} /><button type="button" className={`core-search-filters-toggle${filtersShown || filtersActive ? " is-active" : ""}`} aria-expanded={filtersShown || filtersActive} aria-label={t("Filters")} title={t("Filters")} onClick={() => setFiltersShown((shown) => !shown)}><SlidersHorizontal size={14} aria-hidden="true" /></button></div>}
+            {searchOpen && <div className="core-search"><Search size={15} /><input ref={sidebarSearchRef} spellCheck={false} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closeSearch(); searchTrigger.current?.focus(); } }} placeholder={t("Search notes and settings…")} aria-label={t("Search notes and settings")} /><button type="button" className={`core-search-filters-toggle${filtersShown || filtersActive ? " is-active" : ""}`} aria-expanded={filtersShown || filtersActive} aria-label={t("Filters")} title={t("Filters")} onClick={() => setFiltersShown((shown) => !shown)}><SlidersHorizontal size={14} aria-hidden="true" /></button></div>}
             {searchOpen && (filtersShown || filtersActive) && <div className="core-search-filters">
               <Select value={filters.kind} className={`core-search-chip${filters.kind ? " is-active" : ""}`} onChange={(value) => setFilters((current) => ({ ...current, kind: value }))} ariaLabel={t("Filter by kind")} placeholder={t("Any kind")}
                 options={[{ value: "", label: t("Any kind") }, ...filterOptions.kinds.map((kind) => ({ value: kind, label: typeLabel(kind) }))]} />
@@ -3766,7 +4063,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                 <div className="core-object-list core-search-hits">
                   {visibleObjects.map(({ object }) => {
                     const parent = allObjects.find((candidate) => candidate.id === objectParentId(object));
-                    const snippet = markdownSnippet(textFromDocument(object.content), query);
+                    const snippet = markdownSnippet(textFromDocument(object.content), query, widgetLanguages);
                     return <button type="button" key={object.id} className={`core-object-row core-search-setting core-search-hit${selectedId === object.id ? " is-selected" : ""}`} aria-current={selectedId === object.id ? "true" : undefined} onClick={() => void openObject(object.id)}>
                       <span className="core-object-row-icon">{iconForObjectType(object.type)}</span>
                       <strong title={object.title || undefined}>{object.title || t("Untitled note")}</strong>
@@ -3781,13 +4078,13 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                 <div className="core-object-list">
                   {settingsMatches.map((entry) => <button
                     type="button"
-                    key={`${entry.section}:${entry.tab ?? ""}:${entry.label}`}
+                    key={entry.key}
                     className="core-object-row core-search-setting"
-                    onClick={() => { navigateToSettingsSection(entry.section, entry.tab); closeSearch(); }}
+                    onClick={() => { openSettingsRow(entry); closeSearch(); }}
                   >
                     <span className="core-object-row-icon"><Settings2 size={14} /></span>
-                    <strong>{t(entry.label)}</strong>
-                    <small>{t(entry.hint)}</small>
+                    <strong>{entry.label}</strong>
+                    <small>{entry.where}</small>
                   </button>)}
                 </div>
               </>}
@@ -3808,35 +4105,40 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
               </>}
             </div>}
             <div className="core-sidebar-note-scroll core-sidebar-tree-scroll" ref={sidebarTreeRef} hidden={searching}>
-              <div className="core-list-heading"><span>{filtersActive ? t("Notes") : t("All notes")}</span><small>{treeRows.length}</small></div>
+              {/* Sticky, and the way back to the notes from a plugin view, Settings or Help (it replaced the "Notes" entry, NO-261). */}
+              <div className="core-list-heading"><button type="button" className="core-list-heading-link" onClick={() => navigateToSection("notes")} title={t("Show notes")}>{filtersActive ? t("Notes") : t("All notes")}</button><small>{treeRows.length}</small></div>
               {noteTree}
             </div>
           </section>
-          <PluginSlot name="workspace.sidebar" hidden={searchOpen} />
           <input ref={importFileRef} type="file" accept=".md,.markdown,text/markdown" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importMarkdownFile(file); }} />
           <input ref={importJsonRef} type="file" accept=".json,application/json" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importObjectTreeFile(file); }} />
         </div>
+        {/* Widgets open as a panel just above the footer, never below the fold (NO-261). */}
+        <SidebarWidgetsPanel hidden={searchOpen} />
         <PluginCorner
+          placement="dock"
           hidden={section === "settings" || section === "help" || focusModeOn}
-          // Built in, signed, or a market package with a `notible.` id — which
-          // only an official release can install (see installFromRoot).
-          isTrusted={(pluginId) => Boolean(builtinCatalog?.some((manifest) => manifest.id === pluginId)) || pluginEntries.some((entry) => entry.plugin_id === pluginId && (entry.verified || (entry.source === "package" && isReservedPluginId(entry.plugin_id))))}
+          isTrusted={isTrustedHelper}
         />
-        {/* CCS/1 RULE:SIDEBAR-FOOTER-FIXED Footer links sit outside the scroll area, below the helper dock, so a docked plugin can never cover them (NO-124). */}
+        {/* CCS/1 RULE:SIDEBAR-FOOTER-FIXED Footer links sit outside the scroll area, below the helper dock, so a docked plugin can never cover them (NO-124). One row since NO-261: Settings, widgets, Nib, Help. */}
         <div className="core-sidebar-utilities">
-          <button type="button" className="core-settings-launcher" onClick={() => importFileRef.current?.click()} disabled={busyVisible}><Upload size={15} /><span>{t("Import Markdown")}</span></button>
-          <button type="button" className={`core-settings-launcher ${section === "help" ? "is-active" : ""}`} onClick={() => openHelp()}><CircleHelp size={15} /><span>{t("Help")}</span></button>
-          <button type="button" className={`core-settings-launcher ${section === "settings" ? "is-active" : ""}`} onClick={() => navigateToSection("settings")}><Settings2 size={15} /><span>{t("Settings")}</span></button>
+          <button type="button" className={`core-settings-launcher core-settings-launcher-main ${section === "settings" ? "is-active" : ""}`} onClick={() => navigateToSection("settings")}><Settings2 size={15} /><span>{t("Settings")}</span></button>
+          <SidebarWidgetsButton />
+          <PluginCorner
+            placement="footer"
+            hidden={section === "settings" || section === "help" || focusModeOn}
+            isTrusted={isTrustedHelper}
+          />
+          <button type="button" className={`core-settings-launcher core-sidebar-foot-icon ${section === "help" ? "is-active" : ""}`} onClick={() => openHelp()} title={t("Help")}><CircleHelp size={15} /><span className="core-visually-hidden">{t("Help")}</span></button>
         </div>
       </aside>
 
       <section className="core-main" data-notible-region="main">
-        {!inlineObjectHeading && <header className="core-topbar">{sidebarToggle}<div>{section === "notes" && selected && !activePluginView
+        {/* SETTINGS-LOOK-B (NO-297): Settings has one title per screen, the section's own; no "Notible / Settings" above it. */}
+        {!inlineObjectHeading && <header className={`core-topbar${section === "settings" ? " is-settings" : ""}`}>{sidebarToggle}{section === "settings" ? <div><h1 className="core-visually-hidden">{t("Settings")}</h1></div> : <div>{section === "notes" && selected && !activePluginView
           ? breadcrumb
-          : <p className="core-eyebrow">{activePluginView ? shownTitle(activePluginView.pluginId, coreHost.getPluginContext(activePluginView.pluginId)?.manifest.name ?? "") : "Notible"}</p>}<h1>{activePluginView ? shownTitle(activePluginView.pluginId, activePluginView.registration.title) :section === "notes" ? t("Notes") : section === "help" ? t("Help") : t("Settings")}</h1></div><div className="core-top-actions">
+          : <p className="core-eyebrow">{activePluginView ? shownTitle(activePluginView.pluginId, coreHost.getPluginContext(activePluginView.pluginId)?.manifest.name ?? "") : "Notible"}</p>}<h1>{activePluginView ? shownTitle(activePluginView.pluginId, activePluginView.registration.title) :section === "notes" ? t("Notes") : section === "help" ? t("Help") : t("Settings")}</h1></div>}<div className="core-top-actions">
           {section !== "notes" && <button type="button" className="core-back-button" onClick={goBack}><ArrowLeft size={15} /> {t("Back")}</button>}</div></header>}
-        {error && <div className="core-alert" role="alert"><span>{error}</span><button type="button" className="core-notice-action" onClick={() => setError("")} aria-label={t("Close")}>×</button></div>}
-        {notice && <div className="core-notice" role="status">{notice.text}{notice.action && <button type="button" className="core-notice-action" onClick={() => { const action = notice.action; setNotice(null); action?.run(); }}>{notice.action.label}</button>}</div>}
 
         {section === "sync-conflicts" && <SyncConflictView copyId={conflictCopyId} t={t} beforeAction={flushPendingSaveStrict}
           onClose={()=>setSection("notes")} onOpen={openObject}
@@ -3844,9 +4146,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         {section === "notes" && <section className="core-editor-only core-view-in">
           <section className={`core-editor-panel${selected && !hasContainerSurface(selected.type, containerTypes, objectTabTypes) ? " is-note" : ""}`}>
             {!selected ? <div className="core-editor-empty"><div className="core-empty-icon"><FileText size={21} /></div><h2>{allObjects.length ? t("Pick something on the left") : t("Start with a note")}</h2><p>{t("Use + to create a note, project or whiteboard. Inside a note, type / for headings, lists, checklists and more.")}</p></div> : <>
-              {syncConflicts.some(d=>d.copyId===selected.id || d.originalId===selected.id) && <div className="core-conflict-banner"><span>{t("A saved version needs review.")}</span><button type="button" className="core-button" onClick={()=>void openSyncConflictsRef.current(conflictCopyFor(selected.id)).catch(showError)}>{t("Resolve conflict")}</button></div>}
+              {syncConflicts.some(d=>d.copyId===selected.id || d.originalId===selected.id) && <div className="core-conflict-banner"><span>{t("A saved version needs review.")}</span><button type="button" className="core-button" onClick={()=>reportAction("compare", openSyncConflictsRef.current(conflictCopyFor(selected.id)))}>{t("Resolve conflict")}</button></div>}
               <header className={`core-editor-toolbar${inlineObjectHeading ? " core-container-header" : ""}`}>
-                {inlineObjectHeading && <div className="core-container-heading">{sidebarToggle}<div>{breadcrumb}<h1>{titleField}</h1></div></div>}
+                {inlineObjectHeading && <div className="core-container-heading">{sidebarToggle}<div>{breadcrumb}<h1>{titleField}</h1>{saveAlert}</div></div>}
                 <div className="core-editor-status-group"><span className={`core-dirty${dirty || saving || justSaved ? " is-visible" : ""}${justSaved && !dirty && !saving ? " is-saved" : ""}`} role="status">{saving ? t("Saving…") : dirty ? t("Saving shortly…") : t("Saved")}</span>{proseProfile && !focusModeAvailable && <span className="core-editor-rules core-focus-keep">{t("editing rules")} · {proseProfile.pluginName}</span>}</div><div
                 className="core-editor-actions"
                 onPointerOver={(event) => {
@@ -3855,21 +4157,69 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                 }}
                 onFocus={(event) => event.target.removeAttribute("data-tooltip-dismissed")}
               >
-                {/* Not on projects and workspaces: their tabs are the point, and "plain note editor" read as "lose my dashboard". */}{containerSlot && hasContainerSurface(selected.type, containerTypes, objectTabTypes) && selected.type !== "project" && selected.type !== "space" && <button type="button" className="core-button core-button-secondary core-note-action" onClick={() => setUseLegacyContainer((current) => !current)} aria-label={useLegacyContainer ? t("Use table/board view") : t("Use plain note editor")}>{useLegacyContainer ? <Table2 size={15} aria-hidden="true" /> : <FileText size={15} aria-hidden="true" />}<span>{useLegacyContainer ? t("Use table/board view") : t("Use plain note editor")}</span></button>}
-                {selected && objectParentId(selected) && <button type="button" className={selected.type === "project" ? "core-icon-action core-action-tooltip" : "core-button core-button-secondary core-note-action"} onClick={() => void goToParent()} disabled={busyVisible} aria-label={t("Back to parent")}><ArrowLeft size={15} aria-hidden="true" />{selected.type !== "project" && <span>{t("Back to parent")}</span>}</button>}
-                {propertiesSlot && !hasContainerSurface(selected.type, containerTypes, objectTabTypes) && <button type="button" className={`core-button core-button-secondary core-note-action core-properties-toggle${propertiesOpen ? " is-active" : ""}`} onClick={() => setPropertiesOpen((current) => !current)} aria-expanded={propertiesOpen} aria-controls="core-note-properties" aria-label={t("Properties")}><PanelRight size={15} aria-hidden="true" /><span>{t("Properties")}</span></button>}
-                <div className="core-move-wrap" ref={movePickerOpen ? movePickerRef : undefined}><button type="button" className="core-button core-button-secondary core-note-action" onClick={() => setMovePickerOpen((current) => !current)} aria-expanded={movePickerOpen} aria-label={t("Move to…")}><FolderPlus size={15} aria-hidden="true" /><span>{t("Move to…")}</span></button>{movePickerOpen && selected && <CoreMovePicker
-                  groups={moveTargets} topLevel={Boolean(objectParentId(selected))} icon={iconForObjectType}
-                  onPick={(destination) => void moveObjectTo(selected.id, destination)}
-                  onClose={() => {
-                    movePickerRef.current?.querySelector("button")?.focus();
-                    setMovePickerOpen(false);
-                  }}
-                />}</div>
-                {/* CCS/1 RULE:PROJECT-ACTIONS-LABELLED Projects label Move to… and Download like every other row; the 520px container query folds the labels (NO-124). */}<button type="button" className="core-button core-button-secondary core-note-action" onClick={() => exportSelectedAsMarkdown()} aria-label={t("Download as Markdown (.md)")}><Download size={15} aria-hidden="true" /><span>{t("Download")}</span></button>
-                <button type="button" className="core-icon-action core-action-tooltip" onClick={() => void removeNote()} aria-label={t("Move to trash")}><Trash2 size={15} /></button>
+                
+                {selected && objectParentId(selected) && <button type="button" className="core-icon-action core-action-tooltip" onClick={() => void goToParent()} disabled={busyVisible} aria-label={t("Back to parent")}><ArrowLeft size={15} aria-hidden="true" /></button>}
+                {propertiesSlot && !hasContainerSurface(selected.type, containerTypes, objectTabTypes) && <button type="button" className={`core-icon-action core-action-tooltip core-properties-toggle${propertiesOpen ? " is-active" : ""}`} onClick={() => setPropertiesOpen((current) => !current)} aria-expanded={propertiesOpen} aria-controls="core-note-properties" aria-label={t("Properties")}><PanelRight size={15} aria-hidden="true" /></button>}
+                {STATIC_CONTAINER_TYPES.has(selected.type)
+                  // CONTAINER-ACTIONS-MENU (NO-216): workspaces, projects and folders keep their rare actions behind one ⋯ (see CoreActionsMenu.tsx).
+                  ? <div className="core-move-wrap" ref={movePickerOpen ? movePickerRef : undefined}>
+                    <CoreActionsMenu
+                      label={selected.type === "space" ? t("Workspace actions") : selected.type === "project" ? t("Project actions") : t("Folder actions")}
+                      open={containerMenuOpen}
+                      onOpenChange={(open) => { setContainerMenuOpen(open); if (!open) setContainerDeleteStep(0); }}
+                      disabled={busyVisible}
+                      items={[
+                        { id: "move", label: t("Move to…"), icon: <FolderPlus size={15} aria-hidden="true" />, run: () => setMovePickerOpen(true) },
+                        { id: "download", label: t("Download as Markdown (.md)"), icon: <Download size={15} aria-hidden="true" />, run: () => exportSelectedAsMarkdown() },
+                        ...(containerSlot && hasContainerSurface(selected.type, containerTypes, objectTabTypes) && !(useLegacyContainer && selected.type === "folder")
+                          ? [{ id: "modules", label: t("Modules and view settings…"), icon: <SlidersHorizontal size={15} aria-hidden="true" />, run: () => { window.dispatchEvent(new CustomEvent(OPEN_CONTAINER_MODULES_EVENT, { detail: { containerId: selected.id } })); } }]
+                          : []),
+                        // CCS/1 RULE:ACTIONS-PLACED-TABS Screens set up once (Automations, Schemas) open from ⋯, not the view picker (NO-223).
+                        ...(containerSlot && hasContainerSurface(selected.type, containerTypes, objectTabTypes) && !useLegacyContainer ? containerActionTabs(selected).map(({ pluginId, tab }) => ({
+                          id: `tab-${tab.id}`,
+                          label: coreHost.getPluginContext(pluginId)?.i18n.t(tab.label) ?? t(tab.label),
+                          icon: tab.id === "automations" ? <Zap size={15} aria-hidden="true" /> : tab.id === "schemas" ? <Hash size={15} aria-hidden="true" /> : <Settings2 size={15} aria-hidden="true" />,
+                          run: () => { window.dispatchEvent(new CustomEvent(OPEN_CONTAINER_TAB_EVENT, { detail: { containerId: selected.id, tabId: tab.id } })); },
+                        })) : []),
+                        // The folder's "plain note editor" moved here from the header (NO-223: title and ⋯ only).
+                        ...(selected.type === "folder" && containerSlot && hasContainerSurface(selected.type, containerTypes, objectTabTypes) ? [{
+                          id: "legacy-editor",
+                          label: useLegacyContainer ? t("Use table/board view") : t("Use plain note editor"),
+                          icon: useLegacyContainer ? <Table2 size={15} aria-hidden="true" /> : <FileText size={15} aria-hidden="true" />,
+                          run: () => setUseLegacyContainer((current) => !current),
+                        }] : []),
+                        { id: "delete", label: moveLabel, icon: <Trash2 size={15} aria-hidden="true" />, danger: true, separatorBefore: true, run: () => { setContainerDeleteStep(1); return "keep-open" as const; } },
+                      ]}
+                      confirm={containerDeleteStep === 1 ? <>
+                        {movePreview(selected)}<p>{t("Everything inside goes to the trash with it.")}</p>
+                        <div className="core-row-delete-actions"><button type="button" onClick={() => setContainerDeleteStep(0)}>{t("Cancel")}</button><button type="button" className="core-button-danger" onClick={() => setContainerDeleteStep(2)}>{t("Continue")}</button></div>
+                      </> : containerDeleteStep === 2 ? <>
+                        {movePreview(selected)}<p>{t("You can restore them from Settings → Backups and recovery.")}</p>
+                        <div className="core-row-delete-actions"><button type="button" onClick={() => setContainerDeleteStep(0)}>{t("Cancel")}</button><button type="button" className="core-button-danger" onClick={() => { setContainerMenuOpen(false); setContainerDeleteStep(0); void deleteTreeRow(selected.id); }} disabled={busy}>{moveTotal(selected.id)}</button></div>
+                      </> : undefined}
+                    />
+                    {movePicker}
+                  </div>
+                  // NOTE-LOOK-B (NO-256): a note's rare actions sit behind one ⋯ too, as on containers.
+                  // Move to trash is immediate with Undo in its notice, as the trash button was.
+                  : <div className="core-move-wrap" ref={movePickerOpen ? movePickerRef : undefined}>
+                    <CoreActionsMenu
+                      label={t("Note actions")}
+                      open={noteMenuOpen}
+                      onOpenChange={setNoteMenuOpen}
+                      disabled={busyVisible}
+                      items={[
+                        { id: "move", label: t("Move to…"), icon: <FolderPlus size={15} aria-hidden="true" />, run: () => setMovePickerOpen(true) },
+                        { id: "download", label: t("Download as Markdown (.md)"), icon: <Download size={15} aria-hidden="true" />, run: () => exportSelectedAsMarkdown() },
+                        { id: "print", label: t("Print / Save as PDF"), icon: <Printer size={15} aria-hidden="true" />, run: () => printObjectAsPdf(selected) },
+                        { id: "history", label: t("Version history"), icon: <History size={15} aria-hidden="true" />, run: () => setHistoryFor(selected) },
+                        { id: "delete", label: moveLabel, icon: <Trash2 size={15} aria-hidden="true" />, danger: true, separatorBefore: true, run: () => void removeNote() },
+                      ]}
+                    />
+                    {movePicker}
+                  </div>}
                 <PluginSlot name="editor.toolbar" objectId={selected?.id} inline />{focusModeAvailable && <button type="button" className="core-icon-action core-action-tooltip core-focus-keep" onClick={toggleFocusMode} aria-label={t(focusMode ? "Exit focus mode" : "Focus mode")}>{focusMode ? <Maximize2 size={15} /> : <Minimize2 size={15} />}</button>}</div></header>
-              {!inlineObjectHeading && <><div className="core-object-kind-banner"><strong>{objectTypeLabel(selected)}</strong></div>{titleField}</>}
+              {!inlineObjectHeading && <><div className="core-object-kind-banner"><strong>{objectTypeLabel(selected)}</strong></div>{titleField}{saveAlert}</>}
               {/* Static breadcrumb text, not part of the note body. Clicking in the
                   gap right below the title (between it and the first block, e.g.
                   an image) used to land the browser's plain-text selection here
@@ -3891,22 +4241,25 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
               <div className="core-editor-body-wrap" ref={bodyWrapRef} style={{ ["--nb-editor-font" as string]: editorFont }}>
                 <CoreMarkdownEditor
                   documentId={selected.id}
-                  value={body}
+                  // TYPING-BUDGET: the live text, never a state that may trail typing.
+                  value={bodyRef.current}
+                  valueVersion={bodyTick}
                   dashList={proseProfile?.profile.dashList ?? true}
                   focusMode={focusModeOn}
                   pageBreaks={proseProfile?.profile.pageBreaks ?? false}
+                  spellCheck={spellCheckOn}
                   decorate={decorateCodeBlocks}
                   decorateNonce={decorateNonce}
                   forceRebuildNonce={slashInsertNonce}
+                  loadNonce={editorLoadNonce}
                   localMarkdownAnchor={localMarkdownAnchor.current}
-                  onChange={(nextBody, caret) => {
+                  onChange={(nextBody, caret, change) => {
                     draftVersion.current += 1;
                     bodyVersion.current += 1;
                     bodyRef.current = nextBody;
-                    setBody(nextBody);
-                    const draftContent = documentFromText(nextBody);
-                    setSelected((current) => current ? { ...current, content: draftContent } : current);
-                    setObjects((current) => current.map((item) => item.id === selectedIdRef.current ? { ...item, content: draftContent } : item));
+                    if (change?.typing) scheduleBodyState();
+                    else { window.clearTimeout(bodyStateTimer.current); setBody(nextBody); }
+                    scheduleDraftContent(Boolean(change?.typing));
                     setDirty(true);
                     // "[[" wins over "/": inside a link the slash is part of
                     // the title being typed, not the start of a command.
@@ -3941,9 +4294,16 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                       event.preventDefault();
                       return;
                     }
-                    const count = menuMode === "wikilink" ? wikilinkMatches.length : slashMatches.length;
+                    const count = menuMode === "wikilink" ? wikilinkMatches.length : slashItems.length;
                     if (!slashMenuOpen || count === 0) {
                       if (event.key === "Escape" && slashMenuOpen) closeSlashMenu();
+                      return;
+                    }
+                    // The folded "Heading" row: ← → pick its level (NO-256).
+                    const levels = menuMode === "command" ? slashItems[slashActiveIndex]?.headings?.length ?? 0 : 0;
+                    if (levels > 1 && (event.key === "ArrowLeft" || event.key === "ArrowRight") && !event.shiftKey && !event.ctrlKey && !event.altKey) {
+                      event.preventDefault();
+                      setSlashHeadingIndex((current) => Math.max(0, Math.min(levels - 1, current + (event.key === "ArrowRight" ? 1 : -1))));
                       return;
                     }
                     if (event.key === "ArrowDown") { event.preventDefault(); setSlashActiveIndex((current) => (current + 1) % count); }
@@ -3951,7 +4311,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                     else if (event.key === "Enter" || event.key === "Tab") {
                       event.preventDefault();
                       if (menuMode === "wikilink") selectWikilink(wikilinkMatches[slashActiveIndex] ?? wikilinkMatches[0]);
-                      else selectSlashCommand(slashMatches[slashActiveIndex] ?? slashMatches[0]);
+                      else selectSlashCommand(slashItemCommand(slashItems[slashActiveIndex] ?? slashItems[0]));
                     }
                     else if (event.key === "Escape") { event.preventDefault(); closeSlashMenu(); }
                   }}
@@ -3987,37 +4347,68 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                 )}
                 {slashMenuOpen && menuMode === "command" && slashMatches.length > 0 && (
                   <div className="core-slash-menu" ref={slashMenuRef} role="listbox" aria-label={t("Writing commands")} style={slashMenuPosition ?? undefined}>
-                    {slashMatches.map(({ pluginId, command }, index) => (
-                      <button
-                        type="button"
-                        key={`slash:${pluginId}:${command.id}`}
-                        role="option"
-                        aria-selected={index === slashActiveIndex}
-                        className={`core-command-row core-slash-row${index === slashActiveIndex ? " is-active" : ""}`}
-                        onMouseDown={(event) => { event.preventDefault(); selectSlashCommand({ pluginId, command }); }}
-                        // Move, not enter: a menu that opens under a resting
-                        // pointer must keep the first item selected (E13).
-                        onMouseMove={() => { if (index !== slashActiveIndex) setSlashActiveIndex(index); }}
-                      >
-                        <div><strong>{shownTitle(pluginId, command.name)}</strong><small>{command.description ? shownTitle(pluginId, command.description) : ""}</small></div>
-                      </button>
-                    ))}
+                    {/* SLASH-GROUPS (NO-256): a hint, group headings, one "Heading" row with level
+                        chips, and the description only on the highlighted row. */}
+                    <div className="core-slash-hint" aria-hidden="true">{t("Type to filter · ↑↓ to choose · Enter")}</div>
+                    {slashItems.map((item, index) => {
+                      const { pluginId, command } = item.entry;
+                      const active = index === slashActiveIndex;
+                      const groupStart = index === 0 || slashItems[index - 1].group !== item.group;
+                      const label = SLASH_GROUPS.find(({ id }) => id === item.group)?.label ?? "";
+                      const picked = slashItemCommand(item);
+                      return <Fragment key={`slash:${pluginId}:${command.id}`}>
+                        {groupStart && <div className="core-slash-group" role="presentation">{t(label)}</div>}
+                        <div
+                          role="option"
+                          tabIndex={-1}
+                          aria-selected={active}
+                          aria-label={item.headings ? `${t("Heading")} ${shownTitle(picked.pluginId, picked.command.name)}` : undefined}
+                          className={`core-command-row core-slash-row${active ? " is-active" : ""}`}
+                          onMouseDown={(event) => { event.preventDefault(); if (!(event.target as Element).closest(".core-slash-chip")) selectSlashCommand(picked); }}
+                          // Move, not enter: a menu that opens under a resting
+                          // pointer must keep the first item selected (E13).
+                          onMouseMove={() => { if (index !== slashActiveIndex) setSlashActiveIndex(index); }}
+                        >
+                          {item.headings
+                            ? <div><strong>{t("Heading")}</strong>{active && <small>{t("Choose a level")}</small>}<span className="core-slash-chips">{item.headings.map((heading, level) => <button
+                              type="button"
+                              tabIndex={-1}
+                              key={heading.command.id}
+                              className={`core-slash-chip${active && level === Math.min(slashHeadingIndex, item.headings!.length - 1) ? " is-picked" : ""}`}
+                              aria-label={shownTitle(heading.pluginId, heading.command.name)}
+                              onMouseDown={(event) => { event.preventDefault(); selectSlashCommand(heading); }}
+                              onMouseMove={() => { if (active && level !== slashHeadingIndex) setSlashHeadingIndex(level); }}
+                            >{heading.command.id.slice("heading-".length)}</button>)}</span></div>
+                            : <div><strong>{shownTitle(pluginId, command.name)}</strong>{active && command.description ? <small>{shownTitle(pluginId, command.description)}</small> : null}</div>}
+                        </div>
+                      </Fragment>;
+                    })}
                   </div>
                 )}
               </div>
               {statsEnabled && <>
-                <footer className="core-editor-stats"><span>{t("{count} backlinks", { count: noteStats.backlinks })}</span><span>{t("{count} words", { count: noteStats.words })}</span><span>{t("{count} characters", { count: noteStats.characters })}</span><PluginSlot name="editor.footer" objectId={selected?.id} inline />{selected && <span className="core-editor-created">{t("Created {when}", { when: formatTimestamp(new Date(selected.created_at), currentLocaleTag()) })}</span>}{selected && <button type="button" className="core-editor-edited" onClick={() => setHistoryFor(selected)} title={t("Version history")}>{t("Edited {when}", { when: formatTimestamp(new Date(selected.updated_at), currentLocaleTag()) })}</button>}</footer>
-                <section className="core-backlinks" aria-label={t("Backlinks")}>
-                  <div className="core-backlinks-heading"><strong>{t("Backlinks")}</strong><span>{backlinks.length}</span></div>
+                {/* NOTE-LOOK-B (NO-256): one quiet line; Created, the character count and the full
+                    timestamps sit in the tooltip, and the backlinks unfold from their count. */}
+                <footer className="core-editor-stats" title={selected ? [
+                  t("Created {when}", { when: formatTimestamp(new Date(selected.created_at), currentLocaleTag()) }),
+                  t("Edited {when}", { when: formatTimestamp(new Date(selected.updated_at), currentLocaleTag()) }),
+                  t("{count} characters", { count: noteStats.characters }),
+                ].join("\n") : undefined}>
+                  <button type="button" className="core-backlinks-toggle" onClick={() => setBacklinksOpen((open) => !open)} aria-expanded={backlinksOpen} aria-controls="core-backlinks">{t("{count} backlinks", { count: noteStats.backlinks })}<ChevronDown size={12} aria-hidden="true" /></button>
+                  <span>{t("{count} words", { count: noteStats.words })}</span>
+                  <PluginSlot name="editor.footer" objectId={selected?.id} inline />
+                  {selected && <button type="button" className="core-editor-edited" onClick={() => setHistoryFor(selected)} title={[t("Edited {when}", { when: formatTimestamp(new Date(selected.updated_at), currentLocaleTag()) }), t("Version history")].join("\n")}>{t("Edited {when}", { when: formatShortTimestamp(new Date(selected.updated_at), currentLocaleTag()) })}</button>}
+                </footer>
+                {backlinksOpen && <section id="core-backlinks" className="core-backlinks" aria-label={t("Backlinks")}>
                   {backlinks.length === 0
                     ? <div className="core-backlinks-empty"><p>{t("No backlinks yet")}</p><small>{t("Link another note with [[title]] to see it here.")}</small></div>
                     : <div className="core-backlinks-list">{backlinks.map((backlink) => (
                       <button key={backlink.source.id} type="button" className="core-backlink-row" onClick={() => void openObject(backlink.source.id)} title={t("Open source note")}>
-                        <span><strong>{backlink.source.title || "Untitled note"}</strong><small>{backlink.fromRelation ? t(backlink.context) : backlink.context}</small></span>
+                        <span><strong>{backlink.source.title || t("Untitled note")}</strong><small>{backlink.fromRelation ? t(backlink.context) : backlinkSnippetText(backlink.context, wikilinkTitle)}</small></span>
                         <ArrowLeft size={14} className="core-backlink-arrow" aria-hidden="true" />
                       </button>
                     ))}</div>}
-                </section>
+                </section>}
               </>}
               </>}
             </>}
@@ -4034,6 +4425,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         </section>}
 
         {section === "help" && <HelpScreen
+          language={language}
           target={helpTarget}
           onNavigate={(id, slug) => setHelpTarget({ id, slug })}
           onOpenSettingsPlugins={() => navigateToSettingsSection("plugins", "all")}
@@ -4042,59 +4434,80 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
           onOpenRepository={openRepository}
         />}
 
-        {section === "settings" && <section className={`core-settings-shell core-view-in${settingsSection === "plugins" ? " has-plugins-detail" : ""}`}>
+        {section === "settings" && <section className={`core-settings-shell core-view-in${settingsSection === "plugins" ? " has-plugins-detail" : ""}${settingsQuery.trim() ? " is-searching" : ""}`}>
           <aside className="core-settings-nav" aria-label={t("Core settings sections")}>
-            <p className="core-eyebrow">{t("Settings sections")}</p>
+            <div className="core-settings-search">
+              <Search size={14} aria-hidden="true" />
+              <input type="search" value={settingsQuery} placeholder={t("Find a setting…")} aria-label={t("Find a setting…")} spellCheck={false}
+                onChange={(event) => setSettingsQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && settingsHits[0]) { event.preventDefault(); openSettingsRow(settingsHits[0]); }
+                  if (event.key === "Escape" && settingsQuery) { event.preventDefault(); event.stopPropagation(); setSettingsQuery(""); }
+                }} />
+              {!settingsQuery && <kbd className="core-settings-search-key" aria-hidden="true">Ctrl K</kbd>}
+            </div>
             <button type="button" className={settingsSection === "appearance" ? "is-active" : ""} onClick={() => navigateToSettingsSection("appearance")} title={t("Theme and density")}><SlidersHorizontal size={16} /><span><strong>{t("Appearance")}</strong></span></button>
             <button type="button" className={settingsSection === "languages" ? "is-active" : ""} onClick={() => navigateToSettingsSection("languages")} title={t("Language packs")}><Languages size={16} /><span><strong>{t("Languages")}</strong></span></button>
             <button type="button" className={settingsSection === "editor" ? "is-active" : ""} onClick={() => navigateToSettingsSection("editor")} title={t("Writing and slash commands")}><FileText size={16} /><span><strong>{t("Editor")}</strong></span></button>
-            <button type="button" className={settingsSection === "files" ? "is-active" : ""} onClick={() => navigateToSettingsSection("files")} title={t("Workspace structure")}><Folder size={16} /><span><strong>{t("Files & links")}</strong></span></button>
-            <button type="button" className={settingsSection === "hotkeys" ? "is-active" : ""} onClick={() => navigateToSettingsSection("hotkeys")} title={t("Keys for commands")}><Keyboard size={16} /><span><strong>{t("Hotkeys")}</strong></span></button>
+            <button type="button" className={settingsSection === "hotkeys" ? "is-active" : ""} onClick={() => navigateToSettingsSection("hotkeys")} title={t("Keys for commands")}><Keyboard size={16} /><span><strong>{t("Keyboard shortcuts")}</strong></span></button>
             <button type="button" className={settingsSection === "plugins" ? "is-active" : ""} onClick={() => navigateToSettingsSection("plugins")} title={t("Enabled, catalogue, market")}><LayoutGrid size={16} /><span><strong>{t("Plugins")}</strong></span></button>
-            <button type="button" className={settingsSection === "recovery" ? "is-active" : ""} onClick={() => navigateToSettingsSection("recovery")} title={t("Backups and trash")}><LifeBuoy size={16} /><span><strong>{t("Recovery")}</strong></span></button>
-            <button type="button" className={settingsSection === "ai-cleanup" ? "is-active" : ""} onClick={() => navigateToSettingsSection("ai-cleanup")} title={t("Connect AI assistants, choose what they may do, review cleanup requests")}><Bot size={16} /><span><strong>{t("MCP server")}{cleanupPending > 0 && <span className="core-settings-nav-count" aria-label={t("{count} waiting", { count: cleanupPending })}>{cleanupPending}</span>}</strong></span></button>
-            <button type="button" className={settingsSection === "updates" ? "is-active" : ""} onClick={() => navigateToSettingsSection("updates")} title={t("Check and install")}><Download size={16} /><span><strong>{t("Updates")}</strong></span></button>
-            <button type="button" className={settingsSection === "about" ? "is-active" : ""} onClick={() => navigateToSettingsSection("about")} title={t("Version and API")}><Info size={16} /><span><strong>{t("About")}</strong></span></button>
+            {syncSnapshots.length > 0 && <button type="button" className={settingsSection === "sync" ? "is-active" : ""} onClick={() => navigateToSettingsSection("sync")} title={t("Keep this workspace the same on your computers")}><RefreshCw size={16} /><span><strong>{t("Sync")}</strong></span></button>}
+            <button type="button" className={settingsSection === "ai-cleanup" ? "is-active" : ""} onClick={() => navigateToSettingsSection("ai-cleanup")} title={t("Connect AI assistants, choose what they may do, review cleanup requests")}><Bot size={16} /><span><strong>{t("AI assistants")}{cleanupPending > 0 && <span className="core-settings-nav-count" aria-label={t("{count} waiting", { count: cleanupPending })}>{cleanupPending}</span>}</strong></span></button>
+            <button type="button" className={settingsSection === "recovery" ? "is-active" : ""} onClick={() => navigateToSettingsSection("recovery")} title={t("Backups and trash")}><LifeBuoy size={16} /><span><strong>{t("Backups and recovery")}</strong></span></button>
+            <button type="button" className={settingsSection === "about" ? "is-active" : ""} onClick={() => navigateToSettingsSection("about")} title={t("Version, updates and feedback")}><Info size={16} /><span><strong>{t("About and updates")}</strong></span></button>
           </aside>
           <div className="core-settings-detail">
+            {settingsQuery.trim() && <article className="core-settings-section core-settings-results core-view-in" aria-live="polite">
+              <div className="core-settings-section-heading"><div><h2>{t("Results for “{query}”", { query: settingsQuery.trim() })}</h2><p>{settingsHits.length > 0 ? t("Settings found: {count}. Enter opens the first.", { count: settingsHits.length }) : t("Nothing in Settings matches. Try another word, in English or Polish.")}</p></div></div>
+              {settingsHits.map((row) => <button type="button" key={row.key} className="core-settings-result" onClick={() => openSettingsRow(row)}>
+                <span><strong>{row.label}</strong><small>{row.where}{row.hint ? ` · ${row.hint}` : ""}</small></span>
+                <ChevronRight size={15} aria-hidden="true" />
+              </button>)}
+            </article>}
+            {settingsSection === "sync" && <article className="core-settings-section core-sync-settings core-view-in">
+              <div className="core-settings-section-heading"><div><h2>{t("Sync")}</h2><p>{t("Keep this workspace the same on your computers.")}</p></div><span className="core-settings-mark"><RefreshCw size={21} /></span></div>
+              {syncSnapshots.length === 0 && <p className="core-settings-hint">{t("No sync plugin is on. Turn on Notible Sync or Sync Simple in Plugins.")}</p>}
+              {syncSnapshots.map((snapshot) => <section key={snapshot.pluginId} className="core-sync-plugin">
+                <p className="core-settings-hint">{t("From the {name} plugin", { name: pluginDisplayName(snapshot.pluginId) })} · <button type="button" className="core-inline-link" onClick={() => { navigateToSettingsSection("plugins", "all"); requestPluginSelection(snapshot.pluginId); }}>{t("Plugin details")}</button></p>
+                <PluginSettingsBlocks pluginId={snapshot.pluginId} settings={snapshot.settings} builtin={isBuiltinPlugin(snapshot.pluginId)} />
+              </section>)}
+            </article>}
             {settingsSection === "appearance" && <article className="core-settings-section core-view-in">
-              <div className="core-settings-section-heading"><div><p className="core-eyebrow">{t("Appearance")}</p><h2>{t("How Notible looks")}</h2><p>{t("These settings apply to this device and do not change your notes.")}</p></div><span className="core-settings-mark"><SlidersHorizontal size={21} /></span></div>
-              <div className="core-setting-row"><div><label htmlFor="core-theme">{t("Theme")}</label><small>{t("Light, dark, or whatever Windows is set to.")}</small></div><Select id="core-theme" ariaLabel={t("Theme")} value={themeChoice} onChange={(next) => setThemeChoice(next as CoreThemeChoice)} options={[{ value: "system", label: t("Follow system") }, { value: "paper", label: t("Daylight") }, { value: "night", label: t("Midnight") }]} /></div>
-              <div className="core-setting-row"><div><label htmlFor="core-notice-sound">{t("Notification sound")}</label><small>{t("Played when a reminder or a plugin's notification shows inside Notible. Windows notifications keep their own sound.")}</small></div><div className="core-setting-inline"><button type="button" className="core-secondary-action" disabled={noticeSound === "none"} onClick={() => playNoticeSound(noticeSound)}>{t("Preview")}</button><Select id="core-notice-sound" ariaLabel={t("Notification sound")} value={noticeSound} onChange={(next) => { setNoticeSound(next as NoticeSound); playNoticeSound(next as NoticeSound); }} options={NOTICE_SOUNDS.map((sound) => ({ value: sound, label: sound === "none" ? t("None") : sound === "chime" ? t("Soft chime") : sound === "bell" ? t("Bell") : t("Pop") }))} /></div></div>
+              <div className="core-settings-section-heading"><div><h2>{t("Appearance")}</h2><p>{t("These settings apply to this device and do not change your notes.")}</p></div><span className="core-settings-mark"><SlidersHorizontal size={21} /></span></div>
+              {/* SETTINGS-LOOK-B (NO-297): groups are outlined cards (CSS: a run of rows after a group heading); 2–3-way choices are segmented. */}
+              <div className="core-settings-group-heading"><h3>{t("Theme and size")}</h3></div>
+              <div className="core-setting-row"><div><label htmlFor="core-theme-selected">{t("Theme")}</label><small>{t("Light, dark, or whatever Windows is set to.")}</small></div><div id="core-theme"><Segmented selectedId="core-theme-selected" label={t("Theme")} value={themeChoice} onChange={(next) => setThemeChoice(next as CoreThemeChoice)} options={[{ value: "system", label: t("System") }, { value: "paper", label: t("Daylight") }, { value: "night", label: t("Midnight") }]} /></div></div>
               <div className="core-setting-row"><div><label htmlFor="core-zoom">{t("Interface size")}</label><small>{t("Bigger or smaller everything. Ctrl and + or − change it anywhere, Ctrl+0 resets it.")}</small></div><Select id="core-zoom" ariaLabel={t("Interface size")} value={String(zoom)} onChange={(next) => setZoom(Number(next))} options={ZOOM_STEPS.map((step) => ({ value: String(step), label: `${Math.round(step * 100)} %` }))} /></div>
-              <div className="core-setting-row"><div><label htmlFor="core-density">{t("Density")}</label><small>{t("Change spacing in lists, cards and the editor.")}</small></div><Select id="core-density" ariaLabel={t("Density")} value={density} onChange={(next) => setDensity(next as CoreDensity)} options={[{ value: "comfortable", label: t("Comfortable") }, { value: "compact", label: t("Compact") }]} /></div>
-              <div className="core-setting-row core-setting-sidebar-tree"><div><label htmlFor="core-sidebar-tree">{t("Sidebar tree")}</label></div><Select id="core-sidebar-tree" ariaLabel={t("Sidebar tree")} value={sidebarTreeMode} onChange={(next) => setSidebarTreeMode(next as SidebarTreeMode)} options={[{ value: "auto", label: t("Auto-expand to the open note") }, { value: "manual", label: t("Manual (only what I expand)") }]} /></div>
-              <div className="core-settings-group-heading core-code-look-heading"><div><h3>{t("Code blocks")}</h3><p>{t("How code looks in notes on this device. Text settings above do not change it.")}</p></div><button type="button" className="core-secondary-action" disabled={JSON.stringify(codeLook) === JSON.stringify(CODE_LOOK_DEFAULT)} onClick={() => setCodeLook(CODE_LOOK_DEFAULT)}>{t("Reset")}</button></div>
-              <div className="core-setting-row"><div><label htmlFor="core-code-size">{t("Code font size")}</label></div><Select id="core-code-size" ariaLabel={t("Code font size")} value={String(codeLook.size)} onChange={(next) => changeCodeLook({ size: Number(next) })} options={CODE_SIZES.map((size) => ({ value: String(size), label: markDefault(`${size} px`, size === CODE_LOOK_DEFAULT.size) }))} /></div>
-              <div className="core-setting-row"><div><label htmlFor="core-code-line-height">{t("Code line height")}</label></div><Select id="core-code-line-height" ariaLabel={t("Code line height")} value={String(codeLook.lineHeight)} onChange={(next) => changeCodeLook({ lineHeight: Number(next) })} options={CODE_LINE_HEIGHTS.map((height) => ({ value: String(height), label: markDefault(String(height), height === CODE_LOOK_DEFAULT.lineHeight) }))} /></div>
-              <div className="core-setting-row"><div><label htmlFor="core-code-wrap">{t("Long code lines")}</label></div><Select id="core-code-wrap" ariaLabel={t("Long code lines")} value={codeLook.wrap} onChange={(next) => changeCodeLook({ wrap: next === "scroll" ? "scroll" : "wrap" })} options={[{ value: "wrap", label: markDefault(t("Wrap"), true) }, { value: "scroll", label: t("Scroll sideways") }]} /></div>
-              <div className="core-setting-row"><div><label htmlFor="core-code-tab-size">{t("Tab width")}</label><small>{t("In spaces.")}</small></div><Select id="core-code-tab-size" ariaLabel={t("Tab width")} value={String(codeLook.tabSize)} onChange={(next) => changeCodeLook({ tabSize: Number(next) })} options={CODE_TAB_SIZES.map((size) => ({ value: String(size), label: markDefault(String(size), size === CODE_LOOK_DEFAULT.tabSize) }))} /></div>
+              <div className="core-setting-row"><div><label htmlFor="core-density-selected">{t("Density")}</label><small>{t("Change spacing in lists, cards and the editor.")}</small></div><div id="core-density"><Segmented selectedId="core-density-selected" label={t("Density")} value={density} onChange={(next) => setDensity(next as CoreDensity)} options={[{ value: "comfortable", label: t("Comfortable") }, { value: "compact", label: t("Compact") }]} /></div></div>
+              <div className="core-settings-group-heading"><h3>{t("Behaviour")}</h3></div>
+              <div className="core-setting-row"><div><label htmlFor="core-notice-sound">{t("Notification sound")}</label><small>{t("Played when a reminder or a plugin's notification shows inside Notible. Windows notifications keep their own sound.")}</small></div><div className="core-setting-inline"><button type="button" className="core-secondary-action" disabled={noticeSound === "none"} onClick={() => playNoticeSound(noticeSound)}>{t("Preview")}</button><Select id="core-notice-sound" ariaLabel={t("Notification sound")} value={noticeSound} onChange={(next) => { setNoticeSound(next as NoticeSound); playNoticeSound(next as NoticeSound); }} options={NOTICE_SOUNDS.map((sound) => ({ value: sound, label: sound === "none" ? t("None") : sound === "chime" ? t("Soft chime") : sound === "bell" ? t("Bell") : t("Pop") }))} /></div></div>
+              <div className="core-setting-row core-setting-sidebar-tree"><div><label htmlFor="core-sidebar-tree">{t("Sidebar tree")}</label><small>{t("Whether opening a note unfolds the folders and projects above it.")}</small></div><Select id="core-sidebar-tree" ariaLabel={t("Sidebar tree")} value={sidebarTreeMode} onChange={(next) => setSidebarTreeMode(next as SidebarTreeMode)} options={[{ value: "auto", label: t("Auto-expand to the open note") }, { value: "manual", label: t("Manual (only what I expand)") }]} /></div>
             </article>}
             {settingsSection === "languages" && <CoreLanguagesPanel installed={installedLocales} language={language} onUse={(next) => { setLanguageChoice(next); setCoreLanguage(next); }} onChanged={refreshLocales} />}
             {settingsSection === "editor" && <article className="core-settings-section core-view-in">
-              <div className="core-settings-section-heading"><div><p className="core-eyebrow">{t("Editor")}</p><h2>{t("Writing")}</h2><p>{t("Type / in a note for headings, lists, checklists and blocks from your plugins. Use the arrow keys and Enter to pick one.")}</p></div><span className="core-settings-mark"><FileText size={21} /></span></div>
+              <div className="core-settings-section-heading"><div><h2>{t("Editor")}</h2><p>{t("Type / in a note for headings, lists, checklists and blocks from your plugins. Use the arrow keys and Enter to pick one.")}</p></div><span className="core-settings-mark"><FileText size={21} /></span></div>
+              <div className="core-settings-group-heading"><h3>{t("Writing")}</h3></div>
               <div className="core-setting-row"><div><label>{t("Backlinks and document stats")}</label><small>{t("Show backlinks, words and characters below the note.")}</small></div><CoreSwitch checked={statsEnabled} label={t("Backlinks and document stats")} onChange={setStatsEnabled} /></div>
-            </article>}
-            {settingsSection === "files" && <article className="core-settings-section core-files-settings core-view-in">
-              <div className="core-settings-section-heading"><div><p className="core-eyebrow">{t("Files & links")}</p><h2>{t("Files & links")}</h2><p>{t("What plugins may read, how a note prints, and folders you have linked.")}</p></div><span className="core-settings-mark"><Folder size={21} /></span></div>
-              <div className="core-settings-group-heading"><h3>{t("Plugin permissions")}</h3><p>{t("Off until you turn them on. Each asks once when you do.")}</p></div>
-              <div className="core-setting-row"><div><label>{t("Let plugins read pasted images")}</label><small title={t("Turning it on asks once, natively. While on, every active plugin can read every image you have pasted and send it anywhere.")}>{t("Needed to sync pictures between devices and to put them in reports.")}</small></div><CoreSwitch checked={mediaSharing} label={t("Let plugins read pasted images")} onChange={(value) => { void setMediaSharing(value).then(setMediaSharingState).catch(showError); }} /></div>
-              <div className="core-setting-row"><div><label>{t("Let plugins read your calendars")}</label><small title={t("Turning it on asks once, natively. The Calendar tab can then open a Google or Microsoft sign-in and read the calendars you pick.")}>{t("Lets a project's Calendar tab show your Google or Outlook calendar.")}</small></div><CoreSwitch checked={calendarSharing} label={t("Let plugins read your calendars")} onChange={(value) => { void setCalendarSharing(value).then(setCalendarSharingState).catch(showError); }} /></div>
-              <div className="core-settings-group-heading"><h3>{t("PDF export")}</h3><p>{t("Applied to “Print / Save as PDF” from a note.")}</p></div>
+              <div className="core-setting-row"><div><label>{t("Check spelling")}</label><small>{t("Underline misspelled words in notes. Uses the interface language.")}</small></div><CoreSwitch checked={spellCheckOn} label={t("Check spelling")} onChange={setSpellCheckOn} /></div>
+              <div className="core-settings-group-heading core-code-look-heading"><div><h3>{t("Code blocks")}</h3><p>{t("How code looks in notes on this device. Interface size and density do not change it.")}</p></div><button type="button" className="core-secondary-action" disabled={JSON.stringify(codeLook) === JSON.stringify(CODE_LOOK_DEFAULT)} onClick={() => setCodeLook(CODE_LOOK_DEFAULT)}>{t("Reset")}</button></div>
+              <div className="core-setting-row"><div><label htmlFor="core-code-size">{t("Code font size")}</label></div><Select id="core-code-size" ariaLabel={t("Code font size")} value={String(codeLook.size)} onChange={(next) => changeCodeLook({ size: Number(next) })} options={CODE_SIZES.map((size) => ({ value: String(size), label: markDefault(`${size} px`, size === CODE_LOOK_DEFAULT.size) }))} /></div>
+              <div className="core-setting-row"><div><label htmlFor="core-code-line-height">{t("Code line height")}</label></div><Select id="core-code-line-height" ariaLabel={t("Code line height")} value={String(codeLook.lineHeight)} onChange={(next) => changeCodeLook({ lineHeight: Number(next) })} options={CODE_LINE_HEIGHTS.map((height) => ({ value: String(height), label: markDefault(String(height), height === CODE_LOOK_DEFAULT.lineHeight) }))} /></div>
+              <div className="core-setting-row"><div><label htmlFor="core-code-wrap-selected">{t("Long code lines")}</label></div><div id="core-code-wrap"><Segmented selectedId="core-code-wrap-selected" label={t("Long code lines")} value={codeLook.wrap} onChange={(next) => changeCodeLook({ wrap: next === "scroll" ? "scroll" : "wrap" })} options={[{ value: "wrap", label: t("Wrap") }, { value: "scroll", label: t("Scroll sideways") }]} /></div></div>
+              <div className="core-setting-row"><div><label htmlFor="core-code-tab-size">{t("Tab width")}</label><small>{t("In spaces.")}</small></div><Select id="core-code-tab-size" ariaLabel={t("Tab width")} value={String(codeLook.tabSize)} onChange={(next) => changeCodeLook({ tabSize: Number(next) })} options={CODE_TAB_SIZES.map((size) => ({ value: String(size), label: markDefault(String(size), size === CODE_LOOK_DEFAULT.tabSize) }))} /></div>
+              <div className="core-settings-group-heading"><h3>{t("Print and PDF")}</h3><p>{t("Applied to “Print / Save as PDF” from a note.")}</p></div>
               <div className="core-setting-row"><div><label htmlFor="core-print-font">{t("PDF text size")}</label><small>{t("Body size in points for “Print / Save as PDF”. Headings scale with it.")}</small></div><Select id="core-print-font" ariaLabel={t("PDF text size")} value={String(printOptions.fontPt)} onChange={(next) => setPrintOptions((current) => ({ ...current, fontPt: Number(next) }))} options={[9, 10, 11, 12, 14].map((size) => ({ value: String(size), label: `${size} pt` }))} /></div>
               <div className="core-setting-row"><div><label htmlFor="core-print-margin">{t("PDF page margin")}</label><small>{t("Applied on every side of the printed page.")}</small></div><Select id="core-print-margin" ariaLabel={t("PDF page margin")} value={String(printOptions.marginMm)} onChange={(next) => setPrintOptions((current) => ({ ...current, marginMm: Number(next) }))} options={[10, 15, 18, 25].map((size) => ({ value: String(size), label: `${size} mm` }))} /></div>
               <div className="core-setting-row"><div><label>{t("PDF title heading")}</label><small>{t("Print the note name as a heading on the first page.")}</small></div><CoreSwitch checked={printOptions.title} onChange={(value) => setPrintOptions((current) => ({ ...current, title: value }))} label={t("PDF title heading")} /></div>
               <div className="core-setting-row"><div><label>{t("PDF export date")}</label><small>{t("Print today's date under the title.")}</small></div><CoreSwitch checked={printOptions.date} onChange={(value) => setPrintOptions((current) => ({ ...current, date: value }))} label={t("PDF export date")} /></div>
               <div className="core-setting-row"><div><label>{t("PDF full-width images")}</label><small>{t("Stretch every screenshot to the text width instead of its own size.")}</small></div><CoreSwitch checked={printOptions.wideImages} onChange={(value) => setPrintOptions((current) => ({ ...current, wideImages: value }))} label={t("PDF full-width images")} /></div>
-              <GrantedFolderSettings />
             </article>}
             {settingsSection === "hotkeys" && <article className="core-settings-section core-view-in">
-              <div className="core-settings-section-heading"><div><p className="core-eyebrow">{t("Hotkeys")}</p><h2>{t("Keyboard shortcuts")}</h2><p>{t("Shortcuts stay close to the writing workflow and avoid adding permanent toolbar controls.")}</p></div><span className="core-settings-mark"><Keyboard size={21} /></span></div>
-              <div className="core-settings-group-heading"><h3>{t("Core shortcuts")}</h3><p>{t("Built into Core and not configurable.")}</p></div><div className="core-hotkey-list"><div><strong><kbd>Ctrl</kbd><span>+</span><kbd>N</kbd></strong><span>{t("New note")}</span></div><div><strong><kbd>Ctrl</kbd><span>+</span><kbd>,</kbd></strong><span>{t("Open settings")}</span></div><div><strong><kbd>Alt</kbd><span>+</span><kbd>Space</kbd></strong><span>{t("Open search")}</span></div><div><strong><kbd>Alt</kbd><span>+</span><kbd>←</kbd></strong><span>{t("Back to the previous note")}</span></div><div><strong><kbd>/</kbd></strong><span>{t("Open plugin commands in the editor")}</span></div><div><strong><kbd>Esc</kbd></strong><span>{t("Close the active menu")}</span></div></div>
+              <div className="core-settings-section-heading"><div><h2>{t("Keyboard shortcuts")}</h2><p>{t("Keys for things you do often. Shortcuts that plugins add can be changed below.")}</p></div><span className="core-settings-mark"><Keyboard size={21} /></span></div>
+              <div className="core-settings-group-heading"><h3>{t("Core shortcuts")}</h3><p>{t("Built into Core and not configurable.")}</p></div><div className="core-hotkey-list"><div><strong><kbd>Ctrl</kbd><span>+</span><kbd>N</kbd></strong><span>{t("New note")}</span></div><div><strong><kbd>Ctrl</kbd><span>+</span><kbd>,</kbd></strong><span>{t("Open settings")}</span></div><div><strong><kbd>Alt</kbd><span>+</span><kbd>{t("Space")}</kbd></strong><span>{t("Open search")}</span></div><div><strong><kbd>Alt</kbd><span>+</span><kbd>←</kbd></strong><span>{t("Back to the previous note")}</span></div><div><strong><kbd>/</kbd></strong><span>{t("Open plugin commands in the editor")}</span></div><div><strong><kbd>Esc</kbd></strong><span>{t("Close the active menu")}</span></div></div>
               <PluginHotkeySettings />
             </article>}
             {settingsSection === "plugins" && <article className="core-settings-section core-view-in">
-              <div className="core-settings-section-heading"><div><p className="core-eyebrow">{t("Plugins")}</p><h2>{t("Plugins")}</h2><p>{t("Everything installed, and the market to add more. Pick one to read what it does and change its settings.")}</p></div><span className="core-settings-mark"><LayoutGrid size={21} /></span></div>
+              <div className="core-settings-section-heading"><div><h2>{t("Plugins")}</h2><p>{t("Everything installed, and the market to add more. Pick one to read what it does and change its settings.")}</p></div><span className="core-settings-mark"><LayoutGrid size={21} /></span></div>
               <div className="core-object-tabs" role="tablist">
                 <button type="button" role="tab" aria-selected={pluginsTab === "all"} className={pluginsTab === "all" ? "is-active" : ""} onClick={() => setPluginsTab("all")}>{t("All")}</button>
                 <button type="button" role="tab" aria-selected={pluginsTab === "market"} className={pluginsTab === "market" ? "is-active" : ""} onClick={() => setPluginsTab("market")}>{t("Market")}</button>
@@ -4102,10 +4515,17 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
 
               {cornerHelpers.length > 0 && <div className="core-setting-row"><div><label htmlFor="core-corner-helper">{t("Corner helper")}</label><small>{t("Which plugin sits in the bottom-left corner of your notes.")}</small></div><Select id="core-corner-helper" ariaLabel={t("Corner helper")} value={cornerOccupant?.pluginId ?? "none"} onChange={(next) => setCornerChoice(next)} options={[...cornerHelpers.map((candidate) => ({ value: candidate.pluginId, label: coreHost.getPluginContext(candidate.pluginId)?.manifest.name ?? candidate.pluginId })), { value: "none", label: t("None") }]} /></div>}
               {pluginsMatrixNode ?? <p className="core-settings-hint">{t("The plugin catalogue is available in the full app.")}</p>}
+              {/* NO-262: what plugins may read lives with the plugins (it was under "Files & links"). */}
+              {pluginsTab === "all" && <section className="core-plugins-access" aria-label={t("Access")}>
+              <div className="core-settings-group-heading"><h3>{t("Access")}</h3><p>{t("What plugins may read. Off until you turn it on; each asks once when you do.")}</p></div>
+              <div className="core-setting-row"><div><label>{t("Let plugins read pasted images")}</label><small title={t("Turning it on asks once, natively. While on, every active plugin can read every image you have pasted and send it anywhere.")}>{t("Needed to sync pictures between devices and to put them in reports.")}</small></div><CoreSwitch checked={mediaSharing} label={t("Let plugins read pasted images")} onChange={(value) => { reportAction("media-sharing", setMediaSharing(value).then(setMediaSharingState)); }} /></div>
+              <div className="core-setting-row"><div><label>{t("Let plugins read your calendars")}</label><small title={t("Turning it on asks once, natively. The Calendar tab can then open a Google or Microsoft sign-in and read the calendars you pick.")}>{t("Lets a project's Calendar tab show your Google or Outlook calendar.")}</small></div><CoreSwitch checked={calendarSharing} label={t("Let plugins read your calendars")} onChange={(value) => { reportAction("calendar-sharing", setCalendarSharing(value).then(setCalendarSharingState)); }} /></div>
+              <GrantedFolderSettings />
+              </section>}
             </article>}
-            {settingsSection === "ai-cleanup" && <McpCleanupPanel projects={allObjects.filter((object) => object.type === "project" && !object.trashed_at)} flush={flushPendingSaveStrict} onTrashed={async () => { await reload(); await refreshTrash(); }} onError={showError} onNotice={showNotice} />}
+            {settingsSection === "ai-cleanup" && <McpCleanupPanel projects={allObjects.filter((object) => object.type === "project" && !object.trashed_at)} flush={flushPendingSaveStrict} onTrashed={async () => { await reload(); await refreshTrash(); }} onError={showError} onSuccess={actionSucceeded} onNotice={showNotice} />}
             {settingsSection === "recovery" && <article className="core-settings-section core-view-in">
-              <div className="core-settings-section-heading"><div><p className="core-eyebrow">{t("Recovery")}</p><h2>{t("Workspace safety")}</h2><p>{t("Recovery works from real backup files on disk — create one, restore from one, or drop one in from elsewhere.")}</p></div><span className="core-settings-mark"><LifeBuoy size={21} /></span></div>
+              <div className="core-settings-section-heading"><div><h2>{t("Backups and recovery")}</h2><p>{t("Recovery works from real backup files on disk — create one, restore from one, or drop one in from elsewhere.")}</p></div><span className="core-settings-mark"><LifeBuoy size={21} /></span></div>
               <div className="core-settings-group-heading"><h3>{t("Backup")}</h3><p>{t("Copies of the workspace database, kept on disk.")}</p></div><div className="core-settings-action"><div><strong>{t("Database backup")}</strong><p>{t("Create a copy of the current database before installing or changing plugins.")}</p></div><button type="button" className="core-button core-button-primary" onClick={() => void makeBackup()} disabled={busy}>{busy ? t("Creating…") : t("Create database backup")}</button></div>
 
               <div className="core-setting-row"><div><label htmlFor="core-backup-retention">{t("Keep newest backups")}</label><small>{t("Older backups beyond this count are deleted automatically, on both manual and automatic startup backups.")}</small></div><input id="core-backup-retention" type="number" className="core-settings-field" min={1} max={200} value={backupRetention} onChange={(event) => void changeBackupRetention(Number(event.target.value))} /></div>
@@ -4114,81 +4534,66 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
                   at a fixed height whether there are two backups or two
                   hundred. Row actions are under the right button, which is
                   what keeps a row one line tall. */}
+              <div className="core-settings-group-heading"><h3>{t("Backups")}</h3>{backupsDir && backups.length > 0 && <button type="button" className="core-secondary-action" title={backupsDir} onClick={() => reportAction("backups-folder", openPath(backupsDir))}>{t("Open folder")}</button>}</div>
               <div className="core-collection">
                 <div className="core-collection-summary">
                   <div>
-                    <strong>{t("Backups")}</strong>
                     <p>{backups.length === 0
                       ? t("None yet — create one above, or drop a .db file into the backups folder.")
                       : t("Latest: {when} · {size} · keeping {count} of {max}", { when: formatBackupDate(newestBackup!.modified_at), size: formatBackupSize(newestBackup!.size), count: backups.length, max: backupRetention })}</p>
                   </div>
-                  {backupsDir && backups.length > 0 && <button type="button" className="core-button" title={backupsDir} onClick={() => void openPath(backupsDir).catch(showError)}>{t("Open folder")}</button>}
                 </div>
+                {/* NO-262: the answer is asked right under the summary, above the list, where it is seen. */}
+                {deleteBackupTarget && <div className="core-restore-confirm core-delete-backup-confirm" role="alertdialog" ref={(node) => node?.scrollIntoView({ block: "nearest", behavior: "smooth" })}>
+                  <p><strong>{t("Delete {name}?", { name: deleteBackupTarget.filename })}</strong> {t("The backup file is deleted from this computer. This cannot be undone.")}</p>
+                  <div className="core-restore-confirm-actions">
+                    <button type="button" className="core-button" onClick={() => setDeleteBackupTarget(null)} disabled={busy}>{t("Cancel")}</button>
+                    <button type="button" className="core-button core-button-danger" onClick={() => { const target = deleteBackupTarget; setDeleteBackupTarget(null); void doDeleteBackup(target); }} disabled={busy}>{t("Delete backup")}</button>
+                  </div>
+                </div>}
+                {restoreTarget && <div className="core-restore-confirm" role="alertdialog">
+                  <p><strong>{t("Restore {name}?", { name: restoreTarget.filename })}</strong> {t("This replaces the current workspace database with this backup. The app will reload immediately after.")}</p>
+                  <div className="core-restore-confirm-actions">
+                    <button type="button" className="core-button" onClick={() => setRestoreTarget(null)} disabled={busy}>{t("Cancel")}</button>
+                    <button type="button" className="core-button core-button-danger" onClick={() => void doRestore(restoreTarget)} disabled={busy}>{busy ? t("Restoring…") : t("Restore and reload")}</button>
+                  </div>
+                </div>}
                 {backups.length > 0 && <details className="core-collection-disclosure">
                   <summary>{t("Show all {count}", { count: backups.length })}</summary>
                   {backups.map((backup) => <div className="core-collection-row" key={backup.path} onContextMenu={(event) => { event.preventDefault(); setRowMenu({ x: event.clientX, y: event.clientY, items: [
-                    { label: t("Restore from this backup"), run: () => setRestoreTarget(backup) },
-                    { label: t("Delete backup"), danger: true, run: () => void doDeleteBackup(backup) },
+                    { label: t("Restore from this backup"), icon: <History size={15} aria-hidden="true" />, run: () => { setDeleteBackupTarget(null); setRestoreTarget(backup); } },
+                    { label: t("Delete backup"), icon: <Trash2 size={15} aria-hidden="true" />, danger: true, run: () => { setRestoreTarget(null); setDeleteBackupTarget(backup); } },
                   ] }); }}>
                     <div><strong>{backup.filename}</strong><span className="core-collection-meta">{formatBackupDate(backup.modified_at)} · {formatBackupSize(backup.size)}</span></div>
                     {/* Visible, not right-click only: restoring is this list's whole job (D7). */}
-                    <button type="button" className="core-secondary-action" onClick={() => setRestoreTarget(backup)} disabled={busy}>{t("Restore")}</button>
+                    <button type="button" className="core-secondary-action" onClick={() => { setDeleteBackupTarget(null); setRestoreTarget(backup); }} disabled={busy}>{t("Restore")}</button>
                   </div>)}
                 </details>}
                 {backups.length > 0 && <p className="core-settings-hint">{t("Right-click a backup to delete it. A .db file copied into the backups folder shows up here too.")}</p>}
               </div>
 
-              {restoreTarget && <div className="core-restore-confirm" role="alertdialog">
-                <p><strong>{t("Restore {name}?", { name: restoreTarget.filename })}</strong> {t("This replaces the current workspace database with this backup. The app will reload immediately after.")}</p>
-                <div className="core-restore-confirm-actions">
-                  <button type="button" className="core-button" onClick={() => setRestoreTarget(null)} disabled={busy}>{t("Cancel")}</button>
-                  <button type="button" className="core-button core-button-danger" onClick={() => void doRestore(restoreTarget)} disabled={busy}>{busy ? t("Restoring…") : t("Restore and reload")}</button>
-                </div>
-              </div>}
-
+              <div className="core-settings-note"><strong>{t("How restoring works")}</strong><p>{t("Backups stay on this computer. Restoring replaces your current notes with the backup, and the backup is checked before anything is replaced.")}</p></div>
               <div className="core-settings-group-heading"><h3>{t("Storage cleanup")}</h3><p>{t("Pasted images that no note uses any more.")}</p></div><div className="core-settings-action"><div><strong>{t("Unused pasted images")}</strong><p>{mediaSweep === null ? t("Screenshots pasted into notes are stored as files. Check for ones no note, property or restorable version still uses.") : mediaSweep.files === 0 ? t("Nothing to clean up — every stored image is still in use.") : `${mediaSweep.files} unused image${mediaSweep.files === 1 ? "" : "s"} · ${formatBackupSize(mediaSweep.bytes)}`}</p></div>{mediaSweep && mediaSweep.files > 0
                 ? <button type="button" className="core-button core-button-danger" onClick={() => void checkOrphanMedia(true)} disabled={busy}>{t("Delete {count} unused files", { count: mediaSweep.files })}</button>
                 : <button type="button" className="core-button" onClick={() => void checkOrphanMedia(false)} disabled={busy}>{t("Check for unused images")}</button>}</div>
 
-              <div className="core-collection">
-                <div className="core-collection-summary">
-                  <div><strong>{t("Trash")}</strong><p>{trashObjects.length === 0 ? t("Empty.") : t("{count} items · restored to where they were, unchanged.", { count: trashObjects.length })}</p></div>
-                  {trashObjects.length > 0 && <button type="button" className="core-button core-button-danger" onClick={() => setPurgeConfirm({ ids: trashObjects.map((object) => object.id), label: t("everything in the trash") })} disabled={busy}>{t("Empty trash")}</button>}
-                </div>
-                {/* Visible buttons, not right-click: this list exists only to
-                    restore or finish deleting (D7). */}
-                {trashObjects.length > 0 && <details className="core-collection-disclosure" open={trashObjects.length <= 5 || undefined}>
-                  <summary>{t("Show all {count}", { count: trashObjects.length })}</summary>
-                  {trashObjects.map((object) => <div className="core-collection-row" key={object.id}>
-                    <div><strong>{object.title || t("Untitled note")}</strong><span className="core-collection-meta">{objectTypeLabel(object)}</span></div>
-                    <span className="core-collection-actions">
-                      <button type="button" className="core-secondary-action" onClick={() => void restoreFromTrash(object.id)} disabled={busy}>{t("Restore")}</button>
-                      <button type="button" className="core-secondary-action core-secondary-action-danger" onClick={() => setPurgeConfirm({ ids: trashTreeIds(object.id), label: `"${object.title || t("Untitled note")}"` })} disabled={busy}>{t("Delete forever")}</button>
-                    </span>
-                  </div>)}
-                </details>}
-                {purgeConfirm && <div className="core-restore-confirm" role="alertdialog">
-                  <p><strong>{t("Delete {name} for good?", { name: purgeConfirm.label })}</strong> {t("This cannot be undone.")}</p>
-                  <div className="core-restore-confirm-actions">
-                    <button type="button" className="core-button core-button-secondary" onClick={() => setPurgeConfirm(null)} disabled={busy}>{t("Cancel")}</button>
-                    <button type="button" className="core-button core-button-danger" onClick={() => void deleteForever(purgeConfirm.ids)} disabled={busy}>{t("Delete forever")}</button>
-                  </div>
-                </div>}
-              </div>
-              <div className="core-settings-note"><strong>{t("How restoring works")}</strong><p>{t("Backups stay on this computer. Restoring replaces your current notes with the backup, and the backup is checked before anything is replaced.")}</p></div>
+              <TrashPanel key={trashRevision} busy={busy} setBusy={setBusy} reload={reload} showNotice={showNotice} typeLabel={typeLabel} openLog={() => {
+                navigateToSettingsSection("ai-cleanup");
+                requestAnimationFrame(() => document.getElementById("cleanup-log")?.scrollIntoView());
+              }}/>
             </article>}
-            {settingsSection === "updates" && <CoreUpdateSection />}
             {settingsSection === "about" && <article className="core-settings-section core-view-in">
-              <div className="core-settings-section-heading"><div><p className="core-eyebrow">{t("About")}</p><h2>Notible</h2><p>{t("Which version you are running, and what is new in it.")}</p></div><span className="core-settings-mark"><Info size={21} /></span></div>
+              <div className="core-settings-section-heading"><div><h2>{t("About and updates")}</h2><p>{t("Which version you are running, what is new in it, and updates.")}</p></div><span className="core-settings-mark"><Info size={21} /></span></div>
               <div className="core-setting-row"><div><label>{t("Version")}</label></div><span className="core-setting-value">{packageJson.version}</span></div>
+              <CoreUpdateSection />
               <div className="core-setting-row"><div><label>{t("Your notes are stored")}</label></div><span className="core-setting-value">{t("On this computer")}</span></div>
-              <div className="core-settings-action"><div><strong>{t("Release notes")}</strong><p>{t("What changed in this version.")}</p></div><button type="button" className="core-button core-button-primary" onClick={() => setShowReleaseNotes(true)}>{t("Release notes")}</button></div>
+              <div className="core-settings-action"><div><strong>{t("Release notes")}</strong><p>{t("What changed in this version.")}</p></div><button type="button" className="core-button" onClick={() => setShowReleaseNotes(true)}>{t("Open")}</button></div>
               <div className="core-setting-row">
-                <div><small>{t("Open a public GitHub issue with your app version and operating system.")}</small></div>
+                <div><label>{t("Found a bug?")}</label><small>{t("Open a public GitHub issue with your app version and operating system.")}</small></div>
                 <button type="button" className="core-button" onClick={reportBug}>{t("Report a bug")}</button>
               </div>
               <div className="core-setting-row">
-                <div><small>{t("Share an idea or suggestion in a public GitHub issue.")}</small></div>
+                <div><label>{t("Have an idea?")}</label><small>{t("Share an idea or suggestion in a public GitHub issue.")}</small></div>
                 <button type="button" className="core-button" onClick={sendFeedback}>{t("Send feedback")}</button>
               </div>
               <div className="core-setting-row">
@@ -4199,9 +4604,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
               <details className="core-collection-disclosure core-about-technical">
                 <summary>{t("Technical details")}</summary>
                 <div className="core-setting-row"><div><label>{t("Plugin API")}</label><small>{t("Contract version every installed plugin is checked against.")}</small></div><span className="core-setting-value">{EXTENSION_API_VERSION}</span></div>
-                <div className="core-setting-row"><div><label>{t("Database")}</label><small>{t("Engine that stores your notes.")}</small></div><span className="core-setting-value">SQLite · local-first</span></div>
+                <div className="core-setting-row"><div><label>{t("Database")}</label><small>{t("Engine that stores your notes.")}</small></div><span className="core-setting-value">{t("SQLite · local-first")}</span></div>
                 <div className="core-setting-row"><div><label>{t("Frontend")}</label><small>{t("Bundle served by the app shell.")}</small></div><span className="core-setting-value">dist-core</span></div>
-                <div className="core-settings-action"><div><strong>{t("Plugin API reference")}</strong><p>{t("For people writing plugins. Opens in your browser.")}</p></div><button type="button" className="core-button" onClick={() => void openUrl("https://notible.app/docs/plugin-api").catch(showError)}>{t("Plugin API")}</button></div>
+                <div className="core-settings-action"><div><strong>{t("Plugin API reference")}</strong><p>{t("For people writing plugins. Opens in your browser.")}</p></div><button type="button" className="core-button" onClick={() => reportAction("plugin-api", openUrl("https://notible.app/docs/plugin-api"))}>{t("Plugin API")}</button></div>
                 <div className="core-settings-action"><div><strong>{t("Developer pack")}</strong><p>{t("A working two-file plugin plus the API types and reference docs, saved to a folder you pick.")}</p></div><button type="button" className="core-button" onClick={() => void downloadDevkit()} disabled={pluginBusy}><Download size={14} /> {t("Developer pack")}</button></div>
               </details>
             </article>}
@@ -4226,16 +4631,26 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         toText={textFromDocument}
         beforeRestore={async () => { if (selectedIdRef.current === historyFor.id) await flushPendingSave(); }}
         t={t}
-        onRestored={(restored) => { setHistoryFor(restored); if (selectedIdRef.current === restored.id) loadEditor(restored); }}
-        onError={showError}
+        initialEntryId={historyEntry}
+        onRestored={(restored) => { setHistoryEntry(null); setHistoryFor(restored); if (selectedIdRef.current === restored.id) loadEditor(restored); }}
+        onError={showError} onSuccess={actionSucceeded}
         onNotice={showNotice}
-        onClose={() => setHistoryFor(null)}
+        onClose={() => { setHistoryEntry(null); setHistoryFor(null); }}
       />}
       {rowMenu && <div className="core-create-menu core-row-context-menu" role="menu" ref={rowMenuRef} style={{ position: "fixed", left: rowMenu.x, top: rowMenu.y }}>
-        {rowMenu.items.map((item) => <button type="button" key={item.label} className={item.danger ? "core-menu-item-danger" : undefined} disabled={busy} onClick={() => { item.run(); setRowMenu(null); }}>{item.label}</button>)}
+        {rowMenu.items.map((item) => <button type="button" key={item.label} className={item.danger ? "core-menu-item-danger" : undefined} disabled={busy} onClick={() => { item.run(); setRowMenu(null); }}>{item.icon}{item.label}</button>)}
       </div>}
-      <CoreUpdateToast />
-      <CoreOverlayHost />
+      {/* CCS/1 RULE:NOTICE-REGION | one bottom-right stack for every notice: plugin notices, update toast, Core error, Core notice (NO-218)
+          RULE:under menus, popovers and dialogs; never over the header's controls */}
+      <div className="core-toast-region" data-notible-region="notices">
+        <div className="core-toast-slot" ref={pluginNoticeSlotRef} />
+        <div className="core-toast-slot" ref={updateToastSlotRef} />
+        {error && <div className="core-alert" role="alert"><span>{error.message}</span><button type="button" className="core-notice-close" onClick={() => setError(null)} aria-label={t("Close")} title={t("Close")}>×</button></div>}
+        {notice && <div className="core-notice" role="status" key={notice.id}><span>{notice.text}</span>{notice.action && <button type="button" className="core-notice-action" onClick={() => { const action = notice.action; setNotice(null); action?.run(); }}>{notice.action.label}</button>}<button type="button" className="core-notice-close" onClick={() => setNotice(null)} aria-label={t("Close")} title={t("Close")}>×</button></div>}
+        {overwriteNotice && <div className="core-notice" role="status" key={`overwrite-${overwriteNotice.key}`} data-notice="overwrite"><span>{overwriteNotice.objectId === selectedId ? t("This note was also changed elsewhere. Your text was kept.") : t("“{title}” was also changed elsewhere. Your text was kept.", { title: overwriteNotice.title || t("Untitled note") })}</span><button type="button" className="core-notice-action" onClick={() => void showOtherVersion(overwriteNotice)}>{t("Show the other version")}</button><button type="button" className="core-notice-close" onClick={() => setOverwriteNotice(null)} aria-label={t("Close")} title={t("Close")}>×</button></div>}
+      </div>
+      <CoreUpdateToast slot={toastRegion.update} />
+      <CoreOverlayHost noticeSlot={toastRegion.plugin} />
       {modulePicker && (
         <ContainerModulePicker
           objectKind={modulePicker.kind}

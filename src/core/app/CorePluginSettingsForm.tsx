@@ -3,7 +3,7 @@ import type { PluginContext, SettingsField, SettingsSchema } from "../extensions
 import { coreHost } from "./CoreOnlyApp";
 import { HotkeyRecorder, effectiveHotkey, useHotkeyOverrides } from "./CorePluginSurfaces.tsx";
 import { useCoreI18n } from "./core-i18n.ts";
-import { Select } from "../ui/index.ts";
+import { Toggle, Select } from "../ui/index.ts";
 
 /**
  * D17 — Core renders a plugin's declared settings.
@@ -63,7 +63,7 @@ function PluginSettingsRow({ plugin, field }: { plugin: PluginContext; field: Se
         {field.description && <small>{field.description}</small>}
       </div>
       {field.kind === "toggle" && (
-        <input id={inputId} type="checkbox" checked={Boolean(value)} onChange={(event) => commit(event.target.checked)} />
+        <Toggle id={inputId} checked={Boolean(value)} onChange={(checked) => commit(checked)} />
       )}
       {field.kind === "text" && (
         <input id={inputId} type="text" value={String(value ?? "")} placeholder={field.placeholder} onChange={(event) => commit(event.target.value)} />

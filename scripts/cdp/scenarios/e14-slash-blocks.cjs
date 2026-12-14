@@ -88,14 +88,56 @@ writeFileSync(png, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAA
     await page.getByRole("button", { name: /^Install/ }).first().click();
     await page.getByRole("dialog").getByRole("button", { name: "Install", exact: true }).click();
     await page.getByRole("button", { name: /Notible Tables.*Installed/ }).or(page.getByRole("button", { name: "Installed", exact: true })).first().waitFor({ timeout: 60000 }); // the list hides below 1400 px
-    await page.getByRole("button", { name: "Notes", exact: true }).first().click();
+    await page.locator(".core-list-heading-link").first().click();
     await newNote("E14 data table");
     await type("before /tab");
-    await pick("New data table");
+    // Since E14b the "/" command is the inline table; the standalone one is only in "+" (slashMenu: false).
+    await pick("Insert data table");
     await page.waitForTimeout(1500);
     const text = await editorText();
-    check(!text.includes("/tab"), `"/tab" is gone after choosing New data table with Enter (note: ${JSON.stringify(text)})`);
-    check(await page.locator(".core-object-row", { hasText: "New table" }).count() >= 1, "New data table chosen with Enter creates the table");
+    check(!text.includes("/tab"), `"/tab" is gone after choosing Insert data table with Enter (note: ${JSON.stringify(text)})`);
+    check(await editor.locator('pre[data-lang="notible-table"]').count() === 1, "Insert data table chosen with Enter puts a data table in the note", await editor.evaluate((el) => el.innerHTML.slice(0, 400)));
+
+    // NO-250 WIDGET-SOURCE: the table's JSON source is never shown, read, copied or entered.
+    const table = editor.locator('pre[data-lang="notible-table"]');
+    await table.locator(".core-code-render.nq-ready").waitFor({ timeout: 5000 });
+    await page.waitForTimeout(800);
+    const stored = () => page.evaluate(async () => {
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      const found = (await invoke("list_objects", {})).find((object) => object.title === "E14 data table");
+      return (await invoke("get_object", { id: found.id })).content;
+    });
+    const storedBefore = await stored();
+    const json = /"v":1|"columns"/u;
+    check(!json.test(await editorText()), "NO-250 the data table's JSON is not in the note's text (screen readers, find)", (await editorText()).slice(0, 200));
+    // NO-254 READER-TEXT: the footer counts "before", not the table's JSON.
+    // The character count is in the footer's tooltip (NOTE-LOOK-B).
+    const footer = page.locator(".core-editor-stats").first();
+    const stats = `${await footer.textContent()} | ${await footer.getAttribute("title")}`;
+    check(/(^|\D)1 word(?!s)/u.test(stats) && /(^|\D)6 characters\b/u.test(stats), "NO-254 a note with \"before\" and an empty data table counts 1 word, 6 characters", stats);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await editor.locator("p").first().click();
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("Control+Shift+End");
+    await page.keyboard.press("Control+c");
+    await page.waitForTimeout(300);
+    const copied = await page.evaluate(async () => { const out = []; for (const item of await navigator.clipboard.read()) for (const kind of item.types) out.push(await (await item.getType(kind)).text()); return out.join("\n"); });
+    check(!json.test(copied), "NO-250 copying across the data table carries no JSON", copied.slice(0, 200));
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("End");
+    await page.keyboard.press("ArrowDown");
+    await page.waitForTimeout(400);
+    const opened = await table.evaluate((pre) => ({ editing: pre.classList.contains("is-editing"), height: pre.querySelector("code").getBoundingClientRect().height }));
+    check(!opened.editing && opened.height === 0, "NO-250 ArrowDown from the line above does not open the table's JSON", JSON.stringify(opened));
+    // An empty spot on the toolbar (the language name opens the language menu).
+    const bar = await table.locator(".core-code-toolbar").boundingBox();
+    await page.mouse.click(bar.x + bar.width / 2, bar.y + bar.height / 2);
+    await page.waitForTimeout(400);
+    const edited = await table.evaluate((pre) => ({ editing: pre.classList.contains("is-editing"), visibility: getComputedStyle(pre.querySelector("code")).visibility, inCode: pre.querySelector("code").contains(getSelection().anchorNode) }));
+    check(edited.editing && edited.visibility === "visible" && edited.inCode, "NO-250 the toolbar's Edit still opens the source for hand editing", JSON.stringify(edited));
+    await editor.locator("p").first().click();
+    await page.waitForTimeout(1500);
+    check(await stored() === storedBefore, "NO-250 the stored table fence is unchanged byte for byte");
   } catch (error) {
     check(false, `scenario crashed: ${error.message.split("\n")[0]}`);
   } finally {

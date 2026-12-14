@@ -197,7 +197,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .core-sidebar-footer { margin-top: auto; display: grid; grid-template-columns: 9px 1fr; align-items: center; gap: 6px; padding: 10px 10px; color: var(--core-muted); font-size: 11px; }
 .core-sidebar-footer small { grid-column: 2; color: var(--core-faint); }
 .core-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--core-success); box-shadow: 0 0 0 3px var(--core-success-surface); }
-.core-main { display: flex; min-width: 0; min-height: 0; flex-direction: column; padding: clamp(16px, 2vw, 30px) clamp(16px, 2vw, 32px) clamp(20px, 2.5vw, 36px); overflow: auto; }
+.core-main { display: flex; min-width: 0; min-height: 0; flex-direction: column; padding: clamp(16px, 2vw, 30px) clamp(16px, 2vw, 32px) clamp(20px, 2.5vw, 36px); overflow: auto; scrollbar-gutter: stable; }
 .core-topbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; width: 100%; margin: 0 0 24px; }
 .core-topbar h1 { margin: 4px 0 0; font-size: 29px; letter-spacing: -.04em; }
 .core-eyebrow { margin: 0; color: var(--core-faint); font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
@@ -209,7 +209,21 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 /* A notice floats instead of pushing the page down for four seconds: in the
    flow it made every screen jump when it came and went (CE47). Top right,
    clear of the update card and plugin notices at the bottom. */
-.core-main > .core-notice { position: fixed; top: 14px; right: 18px; z-index: 96; width: auto; max-width: min(420px, calc(100vw - 36px)); margin: 0; box-shadow: 0 10px 28px rgb(0 0 0 / 14%); animation: core-view-in 160ms ease-out; }
+/* CCS/1 RULE:NOTICE-REGION (NO-218) | every notice (Core notice, Core error, plugin notices, update toast) stacks bottom-right in .core-toast-region
+   RULE:z-index 36 = over page content and the history panel (35), under every menu (40-60), popover (60) and dialog (80+)
+   WHY:top-right sat on the header's back arrow and the ⋯ menu, and over the Modules dialog */
+.core-toast-region { position: fixed; right: 18px; bottom: 18px; z-index: 36; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: min(460px, calc(100vw - 36px)); pointer-events: none; }
+.core-toast-slot { display: contents; }
+.core-toast-region .core-notice, .core-toast-region .core-alert, .core-toast-region .core-plugin-notice-stack, .core-toast-region .core-update-toast { pointer-events: auto; }
+.core-toast-region .core-notice, .core-toast-region .core-alert { display: flex; align-items: center; gap: 10px; width: auto; max-width: 100%; margin: 0; padding: 8px 8px 8px 12px; box-shadow: 0 10px 28px rgb(0 0 0 / 14%); animation: core-view-in 160ms ease-out; overflow-wrap: anywhere; }
+.core-toast-region .core-plugin-notice-stack, .core-toast-region .core-update-toast { position: static; }
+.core-toast-region .core-plugin-notice-stack { align-items: stretch; }
+.core-notice-close, .core-plugin-notice-close { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-left: auto; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 16px; line-height: 1; opacity: .75; cursor: pointer; }
+.core-notice-action + .core-notice-close { margin-left: 0; }
+.core-notice-close:hover, .core-plugin-notice-close:hover { background: color-mix(in srgb, currentColor 12%, transparent); opacity: 1; }
+.core-notice-close:focus-visible, .core-plugin-notice-close:focus-visible { outline: 2px solid var(--core-accent); outline-offset: 1px; }
+.core-plugin-notice { position: relative; padding-right: 36px; }
+.core-plugin-notice-close { position: absolute; top: 6px; right: 6px; color: var(--core-muted); }
 .core-notes-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); width: 100%; min-height: 590px; height: max(590px, calc(100dvh - 126px)); margin: 0; overflow: hidden; border: 1px solid var(--core-line); border-radius: 12px; background: var(--core-surface); box-shadow: 0 10px 30px rgba(55, 48, 39, 0.08); }
 .core-list-panel { border-right: 1px solid var(--core-line-subtle); background: var(--core-bg); }
 .core-search { display: flex; gap: 5px; padding: 13px; border-bottom: 1px solid var(--core-line-subtle); }
@@ -349,6 +363,17 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .core-editor-content .core-md-tab { white-space: pre; tab-size: 4; }
 .core-editor-content .core-md-picture { margin: 4px 0 16px; }
 .core-editor-content .core-md-picture > .core-md-image { margin: 0; }
+/* REMOTE-IMAGE-CARD (NO-253): a web picture is not loaded; a quiet outlined card
+   names it and offers the download. The <img> holds only its address. */
+.core-md-remote-image { display: none !important; }
+.core-md-remote-card { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; padding: 6px 6px 6px 12px; border: 1px solid var(--core-line); border-radius: 8px; color: var(--core-text); font-size: .92em; line-height: 1.4; vertical-align: middle; user-select: none; }
+.core-md-remote-alt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-md-remote-host { color: var(--core-muted); font-size: .9em; white-space: nowrap; }
+.core-md-remote-download { display: none; border: 0; background: transparent; border-radius: 6px; color: var(--core-accent); padding: 4px 8px; cursor: pointer; font: inherit; white-space: nowrap; }
+.core-md-remote-download:hover:not(:disabled) { background: var(--core-hover); }
+.core-md-remote-download:disabled { color: var(--core-muted); cursor: default; }
+/* Only the editor can download; Version history and other read views show the card alone. */
+.core-editor-content .core-md-remote-download { display: inline-block; }
 /* Room under the last block: a note ending in a diagram or picture had no
    editor area left below it to click into. */
 .core-editor-content { padding-bottom: 96px; }
@@ -404,6 +429,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
    Only when the renderer has actually drawn a result (`.nq-ready`); an error
    or a still-loading block keeps its code visible. */
 .core-editor-content pre.core-code-block:has(> .core-code-render.nq-ready):not(.is-editing) > code { max-height: 0; padding-block: 0; overflow: hidden; opacity: 0; }
+/* NO-250 WIDGET-SOURCE: a widget's source (a data table's JSON) is not text of the note: out of innerText, copy, find and the caret's way. */
+.core-editor-content pre.core-code-block:has(> .core-code-render.nq-ready[data-persistent]):not(.is-editing) > code { visibility: hidden; }
 .core-editor-content pre.core-code-block:has(> .core-code-render.nq-ready):not(.is-editing) > .core-code-toolbar { cursor: pointer; }
 .core-editor-content pre.core-code-block:has(> .core-code-render.nq-ready):not(.is-editing) > .core-code-toolbar .core-code-lang::after { content: " · " attr(data-edit-label); opacity: .6; }
 .core-editor-content pre.core-code-block > .core-code-render { border-top: 1px solid var(--core-border-subtle); }
@@ -803,7 +830,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 @media (max-width: 800px) { .core-plugin-settings-layout { grid-template-columns: 1fr; } }
 .core-editor-body-wrap { position: relative; display: flex; min-width: 0; min-height: 0; flex: 1; }
 .core-editor-content-wrap { display: contents; }
-.core-selection-toolbar { position: absolute; z-index: 6; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--core-line); border-radius: 9px; background: var(--core-surface); box-shadow: 0 10px 30px rgb(37 31 24 / 20%); }
+.core-selection-toolbar { position: absolute; z-index: 40; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--core-line); border-radius: 9px; background: var(--core-surface); box-shadow: 0 10px 30px rgb(37 31 24 / 20%); }
 .core-editor-body-wrap:has(> .core-slash-menu) .core-selection-toolbar { display: none; }
 .core-selection-toolbar-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; color: var(--core-text); cursor: pointer; font-size: 13px; font-weight: 700; }
 .core-selection-toolbar-btn:hover { background: var(--core-hover); }
@@ -831,7 +858,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
   font: inherit;
   text-align: left;
 }
-.core-selection-toolbar-heading-options button:hover { background: var(--core-hover); }
+.core-selection-toolbar-heading-options button:hover,
+.core-selection-toolbar-heading-options button.is-active { background: var(--core-hover); }
 .core-selection-toolbar-italic { font-style: italic; }
 .core-selection-toolbar-underline { text-decoration: underline; }
 .core-selection-toolbar-strike { text-decoration: line-through; }
@@ -903,8 +931,6 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .core-object-tabs button:focus-visible { outline: 2px solid var(--core-accent); outline-offset: -2px; }
 .core-object-tabs-spacer { flex: 1; }
 /* A settings button, not another tab (S6). */
-.core-object-tabs-modules { display: inline-flex; align-items: center; gap: 5px; align-self: center; border: 1px solid var(--core-line); border-radius: 999px; padding: 4px 10px; background: transparent; color: var(--core-muted); font-size: 12px; cursor: pointer; }
-.core-object-tabs-modules:hover { color: var(--core-text); }
 /* A container surface (project board, timeline…) manages its own scrolling, so
    the panel hosting it must be exactly the height that is left, not at least a
    screenful like a note. Without this the whole chain grows to content and the
@@ -913,7 +939,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .core-editor-only:has(.core-container-slot) { flex: 1 1 auto; min-height: 0; align-items: stretch; }
 .core-editor-only .core-editor-panel:has(> .core-container-slot) { min-height: 0; }
 .core-container-slot-empty { display: grid; place-items: center; flex: 1; min-height: 200px; padding: 20px; border: 1px dashed var(--core-line); border-radius: 12px; color: var(--core-muted); text-align: center; }
-.core-slash-menu { position: absolute; z-index: 5; left: 16px; right: 16px; bottom: 12px; max-height: 288px; overflow: auto; scroll-padding: 6px; border: 1px solid var(--core-line); border-radius: 10px; padding: 6px; background: var(--core-surface); box-shadow: 0 14px 40px rgb(37 31 24 / 18%); }
+.core-slash-menu { position: absolute; z-index: 40; left: 16px; right: 16px; bottom: 12px; max-height: 288px; overflow: auto; scroll-padding: 6px; border: 1px solid var(--core-line); border-radius: 10px; padding: 6px; background: var(--core-surface); box-shadow: 0 14px 40px rgb(37 31 24 / 18%); }
 .core-slash-row { display: block; width: 100%; border: 0; border-top: 0; border-radius: 7px; background: transparent; padding: 7px 10px; cursor: pointer; font: inherit; text-align: left; }
 /* One line per command (V-SURFACES-01): the name, then a grey hint cut short. */
 .core-slash-row > div { display: flex; align-items: baseline; gap: 8px; min-width: 0; line-height: 1.45; }
@@ -1005,11 +1031,20 @@ body { min-width: 0; }
 .core-create-menu.core-row-context-menu { z-index: 60; max-width: min(260px, calc(100vw - 24px)); max-height: calc(100vh - 16px); overflow-y: auto; }
 .core-row-context-menu p { margin: 0; color: var(--core-text); font-size: 12px; line-height: 1.5; padding: 4px 6px; }
 .core-menu-item-danger { color: var(--core-danger) !important; }
-.core-row-delete-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
-.core-row-delete-actions button { width: auto; border: 1px solid var(--core-border); border-radius: 6px; padding: 6px 10px; background: var(--core-raised); font-size: 12px; }
-.core-row-delete-actions .core-button-danger { border-color: var(--core-danger); background: var(--core-danger); color: var(--core-on-accent); }
+.core-row-delete-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+.core-row-delete-actions > button[type="button"] { width: auto; white-space: normal; overflow-wrap: anywhere; border: 1px solid var(--core-border); border-radius: 6px; padding: 6px 10px; background: var(--core-raised); font-size: 12px; }
+.core-row-delete-actions > button.core-button-danger { border-color: var(--core-danger); background: var(--core-danger); color: var(--core-on-accent); }
 .core-move-wrap { position: relative; }
+/* NO-216: a container's ⋯ menu opens under the button, aligned to the header's right edge. */
+.core-create-menu.core-actions-menu-list { top: calc(100% + 6px); right: 0; left: auto; width: max-content; max-width: min(320px, calc(100vw - 24px)); overflow-x: hidden; }
+/* The delete confirmation's sentences wrap inside the menu's width. */
+.core-actions-menu-list > p { width: 260px; max-width: 100%; }
+.core-actions-menu-item { display: contents; }
+.core-actions-menu-separator { margin: 4px 2px; border: 0; border-top: 1px solid var(--core-line-subtle); }
 .core-create-menu.core-move-menu { top: calc(100% + 6px); right: 0; left: auto; width: min(390px, calc(100vw - 32px)); min-width: 0; overflow-x: hidden; }
+/* RULE:MOVE-MENU-START (NO-240): the note header's Move to… sits at the left of the content, so its
+   list opens from the button's left edge (right-aligned it reached under the sidebar). */
+.core-move-wrap-start > .core-create-menu.core-move-menu { left: 0; right: auto; }
 .core-move-menu > input { box-sizing: border-box; width: 100%; margin-bottom: 4px; }
 .core-move-results { max-height: min(305px, 42vh); overflow: hidden auto; overscroll-behavior: contain; }
 .core-move-heading { padding: 8px 8px 3px; margin: 0; color: var(--core-muted); font-size: 11px; font-weight: 600; }
@@ -1162,6 +1197,13 @@ body { min-width: 0; }
   font-size: 13px;
   font-weight: 650;
   line-height: 1.3;
+}
+.core-sidebar-widgets-toggle { position: relative; }
+.core-sidebar-widget-badge {
+  position: absolute; top: 0; right: 0; pointer-events: none;
+  min-width: 15px; padding: 0 3px; border-radius: 9px;
+  background: var(--core-accent); color: var(--core-on-accent);
+  font-size: 10px; font-weight: 700; line-height: 15px; text-align: center;
 }
 .core-sidebar-widgets-toggle:hover { background: var(--core-hover); }
 .core-sidebar-widgets-toggle:focus-visible { outline: 2px solid var(--core-accent); outline-offset: -2px; }
@@ -1348,16 +1390,6 @@ kbd { border: 1px solid var(--core-line); border-bottom-width: 2px; border-radiu
 .core-plugin-preference > div { display: grid; gap: 4px; }
 .core-plugin-preference strong { font-size: 13px; }
 .core-plugin-preference small { color: var(--core-muted); font-size: 13px; line-height: 1.5; }
-.core-switch { position: relative; display: inline-flex; flex: 0 0 auto; width: 40px; height: 24px; }
-.core-switch input { position: absolute; inset: 0; width: 100%; height: 100%; min-block-size: 0; margin: 0; border: 0; background: transparent; opacity: 0; cursor: pointer; }
-.core-switch span { display: block; width: 40px; height: 24px; border: 1px solid var(--core-border); border-radius: 999px; background: var(--core-hover); transition: background 160ms ease, border-color 160ms ease; }
-.core-switch span::after { content: ""; display: block; width: 18px; height: 18px; margin: 2px; border-radius: 50%; background: var(--core-raised); box-shadow: 0 1px 3px rgb(55 48 39 / 20%); transition: transform 160ms ease; }
-.core-switch input:checked + span { background: var(--core-accent); }
-.core-switch input:checked + span { border-color: var(--core-accent); }
-.core-switch input:checked + span::after { transform: translateX(16px); }
-.core-switch input:focus-visible + span { outline: 2px solid var(--core-accent); outline-offset: 2px; }
-.core-switch.is-disabled { cursor: not-allowed; opacity: .55; }
-.core-switch.is-disabled input { cursor: not-allowed; }
 .core-settings-link { display: inline-flex; align-items: center; gap: 7px; margin-top: 20px; border: 0; background: transparent; color: var(--core-accent); cursor: pointer; }
 .core-settings-link .is-rotated { transform: rotate(180deg); }
 @media (max-width: 850px) {
@@ -2021,7 +2053,6 @@ p:has(+ .core-row-delete-actions),
 .core-corner-caption { margin: 0; padding: 1px 6px; border-radius: 999px; background: var(--core-surface); color: var(--core-muted); font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
 
 /* R3: notice action, trash actions, tree rename, drag into a row, menu groups. */
-.core-main > .core-notice { display: flex; align-items: center; gap: 12px; }
 .core-notice-action { margin-left: auto; border: 0; border-radius: 6px; padding: 3px 10px; background: transparent; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 .core-notice-action:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
 .core-collection-actions { display: inline-flex; flex: none; gap: 4px; }
@@ -2042,9 +2073,7 @@ p:has(+ .core-row-delete-actions),
 .core-create-menu .core-create-target button { width: auto; margin-left: auto; padding: 2px 6px; color: var(--core-accent); font-size: 11px; white-space: nowrap; }
 .core-history-of { margin: 2px 0 0; color: var(--core-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
 .core-history-rendered { font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
-/* Errors float too (N2): in the flow they pushed the page down under the cursor. */
-.core-main > .core-alert { position: fixed; top: 14px; right: 18px; z-index: 97; display: flex; align-items: flex-start; gap: 10px; width: auto; max-width: min(460px, calc(100vw - 36px)); margin: 0; box-shadow: 0 10px 28px rgb(0 0 0 / 14%); animation: core-view-in 160ms ease-out; }
-.core-alert .core-notice-action { text-decoration: none; font-size: 16px; line-height: 1; padding: 0 4px; }
+/* Errors float too (N2): in the flow they pushed the page down under the cursor. Placed in .core-toast-region (NO-218). */
 
 /* Plugins, 0.93.1 (audit): an Update chip only when there is one; guides folded;
    permissions as a short list; below 1400 px the list or the details, never both stacked. */
@@ -2065,7 +2094,8 @@ p:has(+ .core-row-delete-actions),
 /* Note editor, 0.93.1 (audit). Wide screens: the note reads in a capped, centred column (D15,
    V-SCREENS-07). Narrow: Properties folds behind its toolbar button so the note gets the width
    (V-SURFACES-01); the stats stay on one line. */
-.core-editor-panel.is-note > :not(.core-editor-toolbar) { width: 100%; max-inline-size: 860px; margin-inline: auto; }
+/* NO-256: the header too, so the title lines up with the body at every width. */
+.core-editor-panel.is-note > * { width: 100%; max-inline-size: 860px; margin-inline: auto; }
 .core-editor-stats > * { white-space: nowrap; }
 .core-properties-toggle { display: none; }
 .core-properties-toggle.is-active { color: var(--core-accent); background: var(--core-selected); }
@@ -2077,7 +2107,6 @@ p:has(+ .core-row-delete-actions),
 .core-object-tabbar { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 10px; border-bottom: 1px solid var(--core-line-subtle); }
 .core-object-tabbar > .core-object-tabs { flex: 1 1 auto; min-width: 0; margin-bottom: 0; border-bottom: 0; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
 .core-object-tabbar > .core-object-tabs::-webkit-scrollbar { display: none; }
-.core-object-tabbar > .core-object-tabs-modules { flex: none; }
 .core-hotkey-caps { display: inline-flex; align-items: center; gap: 3px; }
 .core-hotkey-caps > span { display: inline-flex; align-items: center; gap: 3px; }
 
@@ -2147,3 +2176,361 @@ p:has(+ .core-row-delete-actions),
 /* M6: the plugins line closes the + menu, set apart by a rule. */
 .core-create-menu .core-create-more { border-top: 1px solid var(--core-line-subtle); margin-top: 4px; padding-top: 8px; }
 .core-setting-inline { display: inline-flex; align-items: center; gap: 8px; }
+
+/* CCS/1 RULE:NOTE-LOOK-B (NO-256) The note page, variant B: title, a quiet Properties icon and one ⋯;
+   the routine save status is for screen readers only; one quiet footer line; a grouped "/" menu. */
+.core-editor-status-group .core-dirty { position: absolute; width: 1px; min-width: 0; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.is-note .core-editor-actions .core-icon-action { border-color: transparent; background: transparent; color: var(--core-muted); }
+.is-note .core-editor-actions .core-icon-action:hover:not(:disabled), .is-note .core-editor-actions .core-icon-action[aria-expanded="true"] { color: var(--core-text); background: var(--core-hover); }
+.is-note .core-editor-actions .core-properties-toggle.is-active { color: var(--core-accent); background: var(--core-selected); }
+.core-save-alert { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 2px 0 0; color: var(--core-muted); font-size: 12px; }
+.core-save-alert.is-failed { color: var(--core-danger); }
+/* NO-259: under a note's title the line sits in the gap below the header, out of
+   flow, so the header keeps its height and Properties and ⋯ don't move. */
+.core-container-heading > div { position: relative; }
+.core-container-heading .core-save-alert { position: absolute; top: 100%; left: 0; right: 0; }
+.core-save-alert button { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.core-editor-stats { gap: 6px 14px; align-items: baseline; }
+.core-backlinks-toggle { display: inline-flex; align-items: center; gap: 3px; padding: 0; border: 0; background: none; color: var(--core-accent); font: inherit; cursor: pointer; }
+.core-backlinks-toggle:hover { text-decoration: underline; }
+.core-backlinks-toggle svg { transition: transform .12s ease; }
+.core-backlinks-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.core-backlinks { margin-top: 10px; padding-top: 8px; }
+.core-backlinks-list { margin-top: 0; }
+/* The "/" menu: hint, group headings, heading level chips, and a fade while more rows are below. */
+@property --core-slash-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes core-slash-fade { from { --core-slash-fade: 28px; } 94% { --core-slash-fade: 28px; } to { --core-slash-fade: 0px; } }
+.core-slash-menu[aria-label] { padding-top: 0; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--core-slash-fade)), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - var(--core-slash-fade)), transparent); animation: core-slash-fade linear; animation-timeline: scroll(self); }
+.core-slash-hint { position: sticky; top: 0; z-index: 1; margin: 0 -6px 2px; padding: 8px 16px 6px; border-bottom: 1px solid var(--core-line-subtle); background: var(--core-surface); color: var(--core-muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-slash-menu:not(:has(.core-slash-hint)) { padding-top: 6px; }
+.core-slash-group { padding: 8px 10px 3px; color: var(--core-muted); font-size: 10.5px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.core-slash-row { padding: 5px 10px; }
+.core-slash-chips { display: inline-flex; flex: none; gap: 4px; margin-left: 6px; }
+.core-slash-chip { min-width: 20px; padding: 0 5px; border: 1px solid var(--core-line); border-radius: 5px; background: transparent; color: var(--core-muted); font: inherit; font-size: 11px; line-height: 18px; cursor: pointer; }
+.core-slash-chip:hover, .core-slash-chip.is-picked { border-color: var(--core-accent); color: var(--core-accent); }
+
+/* ---------- NO-261: sidebar variant B (NO-230) ----------
+   CCS/1 RULE:SIDEBAR-ONLY-TREE-SCROLLS One top row, one icon row of views, the
+   tree takes the rest, one footer row. The sidebar itself never scrolls (clip,
+   not hidden: focus and scrollIntoView cannot move a clipped box); only the tree
+   does, so the logo, bell, + and search stay in view on short windows. */
+.core-shell .core-sidebar-content { overflow: clip; }
+.core-sidebar-top { display: flex; align-items: center; gap: 6px; min-width: 0; flex: none; }
+.core-sidebar-top .core-brand { flex: 1 1 auto; min-width: 0; padding: 0 4px 0 10px; }
+.core-shell .core-sidebar-top .core-sidebar-actions { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 2px; padding: 0; }
+/* Search and the ribbon are quiet icons; + is the one filled button. */
+.core-shell .core-sidebar-top .core-search-action,
+.core-shell .core-sidebar-top [data-slot="workspace.ribbon"] button {
+  width: 30px; height: 30px; min-block-size: 30px; flex: 0 0 30px;
+  border-color: transparent; background: transparent; color: var(--core-muted); box-shadow: none;
+}
+.core-shell .core-sidebar-top .core-search-action:hover,
+.core-shell .core-sidebar-top [data-slot="workspace.ribbon"] button:hover { border-color: transparent; background: var(--core-hover); color: var(--core-ink); }
+.core-shell .core-sidebar-top .core-search-action.is-active { border-color: transparent; background: var(--core-selected); color: var(--core-ink); box-shadow: none; }
+.core-shell .core-sidebar-top .core-new-button { width: 32px; height: 32px; min-block-size: 32px; flex-basis: 32px; }
+.core-sidebar-top [data-slot="workspace.ribbon"] { gap: 2px; }
+.core-sidebar-top [data-slot="workspace.ribbon"] .core-plugin-mount > * { width: auto; padding: 0; }
+/* Notifications' unread count sat on a filled bell; on a quiet one it needs its own fill. */
+.core-sidebar-top .nnot-badge { top: 0; right: 0; background: var(--core-accent); color: var(--core-on-accent); }
+
+.core-shell .core-nav { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 2px 6px; border-bottom: 1px solid var(--core-line-subtle); }
+/* CCS/1 RULE:ICON-BUTTON-CENTRED icon-only button = one centred grid cell
+   WHY:NO-289. The older labelled-row rules (.core-nav button "20px 1fr auto";
+   .core-sidebar-widgets-toggle justify-content:space-between) still applied and
+   pinned the icon 8-10 CSS px left of its own hover background.
+   grid-template:none + place-content:center undoes both.
+   DEP:scripts/cdp/scenarios/icon-centring.cjs measures every icon button (±1 device px). */
+.core-shell .core-nav button, .core-shell .core-nav button.is-plugin-view,
+.core-shell .core-sidebar-utilities .core-sidebar-foot-icon { grid-template: none / none; place-content: center; }
+.core-shell .core-nav button, .core-shell .core-nav button.is-plugin-view { display: inline-grid; place-items: center; width: 36px; height: 32px; min-height: 0; padding: 0; }
+.core-shell.core-compact .core-nav button { padding-block: 0; }
+
+.core-visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+.core-shell .core-sidebar-notes { flex: 1 1 auto; min-block-size: 0; padding-top: 0; border-top: 0; }
+.core-shell .core-sidebar-tree-scroll { min-block-size: 0; }
+.core-shell .core-sidebar-notes .core-sidebar-tree-scroll > .core-list-heading { padding-top: 6px; }
+.core-sidebar-tree-scroll > .core-list-heading { position: sticky; top: 0; z-index: 5; background: var(--notible-sidebar-background, var(--core-bg)); box-shadow: 0 1px 0 var(--core-line-subtle); }
+.core-list-heading-link { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.core-list-heading-link:hover { color: var(--core-ink); }
+.core-list-heading-link:focus-visible { outline: 2px solid var(--core-accent); outline-offset: 2px; border-radius: 3px; }
+
+/* Widgets: a panel above the footer, its own scroll, never taller than a third of the window. */
+.core-shell .core-sidebar-widgets { flex: none; max-block-size: min(320px, 34dvh); overflow-y: auto; scrollbar-width: thin; padding: 6px 4px; border: 1px solid var(--core-line); border-radius: 10px; background: var(--core-surface); }
+.core-shell .core-sidebar-widgets[hidden] { display: none; }
+.core-sidebar-widgets-title { margin: 0; padding: 4px 8px 6px; color: var(--core-muted); font-size: 10.5px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+
+/* Footer: Settings with its label, then icon buttons. */
+.core-shell .core-sidebar-utilities { position: relative; display: flex; align-items: center; gap: 2px; flex: none; }
+.core-shell .core-sidebar-utilities .core-settings-launcher { width: auto; margin-top: 0; }
+.core-shell .core-sidebar-utilities .core-settings-launcher-main { flex: 1 1 auto; min-width: 0; }
+.core-shell .core-sidebar-utilities .core-sidebar-foot-icon { flex: none; display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--core-muted); cursor: pointer; }
+.core-shell .core-sidebar-utilities .core-sidebar-foot-icon:hover,
+.core-shell .core-sidebar-utilities .core-sidebar-foot-icon.is-active { background: var(--core-selected); color: var(--core-ink); }
+.core-shell .core-sidebar-utilities .core-sidebar-foot-icon:focus-visible { outline: 2px solid var(--core-accent); outline-offset: -2px; }
+
+/* CCS/1 RULE:CORNER-COMPACT-NIB Nib as a small face in the footer row. Its panel
+   and bubbles open upward from the footer, as wide as the sidebar (NO-207). The
+   boxes between Nib and the footer must not be containing blocks. */
+/* A fixed 36px slot: Nib hides its face while its panel is open, and the footer must not shift. */
+.core-sidebar-utilities > .core-corner.is-compact { flex: none; display: block; position: static; width: 36px; height: 36px; }
+.core-sidebar-utilities > .core-corner.is-compact > .core-corner-box,
+.core-sidebar-utilities > .core-corner.is-compact .core-plugin-mount { max-width: none; max-height: none; overflow: visible; contain: none; position: static; }
+.core-sidebar .core-corner.is-compact .nib { position: static; min-block-size: 0; display: block; }
+.core-sidebar .core-corner.is-compact .nib-wake { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; }
+.core-sidebar .core-corner.is-compact .nib-wake:hover { background: var(--core-selected); }
+.core-sidebar .core-corner.is-compact .nib-wake .nib-face { width: 24px !important; height: 24px !important; }
+/* CCS/1 RULE:ICON-BUTTON-CENTRED WHY:Nib lifts its face 1px on hover (plugin CSS); in the footer slot that left it off its hover background (NO-289). The captioned dock keeps the lift. */
+.core-sidebar .core-corner.is-compact .nib-wake:hover .nib-face { transform: none; }
+.core-sidebar .core-corner.is-compact .nib-panel { position: absolute; inset-inline: 0; inset-block-end: calc(100% + 6px); width: auto; z-index: 6; box-shadow: 0 12px 32px rgb(0 0 0 / 18%); }
+.core-sidebar .core-corner.is-compact .nib-bubble { position: absolute; inset-inline: 0; inset-block-end: calc(100% + 6px); width: auto; max-width: none; margin: 0; z-index: 6; }
+
+/* The + menu in groups (NO-261): Core's kinds, the plugins' kinds, then import and the market. */
+.core-create-menu .core-create-group { margin: 0; padding: 8px 10px 2px; color: var(--core-muted); font-size: 10.5px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.core-create-menu .core-create-group:first-child, .core-create-menu .core-create-target + .core-create-group { padding-top: 4px; }
+.core-create-menu .core-create-separator { height: 1px; margin: 4px 8px; border: 0; background: var(--core-line-subtle); }
+
+/* ---------- NO-262: Settings variant A (NO-232) ----------
+   CCS/1 RULE:SETTINGS-ONE-PRIMARY At most one filled button per Settings page
+   (core-button-primary); every other plain core-button is outlined and quiet.
+   Danger buttons keep their own look. Includes the plugin details pane. */
+.core-settings-shell .core-button:not(.core-button-primary):not(.core-button-danger),
+.core-remove-plugin-dialog .core-button:not(.core-button-danger) {
+  border-color: var(--core-line); background: transparent; color: var(--core-ink); font-weight: 500;
+}
+.core-settings-shell .core-button:not(.core-button-primary):not(.core-button-danger):hover:not(:disabled),
+.core-remove-plugin-dialog .core-button:not(.core-button-danger):hover:not(:disabled) {
+  border-color: var(--core-accent); background: var(--core-hover); color: var(--core-ink);
+}
+.core-settings-nav { padding-top: 0; }
+.core-plugins-access { display: grid; gap: 0; margin-top: 18px; }
+.core-granted-folders > summary, .core-mcp-scopes > summary, .core-lang-github-disclosure > summary { cursor: pointer; }
+.core-granted-folders, .core-mcp-scopes, .core-lang-github-disclosure { margin-top: 6px; }
+.core-granted-path { overflow-wrap: anywhere; }
+.core-remove-plugin-dialog { max-width: min(440px, calc(100vw - 32px)); }
+.core-remove-plugin-dialog h3 { margin: 0 0 8px; }
+.core-remove-plugin-dialog p { margin: 0 0 16px; color: var(--core-muted); }
+/* One button size on every Settings page: a button used to take its row's font
+   (13 px in a setting row, 15 px in an action row), so two neighbours differed. */
+.core-settings-shell .core-button, .core-remove-plugin-dialog .core-button { font-size: 13px; }
+/* A long label in another language wraps inside the nav instead of running out of it. */
+.core-settings-nav button strong { display: block; white-space: normal; overflow-wrap: anywhere; }
+
+/* ---------- NO-263: Settings search, Sync, plugin settings first ---------- */
+.core-settings-search { position: relative; display: flex; align-items: center; margin: 0 0 8px; }
+.core-settings-search > svg { position: absolute; inset-inline-start: 10px; color: var(--core-muted); pointer-events: none; }
+.core-settings-search input { inline-size: 100%; min-block-size: 34px; border: 1px solid var(--core-border); border-radius: 7px; padding: 6px 10px 6px 30px; background: var(--core-raised); color: var(--core-text); font: inherit; font-size: 13px; outline: none; }
+.core-settings-search input:focus { border-color: var(--core-accent); box-shadow: 0 0 0 3px var(--core-selected-soft); }
+/* While searching, the results replace the section (which stays mounted, so nothing it holds is lost). */
+.core-settings-shell.is-searching .core-settings-detail > :not(.core-settings-results),
+.core-settings-shell.is-searching .core-plugins-detail-pane { display: none; }
+.core-settings-shell.is-searching .core-settings-nav button.is-active { background: transparent; color: var(--core-muted); }
+.core-settings-result { display: flex; inline-size: 100%; max-inline-size: min(100%, var(--core-measure)); align-items: center; justify-content: space-between; gap: 16px; border: 0; border-bottom: 1px solid var(--core-line-subtle); padding: 13px 4px; background: transparent; color: var(--core-ink); text-align: start; cursor: pointer; font: inherit; }
+.core-settings-result:hover, .core-settings-result:focus-visible { background: var(--core-hover); }
+.core-settings-result > span { display: grid; gap: 3px; min-inline-size: 0; }
+.core-settings-result strong { font-size: 14px; }
+.core-settings-result small { color: var(--core-muted); font-size: 13px; line-height: 1.45; }
+.core-settings-result > svg { flex: none; color: var(--core-muted); }
+/* A setting opened from search is marked for a moment. */
+.is-found { border-radius: 6px; background: var(--core-selected-soft); box-shadow: 0 0 0 6px var(--core-selected-soft); transition: background-color 600ms ease, box-shadow 600ms ease; }
+.core-inline-link { border: 0; padding: 0; background: none; color: var(--core-accent); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.core-sync-plugin { display: grid; gap: 4px; }
+.core-sync-plugin + .core-sync-plugin { margin-top: 24px; border-top: 1px solid var(--core-line-subtle); padding-top: 16px; }
+.core-plugin-about-fold { margin-top: 14px; border-top: 1px solid var(--core-line-subtle); padding-top: 10px; }
+.core-plugin-about-fold > summary { cursor: pointer; }
+.core-plugin-about-fold[open] > summary { margin-bottom: 8px; }
+
+.core-trash { margin-block-start: 28px; padding-block-start: 18px; border-block-start: 1px solid var(--core-border); }
+.core-trash .core-restore-confirm-actions { flex-wrap: wrap; }
+.core-trash .core-restore-confirm-actions button { white-space: normal; overflow-wrap: anywhere; }
+.core-trash .core-restore-confirm { overflow-wrap: anywhere; display: grid; gap: 8px; }
+.core-trash .core-restore-confirm ul, .core-trash-contents { max-block-size: 22vh; overflow: auto; overflow-wrap: anywhere; }
+.core-trash .core-collection-actions { flex-wrap: wrap; }
+.core-trash .core-secondary-action:disabled { opacity: .5; cursor: default; }
+.core-trash .core-collection-row { flex-wrap: wrap; }
+.core-trash .core-collection-row > div { flex: 1 1 18rem; flex-direction: column; gap: 4px; }
+.core-trash .core-collection-row strong, .core-trash .core-collection-meta { white-space: normal; overflow-wrap: anywhere; }
+.core-trash .core-collection-meta { color: var(--core-muted); font-size: 12px; opacity: 1; }
+.core-trash .core-collection-meta button { color: var(--core-accent); padding: 0; }
+.core-trash .core-restore-confirm.is-restore { border-color: var(--core-border); }
+
+
+/* ---------- NO-297: SETTINGS-LOOK-B (NO-291's pick) ----------
+   CCS/1 RULE:SETTINGS-LOOK-B Settings nav as direction A: no panel behind it, "Find a setting" with
+   its Ctrl K hint, a plain icon and name per item, the active one outlined with an accent icon.
+   Content as direction B: one title per screen with the section icon in an outlined box, content
+   capped at 720 px, and every group of settings one outlined card (1px, radius 12, no fill) with
+   hairlines between its rows. A card is a run of rows (setting rows, action rows, collections,
+   lists) between group headings, so panels and plugin forms get it without wrappers. The group
+   title sits above the card in muted text, its actions are accent text links on that line, and
+   notes go under the card as plain text. Controls are NO-295's kit (src/core/ui). */
+.core-shell .core-settings-shell, .core-shell .core-settings-shell.has-plugins-detail { grid-template-columns: 228px minmax(0, 720px); gap: 24px 40px; }
+@media (max-width: 1200px) {
+  .core-shell .core-settings-shell, .core-shell .core-settings-shell.has-plugins-detail { grid-template-columns: 196px minmax(0, 1fr); gap: 20px 28px; }
+}
+@media (max-width: 680px) {
+  .core-shell .core-settings-shell, .core-shell .core-settings-shell.has-plugins-detail { grid-template-columns: minmax(0, 1fr); }
+}
+.core-topbar.is-settings { align-items: center; margin-bottom: 12px; }
+.core-shell .core-settings-detail { min-width: 0; max-inline-size: 720px; }
+.core-shell .core-settings-detail :is(.core-setting-row, .core-settings-action, .core-settings-group-heading, .core-collection, .core-settings-hint, .core-settings-note, .core-lang-list, .core-lang-github, .core-settings-section-heading, .core-settings-result) { max-inline-size: none; }
+
+/* Nav (A). */
+.core-shell .core-settings-shell .core-settings-nav { gap: 2px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.core-shell .core-settings-shell .core-settings-nav button { grid-template-columns: 18px minmax(0, 1fr); gap: 12px; min-block-size: 38px; border: 1px solid transparent; border-radius: 8px; padding: 7px 12px; background: transparent; color: var(--core-text); }
+.core-shell .core-settings-shell .core-settings-nav button > svg { width: 17px; height: 17px; color: var(--core-muted); }
+.core-shell .core-settings-shell .core-settings-nav button strong { font-size: 14px; font-weight: 500; }
+.core-shell .core-settings-shell .core-settings-nav button:hover:not(.is-active) { border-color: transparent; background: var(--core-hover); color: var(--core-ink); }
+.core-shell .core-settings-shell .core-settings-nav button.is-active { border-color: var(--core-line); background: transparent; color: var(--core-ink); }
+.core-shell .core-settings-shell .core-settings-nav button.is-active strong { font-weight: 650; }
+.core-shell .core-settings-shell .core-settings-nav button.is-active > svg { color: var(--core-accent); }
+.core-shell .core-settings-shell.is-searching .core-settings-nav button.is-active { border-color: transparent; }
+.core-shell .core-settings-shell.is-searching .core-settings-nav button.is-active > svg { color: var(--core-muted); }
+.core-shell .core-settings-shell .core-settings-search { margin: 0 0 12px; }
+.core-shell .core-settings-shell .core-settings-search > svg { inset-inline-start: 12px; }
+.core-shell .core-settings-shell .core-settings-search input { min-block-size: 38px; border: 1px solid var(--core-line); border-radius: 9px; padding: 6px 58px 6px 34px; background: transparent; font-size: 13.5px; }
+.core-shell .core-settings-shell .core-settings-search input:focus { border-color: var(--core-accent); box-shadow: none; }
+.core-settings-search-key { position: absolute; inset-inline-end: 9px; padding: 1px 6px; border: 1px solid var(--core-line); border-radius: 5px; color: var(--core-muted); font-family: inherit; font-size: 11px; font-weight: 600; line-height: 1.5; pointer-events: none; }
+
+/* Title (B): the section icon in an outlined box beside it, a one-line description under it. */
+.core-shell .core-settings-shell .core-settings-section { padding: 0 0 64px; }
+.core-shell .core-settings-shell .core-settings-section-heading { align-items: flex-start; justify-content: flex-start; gap: 14px; margin: 0; padding: 0 0 6px; border-bottom: 0; }
+.core-shell .core-settings-shell .core-settings-mark { display: grid; order: -1; flex: none; place-items: center; width: 44px; height: 44px; border: 1px solid var(--core-line); border-radius: 11px; background: transparent; color: var(--core-accent); }
+.core-shell .core-settings-shell .core-settings-mark svg { width: 20px; height: 20px; }
+.core-shell .core-settings-shell .core-settings-section-heading h2 { margin: 0 0 3px; color: var(--core-ink); font-size: 26px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; }
+.core-shell .core-settings-shell .core-settings-section-heading p:not(.core-eyebrow) { max-width: none; color: var(--core-muted); font-size: 14px; line-height: 1.5; }
+
+/* Group titles (B): muted, above the card; group actions are accent text links on that line. */
+.core-shell .core-settings-shell :is(.core-settings-group-heading, .core-trash .core-settings-group-heading) { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 12px; margin: 26px 0 8px; padding: 0 4px; border: 0; }
+.core-shell .core-settings-shell .core-settings-section-heading + .core-settings-group-heading { margin-top: 18px; }
+.core-shell .core-settings-shell .core-settings-group-heading > div { display: contents; }
+.core-shell .core-settings-shell .core-settings-group-heading h3,
+.core-shell .core-settings-shell h3.core-lang-heading,
+.core-shell .core-settings-shell .core-plugin-settings-form h3,
+.core-shell .core-settings-shell .core-plugin-settings-block > strong { margin: 0; color: var(--core-muted); font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.core-shell .core-settings-shell h3.core-lang-heading { margin: 26px 4px 8px; }
+.core-shell .core-settings-shell .core-plugin-settings-form h3 { margin: 22px 4px 8px; }
+.core-shell .core-settings-shell .core-plugin-settings-block > strong { display: block; margin: 0 4px 8px; }
+.core-shell .core-settings-shell .core-plugin-settings-block { margin-top: 18px; padding-top: 0; border-top: 0; }
+.core-shell .core-settings-shell .core-settings-group-heading p { order: 2; flex-basis: 100%; max-width: none; margin: 2px 0 0; color: var(--core-muted); font-size: 12.5px; line-height: 1.5; }
+.core-shell .core-settings-shell .core-settings-group-heading :is(button, .core-secondary-action) { order: 1; margin-inline-start: auto; border: 0; padding: 0; background: none; color: var(--core-accent); font-size: 13px; font-weight: 600; cursor: pointer; }
+.core-shell .core-settings-shell .core-settings-group-heading :is(button, .core-secondary-action):hover:not(:disabled) { background: none; color: var(--core-accent-hover); text-decoration: underline; text-underline-offset: 3px; }
+.core-shell .core-settings-shell .core-settings-group-heading :is(button, .core-secondary-action):disabled { color: var(--core-faint); cursor: default; }
+
+/* Cards (B): a run of rows is one outlined card with hairlines between rows. */
+.core-shell .core-settings-shell :is(.core-setting-row, .core-settings-action, .core-collection, .core-hotkey-list, .core-plugin-hotkey-list, .core-lang-list) { box-sizing: border-box; margin: 0; border: 1px solid var(--core-line); border-block-width: 0; border-radius: 0; background: transparent; }
+.core-shell .core-settings-shell :is(.core-setting-row, .core-settings-action, .core-collection, .core-hotkey-list, .core-plugin-hotkey-list, .core-lang-list) + :is(.core-setting-row, .core-settings-action, .core-collection, .core-hotkey-list, .core-plugin-hotkey-list, .core-lang-list) { border-top: 1px solid var(--core-line-subtle); }
+.core-shell .core-settings-shell :is(.core-setting-row, .core-settings-action, .core-collection, .core-hotkey-list, .core-plugin-hotkey-list, .core-lang-list):not(:is(.core-setting-row, .core-settings-action, .core-collection, .core-hotkey-list, .core-plugin-hotkey-list, .core-lang-list) + *) { border-top-width: 1px; border-top-color: var(--core-line); border-start-start-radius: 12px; border-start-end-radius: 12px; }
+.core-shell .core-settings-shell :is(.core-setting-row, .core-settings-action, .core-collection, .core-hotkey-list, .core-plugin-hotkey-list, .core-lang-list):not(:has(+ :is(.core-setting-row, .core-settings-action, .core-collection, .core-hotkey-list, .core-plugin-hotkey-list, .core-lang-list))) { border-bottom-width: 1px; border-end-start-radius: 12px; border-end-end-radius: 12px; }
+.core-shell .core-settings-shell .core-setting-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 24px; padding: 14px 16px; color: var(--core-muted); font-size: 13px; }
+.core-shell .core-settings-shell .core-setting-row label { color: var(--core-ink); font-size: 14px; font-weight: 600; }
+.core-shell .core-settings-shell .core-setting-row small { margin-top: 3px; color: var(--core-muted); font-size: 13px; line-height: 1.45; }
+.core-shell .core-settings-shell .core-setting-row > :only-child { grid-column: 1 / -1; justify-self: start; }
+.core-shell .core-settings-shell .core-setting-row .nb-select { width: 200px; }
+.core-shell .core-settings-shell .core-setting-sidebar-tree { grid-template-columns: minmax(0, 1fr) auto; }
+.core-shell .core-settings-shell .core-setting-sidebar-tree .nb-select { width: 240px; }
+.core-shell .core-settings-shell .core-settings-action { gap: 24px; padding: 14px 16px; }
+.core-shell .core-settings-shell .core-settings-action strong { color: var(--core-ink); font-size: 14px; font-weight: 600; }
+.core-shell .core-settings-shell .core-settings-action p { margin-top: 3px; font-size: 13px; line-height: 1.45; }
+.core-shell.core-compact .core-settings-shell :is(.core-setting-row, .core-settings-action) { padding-block: 9px; }
+.core-shell .core-settings-shell .core-setting-value { font-size: 13px; }
+/* Inside a card: collections, the shortcut lists and language packs are rows with hairlines. */
+.core-shell .core-settings-shell .core-collection { display: grid; gap: 0; padding: 0; }
+.core-shell .core-settings-shell .core-collection-summary { padding: 12px 16px; border-bottom: 0; }
+.core-shell .core-settings-shell .core-collection-summary p { color: var(--core-muted); font-size: 13px; }
+.core-shell .core-settings-shell .core-collection-row { padding: 10px 16px; border-bottom: 0; border-top: 1px solid var(--core-line-subtle); }
+.core-shell .core-settings-shell .core-collection > .core-collection-row:first-child { border-top: 0; }
+.core-shell .core-settings-shell .core-collection > .core-settings-hint { margin: 0; padding: 10px 16px 12px; border-top: 1px solid var(--core-line-subtle); }
+.core-shell .core-settings-shell .core-collection > .core-collection-disclosure > summary { display: flex; padding: 10px 16px; border-top: 1px solid var(--core-line-subtle); }
+.core-shell .core-settings-shell .core-collection > .core-restore-confirm { margin: 0 12px 12px; }
+.core-shell .core-settings-shell :is(.core-hotkey-list, .core-plugin-hotkey-list) { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.core-shell .core-settings-shell :is(.core-hotkey-list, .core-plugin-hotkey-list) > div { padding: 10px 16px; border-bottom: 0; border-top: 1px solid var(--core-line-subtle); }
+.core-shell .core-settings-shell :is(.core-hotkey-list, .core-plugin-hotkey-list) > div:first-child { border-top: 0; }
+.core-shell .core-settings-shell .core-plugin-hotkey-list > .core-setting-row { border-inline: 0; border-radius: 0; }
+.core-shell .core-settings-shell .core-lang-row { padding: 12px 16px; border-bottom: 0; border-top: 1px solid var(--core-line-subtle); }
+.core-shell .core-settings-shell .core-lang-row:first-child { border-top: 0; }
+/* Notes go under the card as text: no ribbon, no fill. */
+.core-shell .core-settings-shell .core-settings-note { margin: 8px 0 0; border: 0; padding: 0 4px; background: none; }
+.core-shell .core-settings-shell .core-settings-note strong { display: inline; margin-inline-end: 6px; color: var(--core-text); font-size: 13px; font-weight: 600; }
+.core-shell .core-settings-shell .core-settings-note p { display: inline; margin: 0; color: var(--core-muted); font-size: 13px; }
+.core-shell .core-settings-shell .core-settings-hint { margin: 8px 0 0; padding: 0 4px; color: var(--core-muted); font-size: 13px; line-height: 1.5; }
+.core-shell .core-settings-shell .core-settings-section-heading + .core-settings-hint { margin-top: 18px; }
+/* Text actions inside rows: quiet accent text, danger in red. */
+.core-shell .core-settings-shell .core-secondary-action { padding: 4px 8px; color: var(--core-accent); font-size: 13px; font-weight: 600; }
+.core-shell .core-settings-shell .core-secondary-action:hover:not(:disabled) { border-color: transparent; background: var(--core-hover); color: var(--core-accent-hover); }
+.core-shell .core-settings-shell .core-secondary-action-danger { color: var(--core-danger); }
+.core-shell .core-settings-shell .core-secondary-action:disabled { color: var(--core-faint); cursor: default; }
+/* Buttons: B's sizes. One filled primary per screen (SETTINGS-ONE-PRIMARY), outline otherwise. */
+.core-shell .core-settings-shell .core-button { min-block-size: 32px; padding: 0 14px; border-radius: 8px; font-size: 13px; }
+.core-shell .core-settings-shell .core-button-primary { font-weight: 600; }
+.core-shell .core-settings-shell .core-button-danger { border-color: color-mix(in srgb, var(--core-danger) 55%, transparent); background: transparent; color: var(--core-danger); font-weight: 500; }
+.core-shell .core-settings-shell .core-button.core-button-danger:hover:not(:disabled) { border-color: var(--core-danger); background: var(--core-danger-surface, var(--core-hover)); color: var(--core-danger); }
+/* Boxed fields, 32 px like the select. */
+.core-shell .core-settings-shell :is(input.core-settings-field, .core-lang-github input) { box-sizing: border-box; height: 32px; border: 1px solid var(--core-line); border-radius: 8px; padding: 0 10px; background: transparent; color: var(--core-text); font: inherit; font-size: 13.5px; }
+.core-shell .core-settings-shell input.core-settings-field { width: 88px; }
+.core-shell .core-settings-shell :is(input.core-settings-field, .core-lang-github input):focus { border-color: var(--core-accent); outline: none; }
+/* Disclosures get a drawn chevron instead of the browser's ▶. */
+.core-shell .core-settings-shell :is(details.core-collection-disclosure, details.core-plugin-about-fold, .core-restore-confirm details) > summary { display: flex; align-items: center; gap: 8px; width: fit-content; padding: 6px 4px; color: var(--core-accent); font-size: 13px; font-weight: 600; list-style: none; cursor: pointer; }
+.core-shell .core-settings-shell .core-collection > details.core-collection-disclosure > summary { width: auto; }
+.core-shell .core-settings-shell :is(details.core-collection-disclosure, details.core-plugin-about-fold, .core-restore-confirm details) > summary::-webkit-details-marker { display: none; }
+.core-shell .core-settings-shell :is(details.core-collection-disclosure, details.core-plugin-about-fold, .core-restore-confirm details) > summary::before { content: ""; flex: none; width: 6px; height: 6px; margin-inline: 2px 1px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 150ms ease; }
+.core-shell .core-settings-shell :is(details.core-collection-disclosure, details.core-plugin-about-fold, .core-restore-confirm details)[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
+.core-shell .core-settings-shell .core-settings-section > details.core-collection-disclosure,
+.core-shell .core-settings-shell .core-plugins-access > details.core-collection-disclosure { margin-top: 12px; }
+.core-shell .core-settings-shell details.core-collection-disclosure[open] > summary + * { margin-top: 4px; }
+/* Plugins: the details replace the list at every width, so the page keeps the one width (no empty half). */
+.core-shell .core-settings-shell.has-plugins-detail .core-plugins-detail-pane { grid-column: 2; grid-row: 1; position: static; max-height: none; max-inline-size: 720px; margin: 0; padding: 0; border: 0; overflow: visible; }
+.core-shell .core-settings-shell.has-plugins-detail[data-plugin-open="true"] .core-settings-detail { display: none; }
+.core-shell .core-settings-shell.has-plugins-detail:not([data-plugin-open="true"]) .core-plugins-detail-pane { display: none; }
+.core-shell .core-settings-shell .core-plugin-detail-back { display: inline-flex; }
+/* Search results read as one card too. */
+.core-shell .core-settings-shell .core-settings-result { padding: 13px 16px; border: 1px solid var(--core-line); border-block-width: 0 1px; border-bottom-color: var(--core-line-subtle); }
+.core-shell .core-settings-shell .core-settings-section-heading + .core-settings-result { margin-top: 18px; border-top-width: 1px; border-top-color: var(--core-line); border-start-start-radius: 12px; border-start-end-radius: 12px; }
+.core-shell .core-settings-shell .core-settings-result:last-child { border-bottom-color: var(--core-line); border-end-start-radius: 12px; border-end-end-radius: 12px; }
+
+/* ---------- NO-297: one menu style (+, ⋯, right-click, view picker) ----------
+   CCS/1 RULE:MENU-LOOK 32 px rows: an icon and the name (no icon tile), shortcut kbd chips on the
+   right, danger items last after a separator. The + menu shows its descriptions as a second line. */
+.core-shell .core-create-menu, .core-shell .cvp-menu { padding: 6px; border: 1px solid var(--core-line); border-radius: 12px; background: var(--core-surface); box-shadow: 0 12px 32px rgb(0 0 0 / 16%); }
+.core-shell .core-create-menu > button, .core-shell .core-create-menu .core-actions-menu-item > button, .core-shell .core-create-menu .core-menu-group > button, .core-shell .cvp-item, .core-shell .cvp-action { min-block-size: 32px; gap: 10px; border-radius: 7px; padding: 6px 10px; color: var(--core-text); font-size: 13.5px; line-height: 1.3; }
+.core-shell .core-create-menu button > svg, .core-shell .cvp-item .cvp-icon, .core-shell .cvp-action > svg { flex: none; width: 16px; height: 16px; color: var(--core-muted); }
+.core-shell .core-create-menu button:hover, .core-shell .core-create-menu button:focus-visible, .core-shell .cvp-item:hover, .core-shell .cvp-action:hover { background: var(--core-hover); color: var(--core-ink); }
+.core-shell .core-create-menu button:hover > svg, .core-shell .cvp-action:hover > svg { color: var(--core-text); }
+.core-shell .core-create-menu .core-menu-item-danger, .core-shell .core-create-menu .core-menu-item-danger > svg, .core-shell .cvp-action.is-danger, .core-shell .cvp-action.is-danger > svg { color: var(--core-danger); }
+.core-shell .core-menu-hint { flex: none; margin-inline-start: auto; padding: 1px 6px; border: 1px solid var(--core-line); border-radius: 5px; background: transparent; color: var(--core-muted); font-family: inherit; font-size: 11px; font-weight: 600; line-height: 1.5; }
+.core-shell :is(.core-actions-menu-separator, .core-create-menu .core-create-separator) { height: 0; margin: 5px 4px; border: 0; border-top: 1px solid var(--core-line-subtle); background: none; }
+/* A menu built from a plain item list (backups, cards in a view) gets the same rule before its danger item. */
+.core-shell .core-row-context-menu > button:not(.core-menu-item-danger) + button.core-menu-item-danger { position: relative; margin-top: 11px; }
+.core-shell .core-row-context-menu > button:not(.core-menu-item-danger) + button.core-menu-item-danger::before { content: ""; position: absolute; inset-inline: -2px; top: -6px; border-top: 1px solid var(--core-line-subtle); }
+.core-shell .core-create-menu.core-row-context-menu { min-width: 220px; max-width: min(300px, calc(100vw - 24px)); }
+.core-shell .core-create-menu .core-menu-group { padding-left: 16px; }
+/* + menu: wider, the description on a second line, never cut off. */
+.core-shell .core-create-menu.core-create-menu-described { width: min(300px, calc(100vw - 24px)); }
+.core-shell .core-create-menu-described > button { align-items: flex-start; padding-block: 7px; }
+.core-shell .core-create-menu-described > button > svg { margin-top: 1px; }
+.core-shell .core-create-menu-described > button > span { display: grid; flex: 1 1 auto; gap: 1px; min-width: 0; }
+.core-shell .core-create-menu-described > button strong { color: var(--core-ink); font-weight: 500; }
+.core-shell .core-create-menu-described > button small { overflow: visible; color: var(--core-muted); font-size: 12px; line-height: 1.4; text-overflow: clip; white-space: normal; }
+.core-shell .core-create-menu .core-create-more { margin-top: 0; padding-top: 7px; border-top: 0; }
+/* View picker: views, then layout, then actions, then Delete view, each after a hairline. */
+.core-shell .cvp-menu { gap: 0; min-width: 250px; }
+.core-shell .cvp-heading { padding: 6px 10px 3px; }
+.core-shell :is(.cvp-footer, .cvp-actions, .cvp-danger) { display: grid; gap: 1px; margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--core-line-subtle); }
+.core-shell .cvp-menu > :first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.core-shell .cvp-layout-row { padding: 2px 10px 4px; }
+.core-shell .cvp-item.is-active { color: var(--core-accent); }
+/* Plugins list: each category is one card too; its heading is a group title. */
+.core-shell .core-settings-shell .core-matrix-category-heading { margin: 22px 4px 8px; color: var(--core-muted); font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.core-shell .core-settings-shell .core-plugin-index-row { box-sizing: border-box; min-block-size: 44px; border: 1px solid var(--core-line); border-block-width: 0; border-radius: 0; padding: 4px 14px; }
+.core-shell .core-settings-shell .core-plugin-index-row + .core-plugin-index-row { border-top: 1px solid var(--core-line-subtle); }
+.core-shell .core-settings-shell .core-plugin-index-row:not(.core-plugin-index-row + *) { border-top-width: 1px; border-top-color: var(--core-line); border-start-start-radius: 12px; border-start-end-radius: 12px; }
+.core-shell .core-settings-shell .core-plugin-index-row:not(:has(+ .core-plugin-index-row)) { border-bottom-width: 1px; border-end-start-radius: 12px; border-end-end-radius: 12px; }
+.core-shell.core-compact .core-settings-shell .core-plugin-index-row { min-block-size: 36px; padding-block: 2px; }
+/* A plugin's own panel (Sync) sits in one card like Core's groups. */
+.core-shell .core-settings-shell .core-sync-settings .core-plugin-settings-block > :not(strong) { display: block; border: 1px solid var(--core-line); border-radius: 12px; padding: 16px; }
+.core-shell .core-settings-shell .core-sync-plugin > .core-settings-hint { margin-top: 18px; }
+/* Narrow windows: smaller selects so a row's text keeps its width. */
+@media (max-width: 1200px) {
+  .core-shell .core-settings-shell .core-setting-row .nb-select { width: 168px; }
+  .core-shell .core-settings-shell .core-setting-sidebar-tree .nb-select { width: 210px; }
+}

@@ -1,6 +1,7 @@
 //! CCS/1
 //! M:media_import
 //! PURPOSE:plugin API 1.28 `media.importImageFromUrl`: download one remote image into managed media
+//! PURPOSE:NO-253 "Download into note" on a pasted web picture: the same checks, any public host, only on the user's click
 //! IO:(plugin's declared networkHosts, url) -> image bytes + extension; lib.rs stores them like pick_media_image
 //! !SEC:every check lives here in Rust; the plugin id and url come from the shared JS realm and are untrusted
 //! RULE:https only; host (and each redirect hop, max 3) must match networkHosts; no IP-literal hosts
@@ -48,8 +49,9 @@ pub fn valid_host_pattern(pattern: &str) -> bool {
         && !labels.last().is_some_and(|tld| tld.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The host of `url` if it may be requested at all: https, a DNS name (not an IP), allowed by `hosts`.
-pub fn checked_host(url: &url::Url, hosts: &[String]) -> Result<String, String> {
+/// The host of `url` if it may be requested at all: https, a DNS name (not an IP), allowed by
+/// `hosts` (None: any host, for the user's own click in a note; every other check still applies).
+pub fn checked_host(url: &url::Url, hosts: Option<&[String]>) -> Result<String, String> {
     if url.scheme() != "https" { return Err(format!("only https:// images can be imported, not {}", url.scheme())); }
     if !url.username().is_empty() || url.password().is_some() { return Err("image URLs may not carry credentials".into()); }
     let host = match url.host() {
@@ -57,8 +59,10 @@ pub fn checked_host(url: &url::Url, hosts: &[String]) -> Result<String, String> 
         Some(_) => return Err("image URLs must name a host, not an IP address".into()),
         None => return Err("image URL has no host".into()),
     };
-    if !hosts.iter().any(|pattern| host_matches(&host, pattern)) {
-        return Err(format!("{host} is not in this plugin's declared networkHosts"));
+    if let Some(hosts) = hosts {
+        if !hosts.iter().any(|pattern| host_matches(&host, pattern)) {
+            return Err(format!("{host} is not in this plugin's declared networkHosts"));
+        }
     }
     Ok(host)
 }
@@ -107,7 +111,28 @@ pub fn push_capped(body: &mut Vec<u8>, chunk: &[u8]) -> Result<(), String> {
 /// `resolve(host, remaining)` returns the host's addresses; `fetch(url, addrs, remaining)`
 /// does one request pinned to those addresses. Both are injected so tests need no network.
 /// `timeout` bounds the whole chain, DNS included (lib.rs passes `TIMEOUT`).
-pub async fn import<R, RF, F, FF>(raw_url: &str, hosts: &[String], timeout: Duration, mut resolve: R, mut fetch: F) -> Result<(Vec<u8>, &'static str), String>
+pub async fn import<R, RF, F, FF>(raw_url: &str, hosts: &[String], timeout: Duration, resolve: R, fetch: F) -> Result<(Vec<u8>, &'static str), String>
+where
+    R: FnMut(String, Duration) -> RF,
+    RF: Future<Output = Result<Vec<IpAddr>, String>>,
+    F: FnMut(url::Url, Vec<SocketAddr>, Duration) -> FF,
+    FF: Future<Output = Result<Hop, String>>,
+{
+    import_from(raw_url, Some(hosts), timeout, resolve, fetch).await
+}
+
+/// `import` for any public https host (NO-253): the user clicked "Download into note" on that picture.
+pub async fn import_any_host<R, RF, F, FF>(raw_url: &str, timeout: Duration, resolve: R, fetch: F) -> Result<(Vec<u8>, &'static str), String>
+where
+    R: FnMut(String, Duration) -> RF,
+    RF: Future<Output = Result<Vec<IpAddr>, String>>,
+    F: FnMut(url::Url, Vec<SocketAddr>, Duration) -> FF,
+    FF: Future<Output = Result<Hop, String>>,
+{
+    import_from(raw_url, None, timeout, resolve, fetch).await
+}
+
+async fn import_from<R, RF, F, FF>(raw_url: &str, hosts: Option<&[String]>, timeout: Duration, mut resolve: R, mut fetch: F) -> Result<(Vec<u8>, &'static str), String>
 where
     R: FnMut(String, Duration) -> RF,
     RF: Future<Output = Result<Vec<IpAddr>, String>>,
@@ -224,6 +249,27 @@ mod tests {
                 std::future::ready(routes.borrow_mut().remove(url.as_str()).ok_or_else(|| format!("unexpected request {url}")))
             }));
         (result, seen.into_inner())
+    }
+
+    /// NO-253: any host, but https, public addresses, redirects and image bytes are still checked.
+    #[test]
+    fn any_host_keeps_every_other_check() {
+        let any = |url: &str, ip: &str, routes: &[(&str, u16, Option<&str>, &[u8])]| {
+            let routes: HashMap<String, Hop> = routes.iter().map(|(u, s, l, b)| (u.to_string(), Hop { status: *s, location: l.map(str::to_string), body: b.to_vec() })).collect();
+            let routes = std::cell::RefCell::new(routes);
+            let ip: IpAddr = ip.parse().unwrap();
+            tauri::async_runtime::block_on(import_any_host(url, TIMEOUT,
+                |_host, _left| std::future::ready(Ok(vec![ip])),
+                |url: url::Url, _addrs, _left| std::future::ready(routes.borrow_mut().remove(url.as_str()).ok_or_else(|| format!("unexpected request {url}")))))
+        };
+        let ok = any("https://example.org/a.png", "93.184.216.34", &[("https://example.org/a.png", 200, None, PNG)]);
+        assert_eq!(ok.unwrap().1, "png");
+        assert!(any("http://example.org/a.png", "93.184.216.34", &[]).unwrap_err().contains("only https"));
+        assert!(any("https://example.org/a.png", "192.168.1.2", &[]).unwrap_err().contains("non-public"));
+        assert!(any("https://10.0.0.1/a.png", "93.184.216.34", &[]).unwrap_err().contains("not an IP"));
+        let to_local = any("https://example.org/a.png", "93.184.216.34", &[("https://example.org/a.png", 302, Some("https://user:pw@example.org/b.png"), b"")]);
+        assert!(to_local.unwrap_err().contains("credentials"));
+        assert!(any("https://example.org/a.html", "93.184.216.34", &[("https://example.org/a.html", 200, None, b"<html>")]).unwrap_err().contains("not a PNG"));
     }
 
     #[test]

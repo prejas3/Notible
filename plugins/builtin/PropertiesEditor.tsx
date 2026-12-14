@@ -5,9 +5,10 @@ import { GripVertical } from "lucide-react";
 import type { PluginContext, PluginObject, PluginType } from "../../packages/plugin-api/src/index.ts";
 import "./surface.css";
 import "./properties-editor.css";
-import { Select, Combobox, DatePicker } from "../../src/core/ui/index.ts";
+import { Checkbox, Select, Combobox, DatePicker } from "../../src/core/ui/index.ts";
 import { PopoverLayer, usePopover } from "../../src/core/ui/anchorPopover.ts";
 import { DependencyList } from "./DependencyList.tsx";
+import { belongsToType, splitSchemaFields } from "./core-type-fields.ts";
 // Rendered inside another builtin surface, which supplies the provider.
 import { useT } from "./i18n.tsx";
 
@@ -286,12 +287,14 @@ export function PropertiesEditor({
     })();
     return () => { cancelled = true; };
   }, [context, objectId, type?.name]);
-  const allFields = Object.entries(parseTypeSchema(type));
-  if (allFields.length === 0) return null;
+  // NO-293: only the type's own fields, plus fields from elsewhere that hold a
+  // value on this item (under "Other fields"). Nothing stored is changed.
+  const { own: allFields, other: otherFields } = splitSchemaFields(type?.name, Object.entries(parseTypeSchema(type)), values, type?.plugin_fields);
+  if (allFields.length === 0 && otherFields.length === 0) return null;
   const uiConfig = parseTypeUiConfig(type);
   const hiddenSet = new Set(uiConfig.hidden);
   const fields = allFields.filter(([name]) => !hiddenSet.has(name));
-  if (fields.length === 0) return null;
+  if (fields.length === 0 && otherFields.length === 0) return null;
 
   function renderField([name, spec]: [string, SchemaField]) {
     const value = values[name];
@@ -342,10 +345,7 @@ export function PropertiesEditor({
     }
     if (spec.type === "bool") {
       return (
-        <label key={name} className="properties-editor-field properties-editor-bool">
-          <input type="checkbox" checked={Boolean(value)} onChange={(event) => set(event.target.checked)} />
-          {label}
-        </label>
+        <Checkbox key={name} className="properties-editor-field properties-editor-bool" label={label} checked={Boolean(value)} onChange={(checked) => set(checked)} />
       );
     }
     return (
@@ -355,6 +355,13 @@ export function PropertiesEditor({
       </label>
     );
   }
+
+  const otherSection = otherFields.length > 0 && (
+    <details className="properties-editor-more"data-testid="properties-other-fields">
+      <summary title={t("Saved on this item, but not a field of its type")}>{t("Other fields")}</summary>
+      {otherFields.map(renderField)}
+    </details>
+  );
 
   // A user-set grouping (via the panel's Customize screen) replaces the
   // built-in primary/more-properties split entirely: every visible field
@@ -377,6 +384,7 @@ export function PropertiesEditor({
             {moreNames.map((name) => renderField([name, byName.get(name)!]))}
           </details>
         )}
+        {otherSection}
       </div>
     );
   }
@@ -403,6 +411,7 @@ export function PropertiesEditor({
           {restDeps.map(renderField)}
         </details>
       )}
+      {otherSection}
     </div>
   );
 }
@@ -430,7 +439,8 @@ export function PropertyOrderEditor({
   onSaved: () => void;
 }) {
   const t = useT();
-  const schemaFields = Object.entries(parseTypeSchema(type));
+  // NO-293: a field that doesn't belong to the type isn't laid out for it.
+  const schemaFields = Object.entries(parseTypeSchema(type)).filter(([name]) => belongsToType(type.name, name, type.plugin_fields));
   const initial = parseTypeUiConfig(type);
   const hasCustomGrouping = initial.primary.length > 0 || initial.more.length > 0;
   const [sections, setSections] = useState<OrderSections>(() => {
@@ -507,10 +517,7 @@ export function PropertyOrderEditor({
         <button type="button" className="pp-order-grip" aria-label={t("Drag to reorder")} onPointerDown={(event) => startDrag(event, name)}>
           <GripVertical size={14} />
         </button>
-        <label>
-          <input type="checkbox" checked={!hidden.has(name)} onChange={() => toggle(name)} />
-          {t(labelOf(name))}
-        </label>
+        <Checkbox label={t(labelOf(name))} checked={!hidden.has(name)} onChange={() => toggle(name)} />
       </li>)}
       {names.length === 0 && <li className="pp-order-empty" data-order-container={section}>{t("Drop a field here")}</li>}
     </ul>;

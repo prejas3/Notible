@@ -103,6 +103,8 @@ pub struct PluginRegistryEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TypeDef {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugin_fields: Vec<String>,
     /// JSON string
     pub schema: String,
     pub icon: Option<String>,
@@ -207,7 +209,9 @@ const HISTORY_KEEP: i64 = 50;
 /// Sync Simple is anyone with the Google account — can never push the user's
 /// own versions out.
 const HISTORY_KEEP_SYNC: i64 = 10;
-/// A version larger than this gets no history row at all.
+/// A version larger than this gets no history row at all, except the one-off
+/// row KEEP-REPLACED keeps when the note editor's typing wins over another
+/// writer's version (NO-255).
 pub(crate) const HISTORY_SNAPSHOT_MAX: usize = 2 * 1024 * 1024;
 /// Total `length(patch)` across the history table; see enforce_history_budget.
 pub const HISTORY_BUDGET: i64 = 256 * 1024 * 1024;
@@ -322,21 +326,33 @@ fn record_history(conn: &Connection, object: &Object, source: HistorySource, wri
     prune_history(conn, &object.id)
 }
 
-/// Before the first recorded change of an object, keep the version it had:
-/// objects created with content, first inserted by sync, or older than 0.90.1
-/// have no row for it. Empty objects are skipped — nothing to restore.
-fn ensure_baseline(conn: &Connection, previous: &Object) -> Result<()> {
-    let has_history: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM history WHERE object_id = ?1)",
-        [&previous.id],
-        |r| r.get(0),
-    )?;
-    let empty = matches!(previous.content.as_str(), "" | "{}") && matches!(previous.props.as_str(), "" | "{}");
-    if has_history || empty {
-        return Ok(());
-    }
+/// Before a change, keep the version it replaces when history does not hold it
+/// yet: objects created with content, first inserted by sync, or older than
+/// 0.90.1 have no row at all (empty ones are skipped, nothing to restore), and a
+/// writer that bypassed history (a raw write, a snapshot over the cap at the
+/// time) left a newest row that is not the version on disk.
+/// CCS/1 RULE:KEEP-REPLACED (NO-242) | no write erases a version nobody can get back: the version on disk is always a history row before it is replaced
+/// RULE:over_cap (NO-255) | a version over HISTORY_SNAPSHOT_MAX is kept only when the caller says the write replaces another writer's version (the editor's conflict retry) | otherwise every autosave of a big note would copy it
+fn ensure_baseline(conn: &Connection, previous: &Object, over_cap: bool) -> Result<()> {
+    let newest: Option<String> = conn
+        .query_row(
+            "SELECT patch FROM history WHERE object_id = ?1 ORDER BY id DESC LIMIT 1",
+            [&previous.id],
+            |r| r.get(0),
+        )
+        .optional()?;
     let snapshot = snapshot_of(previous);
-    if snapshot.len() > HISTORY_SNAPSHOT_MAX {
+    match newest {
+        Some(patch) if patch == snapshot => return Ok(()),
+        Some(_) => {}
+        None => {
+            let empty = matches!(previous.content.as_str(), "" | "{}") && matches!(previous.props.as_str(), "" | "{}");
+            if empty {
+                return Ok(());
+            }
+        }
+    }
+    if snapshot.len() > HISTORY_SNAPSHOT_MAX && !over_cap {
         return Ok(());
     }
     conn.execute(
@@ -1342,6 +1358,13 @@ const MIGRATIONS: &[Migration] = &[
     Migration::Sql("ALTER TABLE markdown_open_imports ADD COLUMN source_hash TEXT;"),
     // 038 - show the notice for a legacy shell import once per source mapping.
     Migration::Sql("ALTER TABLE markdown_open_imports ADD COLUMN legacy_notice_seen INTEGER NOT NULL DEFAULT 0;"),
+    // 039 - local provenance only. Removing a plugin hides its empty fields
+    // but leaves the schema and values intact for a later reinstall.
+    Migration::Sql("CREATE TABLE IF NOT EXISTS plugin_type_fields (
+        type_name TEXT NOT NULL REFERENCES types(name) ON DELETE CASCADE,
+        field_name TEXT NOT NULL, plugin_id TEXT NOT NULL,
+        PRIMARY KEY(type_name, field_name, plugin_id)
+    );"),
 ];
 
 /// Migration 029, idempotent (see its entry in MIGRATIONS).
@@ -1442,9 +1465,18 @@ fn inline_text(node: &serde_json::Value) -> String {
         return String::new();
     };
     let mut delimiters: Vec<&str> = Vec::new();
+    let mut code = false;
+    let mut href = "";
     if let Some(marks) = node.get("marks").and_then(|v| v.as_array()) {
         for mark in marks {
             let Some(mark_type) = mark.get("type").and_then(|v| v.as_str()) else { continue };
+            // NO-245 MARKDOWN-CORPUS: code and link marks, as in Core's markdownInline.
+            if mark_type == "code" {
+                code = true;
+            }
+            if mark_type == "link" {
+                href = mark.get("attrs").and_then(|a| a.get("href")).and_then(|v| v.as_str()).unwrap_or(href);
+            }
             let canonical = match mark_type {
                 "bold" | "strong" => "bold",
                 "underline" | "u" => "underline",
@@ -1458,13 +1490,13 @@ fn inline_text(node: &serde_json::Value) -> String {
             }
         }
     }
-    let mut out = text.to_string();
+    let mut out = if code { format!("`{text}`") } else { text.to_string() };
     for (name, delimiter) in MARK_WRAP_ORDER {
         if delimiters.contains(&name) {
             out = format!("{delimiter}{out}{delimiter}");
         }
     }
-    out
+    if href.is_empty() { out } else { format!("[{out}]({href})") }
 }
 
 fn inline_children(node: &serde_json::Value) -> String {
@@ -1530,7 +1562,7 @@ fn node_markdown(node: &serde_json::Value, list_context: Option<(bool, i64)>, in
         "text" => inline_text(node),
         "paragraph" => inline_children(node),
         "heading" => {
-            let level = node.get("attrs").and_then(|a| a.get("level")).and_then(|v| v.as_i64()).unwrap_or(1).clamp(1, 3);
+            let level = node.get("attrs").and_then(|a| a.get("level")).and_then(|v| v.as_i64()).unwrap_or(1).clamp(1, 6);
             format!("{} {}", "#".repeat(level as usize), inline_children(node))
         }
         "codeBlock" => {
@@ -2202,8 +2234,26 @@ pub fn update_object_as(
     writer: Option<&str>,
     source: HistorySource,
 ) -> std::result::Result<Object, UpdateError> {
+    update_object_keeping(conn, id, title, content, props, expected_updated_at, writer, source, false)
+}
+
+/// `update_object_as`, and `keep_replaced` keeps the version this write
+/// replaces even over the snapshot cap (KEEP-REPLACED over_cap): the note
+/// editor passes it when its save wins over another writer's change.
+#[allow(clippy::too_many_arguments)]
+pub fn update_object_keeping(
+    conn: &Connection,
+    id: &str,
+    title: Option<&str>,
+    content: Option<&str>,
+    props: Option<&str>,
+    expected_updated_at: Option<i64>,
+    writer: Option<&str>,
+    source: HistorySource,
+    keep_replaced: bool,
+) -> std::result::Result<Object, UpdateError> {
     conn.execute_batch("BEGIN IMMEDIATE")?;
-    let result = update_object_in_transaction(conn, id, title, content, props, expected_updated_at, writer, source);
+    let result = update_object_inner(conn, id, title, content, props, expected_updated_at, writer, source, keep_replaced);
     match result {
         Ok(value) => {
             conn.execute_batch("COMMIT")?;
@@ -2227,6 +2277,21 @@ pub(crate) fn update_object_in_transaction(
     expected_updated_at: Option<i64>,
     writer: Option<&str>,
     source: HistorySource,
+) -> std::result::Result<Object, UpdateError> {
+    update_object_inner(conn, id, title, content, props, expected_updated_at, writer, source, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_object_inner(
+    conn: &Connection,
+    id: &str,
+    title: Option<&str>,
+    content: Option<&str>,
+    props: Option<&str>,
+    expected_updated_at: Option<i64>,
+    writer: Option<&str>,
+    source: HistorySource,
+    keep_replaced: bool,
 ) -> std::result::Result<Object, UpdateError> {
         let previous = get_object(conn, id)?.ok_or(UpdateError::NotFound)?;
         // Monotonic: a local write is always newer than the version it
@@ -2264,7 +2329,7 @@ pub(crate) fn update_object_in_transaction(
         // record_history owns sessions, caps and retention; heavy technical
         // arrays are stripped (restore_version re-injects the live value).
         let updated = get_object(conn, id)?.ok_or(UpdateError::NotFound)?;
-        ensure_baseline(conn, &previous)?;
+        ensure_baseline(conn, &previous, keep_replaced)?;
         record_history(conn, &updated, source, writer)?;
         spawn_next_recurrence(conn, &previous, &updated)?;
         rollover_completed_cycle(conn, &previous, &updated)?;
@@ -2740,15 +2805,17 @@ pub struct HistoryMeta {
     pub ts: i64,
     pub source: String,
     pub size: i64,
+    /// Who wrote it: "editor", "mcp" (the AI), or none (a plugin, sync, a restore).
+    pub writer: Option<String>,
 }
 
 pub fn list_history(conn: &Connection, object_id: &str, limit: i64) -> Result<Vec<HistoryMeta>> {
     let limit = limit.clamp(1, 100);
     let mut stmt = conn.prepare(
-        "SELECT id, ts, source, length(patch) FROM history WHERE object_id = ?1 ORDER BY id DESC LIMIT ?2",
+        "SELECT id, ts, source, length(patch), writer FROM history WHERE object_id = ?1 ORDER BY id DESC LIMIT ?2",
     )?;
     let rows = stmt.query_map(params![object_id, limit], |row| {
-        Ok(HistoryMeta { id: row.get(0)?, ts: row.get(1)?, source: row.get(2)?, size: row.get(3)? })
+        Ok(HistoryMeta { id: row.get(0)?, ts: row.get(1)?, source: row.get(2)?, size: row.get(3)?, writer: row.get(4)? })
     })?;
     rows.collect()
 }
@@ -2861,7 +2928,7 @@ pub fn restore_version(
 // Hive #7: caller owns the transaction; do not nest update_object_as's BEGIN.
 pub(crate) fn resolve_body_in_transaction(conn: &Connection, previous: &Object, content: &str) -> Result<Object> {
     let ts = now().max(previous.updated_at.saturating_add(1));
-    ensure_baseline(conn, previous)?;
+    ensure_baseline(conn, previous, false)?;
     conn.execute("UPDATE objects SET content=?2,updated_at=?3 WHERE id=?1", params![previous.id,content,ts])?;
     sync_content_links(conn, &previous.id, content)?;
     mark_local_change(conn, &previous.id)?;
@@ -3173,36 +3240,7 @@ pub fn unreferenced_media(conn: &Connection, filenames: &[String]) -> Result<Vec
 /// Hard delete: removes the object, all relations touching it, and its history.
 pub fn delete_object(conn: &Connection, id: &str) -> Result<bool> {
     conn.execute_batch("BEGIN IMMEDIATE")?;
-    let result = (|| -> Result<bool> {
-        let existed = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM objects WHERE id = ?1)",
-            [id],
-            |row| row.get::<_, bool>(0),
-        )?;
-        if existed {
-            let deleted_at = now();
-            conn.execute(
-                "INSERT INTO sync_tombstones (object_id, deleted_at) VALUES (?1, ?2)
-                 ON CONFLICT(object_id) DO UPDATE SET deleted_at = MAX(sync_tombstones.deleted_at, excluded.deleted_at)",
-                params![id, deleted_at],
-            )?;
-            let touching: Vec<(String, String, String)> = {
-                let mut stmt = conn.prepare(
-                    "SELECT from_id, to_id, kind FROM relations WHERE from_id = ?1 OR to_id = ?1",
-                )?;
-                let rows = stmt
-                    .query_map(params![id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-                    .collect::<Result<Vec<_>>>()?;
-                rows
-            };
-            for (from_id, to_id, kind) in touching {
-                delete_relation_row(conn, &from_id, &to_id, &kind, deleted_at)?;
-            }
-        }
-        conn.execute("DELETE FROM history WHERE object_id = ?1", params![id])?;
-        conn.execute("DELETE FROM objects WHERE id = ?1", params![id])?;
-        Ok(existed)
-    })();
+    let result = delete_in_transaction(conn, id);
     match result {
         Ok(value) => {
             conn.execute_batch("COMMIT")?;
@@ -3213,6 +3251,37 @@ pub fn delete_object(conn: &Connection, id: &str) -> Result<bool> {
             Err(error)
         }
     }
+}
+
+pub(crate) fn delete_in_transaction(conn: &Connection, id: &str) -> Result<bool> {
+    let existed = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM objects WHERE id = ?1)",
+        [id],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if existed {
+        let deleted_at = now();
+        conn.execute(
+            "INSERT INTO sync_tombstones (object_id, deleted_at) VALUES (?1, ?2)
+             ON CONFLICT(object_id) DO UPDATE SET deleted_at = MAX(sync_tombstones.deleted_at, excluded.deleted_at)",
+            params![id, deleted_at],
+        )?;
+        let touching: Vec<(String, String, String)> = {
+            let mut stmt = conn.prepare(
+                "SELECT from_id, to_id, kind FROM relations WHERE from_id = ?1 OR to_id = ?1",
+            )?;
+            let rows = stmt
+                .query_map(params![id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect::<Result<Vec<_>>>()?;
+            rows
+        };
+        for (from_id, to_id, kind) in touching {
+            delete_relation_row(conn, &from_id, &to_id, &kind, deleted_at)?;
+        }
+    }
+    conn.execute("DELETE FROM history WHERE object_id = ?1", params![id])?;
+    conn.execute("DELETE FROM objects WHERE id = ?1", params![id])?;
+    Ok(existed)
 }
 
 /// Root objects: not a space, no `in` relation, not trashed/archived. One query.
@@ -3870,10 +3939,21 @@ pub fn move_object(conn: &Connection, id: &str, new_parent_id: Option<&str>) -> 
 // ---------- Types ----------
 
 pub fn list_types(conn: &Connection) -> Result<Vec<TypeDef>> {
+    let mut fields = std::collections::HashMap::<String, Vec<String>>::new();
+    let mut owners = conn.prepare(
+        "SELECT DISTINCT f.type_name, f.field_name FROM plugin_type_fields f
+         JOIN plugin_registry p ON p.plugin_id = f.plugin_id ORDER BY 1, 2",
+    )?;
+    let mut installed = owners.query([])?;
+    while let Some(row) = installed.next()? {
+        fields.entry(row.get(0)?).or_default().push(row.get(1)?);
+    }
     let mut stmt = conn.prepare("SELECT name, schema, icon, color FROM types ORDER BY name")?;
     let rows = stmt.query_map([], |row| {
+        let name: String = row.get(0)?;
         Ok(TypeDef {
-            name: row.get(0)?,
+            plugin_fields: fields.remove(&name).unwrap_or_default(),
+            name,
             schema: row.get(1)?,
             icon: row.get(2)?,
             color: row.get(3)?,
@@ -3910,6 +3990,62 @@ pub fn validate_type_namespace(
     Ok(())
 }
 
+/// Plugins can submit a patch or round-trip a whole schema. Never attribute
+/// unchanged fields copied in a full legacy schema to the plugin doing the save.
+pub fn upsert_plugin_type(
+    conn: &Connection,
+    name: &str,
+    schema: &str,
+    icon: Option<&str>,
+    color: Option<&str>,
+    plugin_id: &str,
+) -> std::result::Result<TypeDef, String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let stored: Option<String> = tx
+        .query_row("SELECT schema FROM types WHERE name = ?1", [name], |r| r.get(0))
+        .optional().map_err(|e| e.to_string())?;
+    type Schema = serde_json::Map<String, serde_json::Value>;
+    let mut merged: Schema = serde_json::from_str(stored.as_deref().unwrap_or("{}"))
+        .map_err(|e| format!("Cannot merge existing schema for {name}: {e}"))?;
+    let mut patch: Schema = serde_json::from_str(schema).map_err(|e| e.to_string())?;
+    let mut added = Vec::new();
+    if let Some(incoming) = patch.remove("fields") {
+        // Older plugins use [] for a type without fields.
+        let empty = |v: &serde_json::Value| v.as_array().is_some_and(Vec::is_empty) || v.is_null();
+        if let serde_json::Value::Object(fields) = incoming {
+            let current = merged.entry("fields").or_insert_with(|| serde_json::json!({}));
+            if empty(current) {
+                *current = serde_json::json!({});
+            }
+            let current = current.as_object_mut().ok_or("Cannot merge non-object type fields")?;
+            // An explicit patch can re-register fields created before migration
+            // 039 or received through sync, where local ownership is absent.
+            let partial = current.keys().any(|key| !fields.contains_key(key));
+            for (key, definition) in fields {
+                if partial || !current.contains_key(&key) {
+                    added.push(key.clone());
+                }
+                current.insert(key, definition);
+            }
+        } else if empty(&incoming) {
+            merged.entry("fields").or_insert(incoming);
+        } else {
+            return Err("Expected a field definition map".into());
+        }
+    }
+    merged.extend(patch);
+    let schema = serde_json::Value::Object(merged).to_string();
+    let result = upsert_type(&tx, name, &schema, icon, color).map_err(|e| e.to_string())?;
+    for key in added {
+        tx.execute(
+            "INSERT OR IGNORE INTO plugin_type_fields VALUES (?1, ?2, ?3)",
+            params![name, key, plugin_id],
+        ).map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(result)
+}
+
 pub fn upsert_type(
     conn: &Connection,
     name: &str,
@@ -3933,6 +4069,7 @@ pub fn upsert_type(
         |row| {
             Ok(TypeDef {
                 name: row.get(0)?,
+                plugin_fields: Vec::new(),
                 schema: row.get(1)?,
                 icon: row.get(2)?,
                 color: row.get(3)?,
@@ -4339,7 +4476,7 @@ pub fn upsert_synced_object(conn: &Connection, object: &Object) -> Result<Object
         // replaced it. An identical re-apply records nothing.
         let changed = local.title != object.title || local.content != object.content || local.props != object.props;
         if changed {
-            ensure_baseline(conn, &local)?;
+            ensure_baseline(conn, &local, false)?;
         }
         conn.execute(
             "UPDATE objects SET type = ?2, title = ?3, content = ?4, props = ?5,
@@ -5787,6 +5924,36 @@ mod tests {
     }
 
     #[test]
+    fn plugin_fields_survive_merge_and_follow_local_installation() {
+        let conn = open_in_memory().unwrap();
+        let id = "example.estimates";
+        let install = |version: &str| {
+            let manifest = serde_json::json!({"id": id, "version": version}).to_string();
+            upsert_plugin_registry(&conn, id, version, "local-file", "example", &manifest, false).unwrap();
+        };
+        install("1.0.0");
+        let task = || list_types(&conn).unwrap().into_iter().find(|t| t.name == "task").unwrap();
+        let mut original: serde_json::Value = serde_json::from_str(&task().schema).unwrap();
+        original["fields"]["uri"] = serde_json::json!({"type":"text"});
+        original["uiHidden"] = serde_json::json!(["due"]);
+        upsert_type(&conn, "task", &original.to_string(), None, None).unwrap();
+        let patch = r#"{"fields":{"storyPoints":{"type":"number"}}}"#;
+        for _ in 0..2 {
+            upsert_plugin_type(&conn, "task", patch, None, None, id).unwrap();
+        }
+        let merged = task();
+        original["fields"]["storyPoints"] = serde_json::json!({"type":"number"});
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&merged.schema).unwrap(), original);
+        upsert_plugin_type(&conn, "task", &merged.schema, None, None, id).unwrap();
+        assert_eq!(task().plugin_fields, ["storyPoints"]);
+        remove_plugin_registry(&conn, id, None).unwrap();
+        assert!(task().plugin_fields.is_empty());
+        assert_eq!(task().schema, merged.schema);
+        install("1.1.0");
+        assert_eq!(task().plugin_fields, ["storyPoints"]);
+    }
+
+    #[test]
     fn upsert_and_list_types() {
         let conn = open_in_memory().unwrap();
         let td = upsert_type(&conn, "custom", "{\"fields\":{}}", Some("🔥"), Some("#000")).unwrap();
@@ -6186,6 +6353,54 @@ mod tests {
         ));
     }
 
+    /// NO-242 KEEP-REPLACED: a version that reached disk without a history row
+    /// (a raw write) is kept as a row before the editor's save replaces it, and
+    /// the editor's session row does not swallow it.
+    #[test]
+    fn replaced_version_without_history_is_kept() {
+        let conn = open_in_memory().unwrap();
+        let o = create_object(&conn, "note", "n", Some("{\"c\":1}"), None, None).unwrap();
+        update_object_as(&conn, &o.id, None, Some("{\"c\":2}"), None, None, Some("editor"), HistorySource::Local).unwrap();
+        conn.execute("UPDATE objects SET content = '{\"c\":\"raw\"}', updated_at = updated_at + 1 WHERE id = ?1", [&o.id]).unwrap();
+        update_object_as(&conn, &o.id, None, Some("{\"c\":3}"), None, None, Some("editor"), HistorySource::Local).unwrap();
+        let contents: Vec<String> = list_history(&conn, &o.id, 10).unwrap().iter().map(|meta| {
+            let entry = get_history_entry(&conn, &o.id, meta.id).unwrap().unwrap();
+            serde_json::from_str::<serde_json::Value>(&entry.patch).unwrap()["content"].as_str().unwrap().to_string()
+        }).collect();
+        assert_eq!(contents, vec!["{\"c\":3}", "{\"c\":\"raw\"}", "{\"c\":2}", "{\"c\":1}"]);
+        // A write whose version is already the newest row adds no extra copy.
+        update_object_as(&conn, &o.id, None, Some("{\"c\":4}"), None, None, None, HistorySource::Local).unwrap();
+        assert_eq!(list_history(&conn, &o.id, 10).unwrap().len(), 5);
+    }
+
+    /// NO-255 KEEP-REPLACED over_cap: another writer's version over the
+    /// snapshot cap is kept when the editor's save replaces it, and only then.
+    #[test]
+    fn replaced_version_over_cap_is_kept_for_the_editor() {
+        let conn = open_in_memory().unwrap();
+        let big = |tag: &str| serde_json::json!({ "t": tag, "pad": "x".repeat(HISTORY_SNAPSHOT_MAX) }).to_string();
+        let o = create_object(&conn, "note", "n", Some(&big("mine-1")), None, None).unwrap();
+        // The editor's own autosaves of a big note add no rows: no copy per save.
+        update_object_as(&conn, &o.id, None, Some(&big("mine-2")), None, None, Some("editor"), HistorySource::Local).unwrap();
+        update_object_as(&conn, &o.id, None, Some(&big("mine-3")), None, None, Some("editor"), HistorySource::Local).unwrap();
+        assert_eq!(list_history(&conn, &o.id, 10).unwrap().len(), 0);
+        // Sync (or a plugin, the AI) writes its version: still no row, over the cap.
+        update_object_as(&conn, &o.id, None, Some(&big("theirs")), None, None, None, HistorySource::Sync).unwrap();
+        assert_eq!(list_history(&conn, &o.id, 10).unwrap().len(), 0);
+        // The editor's typing wins: their version becomes a row first.
+        update_object_keeping(&conn, &o.id, None, Some(&big("mine-4")), None, None, Some("editor"), HistorySource::Local, true).unwrap();
+        let rows = list_history(&conn, &o.id, 10).unwrap();
+        assert_eq!(rows.len(), 1);
+        let entry = get_history_entry(&conn, &o.id, rows[0].id).unwrap().unwrap();
+        let snap: serde_json::Value = serde_json::from_str(&entry.patch).unwrap();
+        let content: serde_json::Value = serde_json::from_str(snap["content"].as_str().unwrap()).unwrap();
+        assert_eq!(content["t"], "theirs");
+        assert_eq!(entry.source, "baseline");
+        // It restores.
+        let restored = restore_version(&conn, &o.id, rows[0].id).unwrap();
+        assert_eq!(restored.content, big("theirs"));
+    }
+
     #[test]
     fn content_links_sync_relations() {
         let conn = open_in_memory().unwrap();
@@ -6470,6 +6685,45 @@ mod tests {
         assert_eq!(lines[6]["content"][0]["text"], "```js");
         assert_eq!(lines[7]["content"][0]["text"], "\\*code\\*");
         assert_eq!(lines[9], lines[1]);
+    }
+
+    /// NO-245 MARKDOWN-CORPUS: the golden corpus scripts/markdown-corpus-check.mjs
+    /// checks for Core, the editor and MCP, read here for the Rust paths.
+    fn markdown_corpus(dir: &str, ext: &str) -> Vec<(String, std::path::PathBuf)> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/markdown-corpus").join(dir);
+        let mut cases: Vec<_> = std::fs::read_dir(&root)
+            .unwrap_or_else(|e| panic!("{}: {e}", root.display()))
+            .filter_map(|entry| {
+                let path = entry.ok()?.path();
+                let name = path.file_name()?.to_str()?.strip_suffix(ext)?.to_string();
+                Some((name, path))
+            })
+            .collect();
+        cases.sort();
+        cases
+    }
+
+    #[test]
+    fn markdown_corpus_import_matches_core() {
+        let cases = markdown_corpus("flat", ".md");
+        assert!(cases.len() >= 20, "markdown corpus is missing cases");
+        for (name, path) in cases {
+            let md = std::fs::read_to_string(&path).unwrap();
+            assert!(!md.contains('\r'), "{name}.md has CR line endings");
+            let expected: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(path.with_extension("doc.json")).unwrap()).unwrap();
+            assert_eq!(markdown_to_tiptap(&md), expected, "flat/{name}: Rust import differs from Core");
+        }
+    }
+
+    #[test]
+    fn markdown_corpus_legacy_docs_match_core() {
+        // Migration 028 flattened rich Tiptap documents with node_markdown.
+        for (name, path) in markdown_corpus("stored", ".json").into_iter().filter(|(name, _)| name.starts_with("rich-")) {
+            let doc = std::fs::read_to_string(&path).unwrap();
+            let md = std::fs::read_to_string(path.with_extension("md")).unwrap();
+            assert_eq!(markdown_from_legacy_doc(&doc).as_deref(), Some(md.as_str()), "stored/{name}: Rust differs from Core");
+        }
     }
 
     #[test]

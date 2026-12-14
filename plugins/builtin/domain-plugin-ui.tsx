@@ -48,8 +48,8 @@ function WorkModelsPanel({ context }: { context: PluginContext }) {
   // (project dashboard, container views). The only thing to do here is (re)install
   // the type schemas — that also happens automatically on activation, so this
   // button is just a manual re-run.
-  async function install() { state.clear(); state.setBusy(true); try { const result = await installWorkModels(context); state.setNotice(`${result.modelCount} work models ready.`); } catch (value) { state.setError(errorMessage(value)); } finally { state.setBusy(false); } }
-  return <Frame id={context.manifest.id} description="Activates the task, issue, project, milestone, cycle and release types, editable from any project view. Records are created and managed in the workspace, not here." error={state.error} notice={state.notice}><div className="domain-plugin-actions"><button type="button" className="domain-primary" onClick={() => void install()} disabled={state.busy}>{t("Reinstall type schemas")}</button></div></Frame>;
+  async function install() { state.clear(); state.setBusy(true); try { const result = await installWorkModels(context); state.setNotice(t("Work models ready: {count}", { count: result.modelCount })); } catch (value) { state.setError(errorMessage(value)); } finally { state.setBusy(false); } }
+  return <Frame id={context.manifest.id} description={t("Activates the task, issue, project, milestone, cycle and release types, editable from any project view. Records are created and managed in the workspace, not here.")} error={state.error} notice={state.notice}><div className="domain-plugin-actions"><button type="button" className="domain-primary" onClick={() => void install()} disabled={state.busy}>{t("Reinstall type schemas")}</button></div></Frame>;
 }
 
 function FinancePanel({ context }: { context: PluginContext }) {
@@ -57,8 +57,8 @@ function FinancePanel({ context }: { context: PluginContext }) {
   const state = usePluginState();
   // Adding/editing financial entries and reading totals happens in a project's
   // Finance tab. The only thing this panel does is (re)install the type schemas.
-  async function install() { state.clear(); state.setBusy(true); try { const result = await installFinance(context); state.setNotice(`Finance models ready: ${result.types.join(", ")}.`); } catch (value) { state.setError(errorMessage(value)); } finally { state.setBusy(false); } }
-  return <Frame id={context.manifest.id} description="Activates the financial entry, time entry and vendor types. Entries and totals live in each project's Finance tab, not here." error={state.error} notice={state.notice}><div className="domain-plugin-actions"><button type="button" className="domain-primary" onClick={() => void install()} disabled={state.busy}>{t("Reinstall type schemas")}</button></div></Frame>;
+  async function install() { state.clear(); state.setBusy(true); try { const result = await installFinance(context); state.setNotice(t("Finance models ready: {count}", { count: result.types.length })); } catch (value) { state.setError(errorMessage(value)); } finally { state.setBusy(false); } }
+  return <Frame id={context.manifest.id} description={t("Activates the financial entry, time entry and vendor types. Entries and totals live in each project's Finance tab, not here.")} error={state.error} notice={state.notice}><div className="domain-plugin-actions"><button type="button" className="domain-primary" onClick={() => void install()} disabled={state.busy}>{t("Reinstall type schemas")}</button></div></Frame>;
 }
 
 function SearchPanel({ context, host }: Props & { context: PluginContext }) {
@@ -67,17 +67,17 @@ function SearchPanel({ context, host }: Props & { context: PluginContext }) {
   async function run() { state.clear(); state.setBusy(true); try { const result = await searchWorkspace(context, { query }); setResults(result.results); } catch (value) { state.setError(errorMessage(value)); } finally { state.setBusy(false); } }
   // Backlink discovery lives in the note detail (Core's own Backlinks panel)
   // and in global Search — this panel is just a plain workspace text search.
-  return <Frame id={context.manifest.id} description="A plain text search across every record's title, body and properties, through the public object API." error={state.error} notice={state.notice}><div className="domain-search-row"><input value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void run(); }} /><button type="button" className="domain-primary" onClick={() => void run()} disabled={state.busy}>{t("Search")}</button></div><section className="domain-card"><h3>Results · {results.length}</h3>{results.length === 0 ? <p className="domain-muted">{t("Run a search to inspect workspace records.")}</p> : <div className="domain-record-list">{results.map((object) => <button type="button" key={object.id} onClick={() => void host?.openObject(object.id)}><strong>{object.title || "Untitled"}</strong><small>{object.type}</small></button>)}</div>}</section></Frame>;
+  return <Frame id={context.manifest.id} description={t("A plain text search across every record's title, body and properties, through the public object API.")} error={state.error} notice={state.notice}><div className="domain-search-row"><input value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void run(); }} /><button type="button" className="domain-primary" onClick={() => void run()} disabled={state.busy}>{t("Search")}</button></div><section className="domain-card"><h3>{t("Results")} · {results.length}</h3>{results.length === 0 ? <p className="domain-muted">{t("Run a search to inspect workspace records.")}</p> : <div className="domain-record-list">{results.map((object) => <button type="button" key={object.id} onClick={() => void host?.openObject(object.id)}><strong>{object.title || t("Untitled")}</strong><small>{object.type}</small></button>)}</div>}</section></Frame>;
 }
 
 function WhiteboardPanel({ context }: { context: PluginContext }) {
   const t = useT();
-  const state = usePluginState(); const [boards, setBoards] = useState<PluginObject[]>([]); const [title, setTitle] = useState("Team whiteboard");
+  const state = usePluginState(); const [boards, setBoards] = useState<PluginObject[]>([]); const [title, setTitle] = useState(t("Team whiteboard"));
   async function refresh() { state.setBusy(true); try { setBoards(await context.data.objects.query({ type: "whiteboard", limit: 100 })); } catch (value) { state.setError(errorMessage(value)); } finally { state.setBusy(false); } }
   useEffect(() => { void refresh(); }, [context]);
   async function create() { state.clear(); state.setBusy(true); try { await createWhiteboard(context, { title }); setNotice(); await refresh(); } catch (value) { state.setError(errorMessage(value)); } finally { state.setBusy(false); } }
-  function setNotice() { state.setNotice("Whiteboard created."); }
-  return <Frame id={context.manifest.id} description="Versioned visual documents are persisted as ordinary plugin objects. The canvas renderer can evolve independently from Core." error={state.error} notice={state.notice}><section className="domain-card"><h3>{t("Create a board")}</h3><div className="domain-search-row"><input value={title} onChange={(event) => setTitle(event.target.value)} /><button type="button" className="domain-primary" onClick={() => void create()} disabled={state.busy}>{t("Create whiteboard")}</button></div></section><section className="domain-card"><h3>Saved boards · {boards.length}</h3>{boards.length === 0 ? <p className="domain-muted">{t("No whiteboards yet.")}</p> : <div className="domain-record-list">{boards.map((board) => <div key={board.id}><strong>{board.title}</strong><small>version {JSON.parse(board.content || "{}").version ?? 1} · {board.id}</small></div>)}</div>}</section></Frame>;
+  function setNotice() { state.setNotice(t("Whiteboard created.")); }
+  return <Frame id={context.manifest.id} description={t("Versioned visual documents are persisted as ordinary plugin objects. The canvas renderer can evolve independently from Core.")} error={state.error} notice={state.notice}><section className="domain-card"><h3>{t("Create a board")}</h3><div className="domain-search-row"><input value={title} onChange={(event) => setTitle(event.target.value)} /><button type="button" className="domain-primary" onClick={() => void create()} disabled={state.busy}>{t("Create whiteboard")}</button></div></section><section className="domain-card"><h3>{t("Saved boards")} · {boards.length}</h3>{boards.length === 0 ? <p className="domain-muted">{t("No whiteboards yet.")}</p> : <div className="domain-record-list">{boards.map((board) => <div key={board.id}><strong>{board.title}</strong><small>{t("version")} {JSON.parse(board.content || "{}").version ?? 1} · {board.id}</small></div>)}</div>}</section></Frame>;
 }
 
 /** Mounted as a project tab (API 1.5) the panel configures the project it is
@@ -90,23 +90,23 @@ function CalendarPanel({ context, initialContainerId }: { context: PluginContext
   // Connecting Google / Outlook and picking calendars now lives in each
   // project's own Calendar tab (planning → CalendarMonthView → Connections).
   // Nothing left to configure here — the panel stays only as a pointer.
-  return <Frame id={context.manifest.id} description="Connect Google or Outlook, pick calendars and see events in each project's Calendar tab. There is nothing to set workspace-wide." error={state.error} notice={state.notice} compact={Boolean(initialContainerId)}><p className="domain-muted">Open a project, go to its <strong>{t("Calendar")}</strong> tab, then <strong>{t("Connections")}</strong> to add an external calendar. Turn on “Let plugins read your calendars” in Settings → Files &amp; links first.</p></Frame>;
+  return <Frame id={context.manifest.id} description={t("Connect Google or Outlook, pick calendars and see events in each project's Calendar tab. There is nothing to set workspace-wide.")} error={state.error} notice={state.notice} compact={Boolean(initialContainerId)}><p className="domain-muted">{t("In Settings → Plugins → Access, allow plugins to read your calendars. Then open a project and choose Calendar → Connections.")}</p></Frame>;
 }
 
 function AiPanel({ context, host }: Props & { context: PluginContext }) {
   const t = useT();
   const state = usePluginState(); const [suggestions, setSuggestions] = useState<Array<{ object: PluginObject; score: number; reasons: string[] }>>([]);
-  async function run() { state.clear(); state.setBusy(true); try { setSuggestions((await prioritizeWorkspace(context)).suggestions); state.setNotice("Priority suggestions refreshed."); } catch (value) { state.setError(errorMessage(value)); } finally { state.setBusy(false); } }
+  async function run() { state.clear(); state.setBusy(true); try { setSuggestions((await prioritizeWorkspace(context)).suggestions); state.setNotice(t("Priority suggestions refreshed.")); } catch (value) { state.setError(errorMessage(value)); } finally { state.setBusy(false); } }
   useEffect(() => { void run(); }, [context]);
-  return <Frame id={context.manifest.id} description="Deterministic prioritization is plugin-owned; provider execution and write approval remain outside this surface." error={state.error} notice={state.notice}><button type="button" className="domain-primary" onClick={() => void run()} disabled={state.busy}>{t("Refresh priorities")}</button><div className="domain-card"><h3>Suggested focus · {suggestions.length}</h3>{suggestions.length === 0 ? <p className="domain-muted">{t("No open work was found.")}</p> : <div className="domain-record-list">{suggestions.map((suggestion) => <button type="button" key={suggestion.object.id} onClick={() => void host?.openObject(suggestion.object.id)}><strong>{suggestion.object.title || "Untitled"}<span className="domain-score">{suggestion.score}</span></strong><small>{suggestion.object.type} · {suggestion.reasons.join(" · ")}</small></button>)}</div>}</div></Frame>;
+  return <Frame id={context.manifest.id} description={t("Deterministic prioritization is plugin-owned; provider execution and write approval remain outside this surface.")} error={state.error} notice={state.notice}><button type="button" className="domain-primary" onClick={() => void run()} disabled={state.busy}>{t("Refresh priorities")}</button><div className="domain-card"><h3>{t("Suggested focus")} · {suggestions.length}</h3>{suggestions.length === 0 ? <p className="domain-muted">{t("No open work was found.")}</p> : <div className="domain-record-list">{suggestions.map((suggestion) => <button type="button" key={suggestion.object.id} onClick={() => void host?.openObject(suggestion.object.id)}><strong>{suggestion.object.title || t("Untitled")}<span className="domain-score">{suggestion.score}</span></strong><small>{suggestion.object.type} · {suggestion.reasons.join(" · ")}</small></button>)}</div>}</div></Frame>;
 }
 
 function EditorPanel({ context }: { context: PluginContext }) {
   const t = useT();
   const state = usePluginState(); const [language, setLanguage] = useState("typescript"); const [source, setSource] = useState("const note = 'Notible';"); const [result, setResult] = useState<{ language: string; lines: number; characters: number } | null>(null);
   function inspect() { state.clear(); setResult(inspectCode({ language, source })); setNotice(); }
-  function setNotice() { state.setNotice("Code block inspected by the editor extension plugin."); }
-  return <Frame id={context.manifest.id} description="Language inspection and future editor capabilities are exposed through a plugin boundary." error={state.error} notice={state.notice}><div className="domain-form-row"><label>{t("Language")}<Select value={language} ariaLabel={t("Language")} onChange={(next) => setLanguage(next)} options={CODE_LANGUAGES.map((candidate) => ({ value: candidate, label: candidate }))} /></label><div className="domain-result">{result ? `${result.lines} lines · ${result.characters} characters` : "No inspection yet"}</div></div><label>{t("Code block")}<textarea value={source} onChange={(event) => setSource(event.target.value)} /></label><button type="button" className="domain-primary" onClick={inspect}>{t("Inspect code")}</button></Frame>;
+  function setNotice() { state.setNotice(t("Code block inspected by the editor extension plugin.")); }
+  return <Frame id={context.manifest.id} description={t("Language inspection and future editor capabilities are exposed through a plugin boundary.")} error={state.error} notice={state.notice}><div className="domain-form-row"><label>{t("Language")}<Select value={language} ariaLabel={t("Language")} onChange={(next) => setLanguage(next)} options={CODE_LANGUAGES.map((candidate) => ({ value: candidate, label: candidate }))} /></label><div className="domain-result">{result ? t("Lines: {lines} · Characters: {characters}", { lines: result.lines, characters: result.characters }) : t("No inspection yet")}</div></div><label>{t("Code block")}<textarea value={source} onChange={(event) => setSource(event.target.value)} /></label><button type="button" className="domain-primary" onClick={inspect}>{t("Inspect code")}</button></Frame>;
 }
 
 function TransferPanel({ context }: { context: PluginContext }) {
@@ -119,14 +119,14 @@ function TransferPanel({ context }: { context: PluginContext }) {
   const [reparentId, setReparentId] = useState("");
   useEffect(() => { void context.data.objects.query({ limit: 500 }).then(setObjects).catch(() => setObjects([])); }, [context]);
   async function exportData() {
-    if (!objectId) { state.setError("Choose a note or project to export."); return; }
+    if (!objectId) { state.setError(t("Choose a note or project to export.")); return; }
     state.clear(); state.setBusy(true);
-    try { setExported((await exportObjectTree(context, { objectId })).content); state.setNotice("Export generated for the selected item and its children."); }
+    try { setExported((await exportObjectTree(context, { objectId })).content); state.setNotice(t("Export generated for the selected item and its children.")); }
     catch (value) { state.setError(errorMessage(value)); } finally { state.setBusy(false); }
   }
   function downloadMarkdown() {
     const object = objects.find((candidate) => candidate.id === objectId);
-    if (!object) { state.setError("Choose a note or project to export."); return; }
+    if (!object) { state.setError(t("Choose a note or project to export.")); return; }
     const blob = new Blob([objectToMarkdown(object)], { type: "text/markdown" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -134,20 +134,20 @@ function TransferPanel({ context }: { context: PluginContext }) {
     link.download = `${(object.title || "untitled").replace(/[\\/:*?"<>|]/g, "_")}.md`;
     link.click();
     URL.revokeObjectURL(url);
-    state.setNotice(`Downloaded "${link.download}".`);
+    state.setNotice(t("Downloaded {file}.", { file: link.download }));
   }
   async function importData() {
     state.clear();
     try {
       const parsed = JSON.parse(input) as { objects?: unknown[] };
       const result = await importPluginData(context, { objects: Array.isArray(parsed.objects) ? parsed.objects : [], parentId: reparentId || undefined });
-      state.setNotice(`Imported ${result.imported} records.`);
+      state.setNotice(t("Imported records: {count}", { count: result.imported }));
     } catch (value) { state.setError(errorMessage(value)); }
   }
-  return <Frame id={context.manifest.id} description="Export or import one note/project and its children. Whole-workspace backups live in Settings → Recovery, not here." error={state.error} notice={state.notice}>
+  return <Frame id={context.manifest.id} description={t("Export or import one note/project and its children. Whole-workspace backups live in Settings → Backups and recovery, not here.")} error={state.error} notice={state.notice}>
     <section className="domain-card">
       <h3>{t("Export")}</h3>
-      <label>{t("Item")}<Select value={objectId} ariaLabel={t("Item")} placeholder={"Choose a note or project…"} onChange={(next) => setObjectId(next)} options={objects.map((object) => ({ value: object.id, label: `${object.type}: ${object.title || "Untitled"}` }))} /></label>
+      <label>{t("Item")}<Select value={objectId} ariaLabel={t("Item")} placeholder={t("Choose a note or project…")} onChange={(next) => setObjectId(next)} options={objects.map((object) => ({ value: object.id, label: `${object.type}: ${object.title || t("Untitled")}` }))} /></label>
       <div className="domain-form-row">
         <button type="button" className="domain-primary" onClick={() => void exportData()} disabled={state.busy || !objectId}>{t("Generate JSON export")}</button>
         <button type="button" className="domain-secondary" onClick={downloadMarkdown} disabled={!objectId}>{t("Download as Markdown (.md)")}</button>
@@ -156,7 +156,7 @@ function TransferPanel({ context }: { context: PluginContext }) {
     </section>
     <section className="domain-card">
       <h3>{t("Import")}</h3>
-      <label>{t("Re-parent under")}<Select value={reparentId} ariaLabel={t("Re-parent under")} placeholder={"Keep original location"} onChange={(next) => setReparentId(next)} options={objects.map((object) => ({ value: object.id, label: `${object.type}: ${object.title || "Untitled"}` }))} /></label>
+      <label>{t("Re-parent under")}<Select value={reparentId} ariaLabel={t("Re-parent under")} placeholder={t("Keep original location")} onChange={(next) => setReparentId(next)} options={objects.map((object) => ({ value: object.id, label: `${object.type}: ${object.title || t("Untitled")}` }))} /></label>
       <label>{t("Import payload")}<textarea value={input} onChange={(event) => setInput(event.target.value)} /></label>
       <button type="button" className="domain-secondary" onClick={() => void importData()} disabled={!input.trim()}>{t("Import JSON")}</button>
     </section>
@@ -261,7 +261,7 @@ function DomainPluginSurfaceInner({ context: rawContext, host, initialContainerI
     case "notible.editor-extensions": return <EditorPanel context={context} />;
     case "notible.import-export": return <TransferPanel context={context} />;
     case "notible.themes": return <ThemesPanel context={context} />;
-    default: return <Frame id={context.manifest.id} description="Plugin-owned surface." error="" notice=""><p className="domain-muted">{t("This plugin has no dedicated surface yet.")}</p></Frame>;
+    default: return <Frame id={context.manifest.id} description={t("Plugin-owned surface.")} error="" notice=""><p className="domain-muted">{t("This plugin has no dedicated surface yet.")}</p></Frame>;
   }
 }
 

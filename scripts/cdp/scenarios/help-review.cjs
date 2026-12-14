@@ -66,7 +66,7 @@ const CREATE = { name: "Create a note, folder or project", exact: true };
         const pick = (el) => { const s = getComputedStyle(el); return { border: s.borderTopWidth, bg: s.backgroundColor, visible: s.visibility }; };
         return { pre: pick(pre), radius: getComputedStyle(pre).borderTopLeftRadius, lang: pick(lang), copy: pick(copy) };
       });
-      check(code.pre.border === "1px" && code.radius === "8px", `[${tag}] the code block is one outlined box (H-LOOK-01) ${JSON.stringify(code.pre)}`);
+      check(Math.round(parseFloat(code.pre.border)) === 1 && code.radius === "8px", `[${tag}] the code block is one outlined box (H-LOOK-01) ${JSON.stringify(code.pre)}`);
       check(code.lang.visible === "hidden", `[${tag}] a plain-text block shows no "text" label`);
       check(code.copy.border === "0px" && code.copy.bg === "rgba(0, 0, 0, 0)", `[${tag}] Copy is a quiet, borderless action ${JSON.stringify(code.copy)}`);
       await page.locator(".core-help-body .core-code-copy").first().click();

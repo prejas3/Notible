@@ -47,6 +47,7 @@ const panel = readFileSync(new URL("../src/core/app/McpCleanupPanel.tsx", import
 assert.ok(panel.indexOf("await flush();") > 0 && panel.indexOf("await flush();") < panel.indexOf('invoke<ApplyOutcome>("mcp_cleanup_apply"'), "flush runs before mcp_cleanup_apply");
 const app = readFileSync(new URL("../src/core/app/CoreOnlyApp.tsx", import.meta.url), "utf8");
 assert.match(app, /<McpCleanupPanel .*flush=\{flushPendingSaveStrict\}/, "the panel gets the strict flush");
-assert.match(app, /lastSaveFailedRef\.current = true;\s*showError\(value\);/, "a failed save is recorded for the strict flush");
+// The catch records the failure (NO-259 moved its message to the line under the title).
+assert.match(app, /\} catch \(value\) \{[^}]*lastSaveFailedRef\.current = true;[^}]*\} finally \{/, "a failed save is recorded for the strict flush");
 
 console.log("mcp-cleanup check: ok");

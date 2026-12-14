@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const { countWords, inlineHtml, inlineMarkAtInputEnd, toggleHeading, toggleInlineMark, wrapLink, highlightColourOf, markdownOpenFor, HIGHLIGHT_COLOURS, insertFootnote, orphanedFootnotes } = await import(pathToFileURL(resolve(root, "src/core/app/coreMarkdownMarks.ts")).href);
+const { countWords, readerMarkdown, inlineHtml, inlineMarkAtInputEnd, toggleHeading, toggleInlineMark, wrapLink, highlightColourOf, markdownOpenFor, HIGHLIGHT_COLOURS, insertFootnote, orphanedFootnotes } = await import(pathToFileURL(resolve(root, "src/core/app/coreMarkdownMarks.ts")).href);
 const renderCoreMarkdown = (value) => `<p>${inlineHtml(value)}</p>`;
 
 assert.match(renderCoreMarkdown("**bold**"), /<p><strong>bold<\/strong><\/p>/, "bold did not parse");
@@ -132,3 +132,32 @@ assert.deepEqual(wrapLink("see the docs now", 4, 12), { body: "see [the docs](ht
 assert.equal(wrapLink("see the docs now", 4, 13).body, "see [the docs](https://) now", "a trailing space stays outside the link");
 
 console.log("Core markdown mark parsing checks passed.");
+
+// --- READER-TEXT (NO-254): counts read what the reader sees, not a widget's hidden source
+{
+  const widgets = new Set(["notible-table"]);
+  const table = '```notible-table\n{"columns":[{"id":"a","name":"Column 1"}],"rows":[["",""]]}\n```';
+  assert.equal(countWords(readerMarkdown(`before\n\n${table}`, widgets)), 1, "an empty data table must not add words");
+  assert.equal(readerMarkdown(`before\n\n${table}`, widgets).trim(), "before");
+  assert.equal(readerMarkdown("a\n```NOTIBLE-TABLE\n{}", widgets), "a", "an unclosed widget fence runs to the end, any case");
+  // Ordinary code is visible text and counts; its fence lines are not on screen (E9).
+  assert.equal(readerMarkdown("x\n```js\nconst a = 1;\n```\ny", widgets), "x\nconst a = 1;\ny");
+  assert.equal(countWords(readerMarkdown("```mermaid\ngraph TD\n```", widgets)), 2, "a non-widget rendered block keeps its visible source");
+  assert.equal(readerMarkdown("no fences here", widgets), "no fences here");
+}
+
+// --- REMOTE-IMAGE-CARD (NO-253): a web picture renders as a card with no src; nothing is fetched
+{
+  const { imageHtml, replaceRemoteImage, escapeHtml } = await import(pathToFileURL(resolve(root, "src/core/app/coreMarkdownMarks.ts")).href);
+  const html = inlineHtml("![A pic](https://ex.org/a.png?x=1&y=2)");
+  assert.doesNotMatch(html, /\ssrc=/u, "a web picture must have no src (CSP-blocked, and nothing may be fetched)");
+  assert.match(html, /data-remote-src="https:\/\/ex\.org\/a\.png\?x=1&amp;y=2"/u, "the address is escaped once");
+  assert.match(html, /class="core-md-remote-card"[^>]*>.*A pic.*ex\.org.*Download into note/u);
+  assert.equal(imageHtml("a", escapeHtml("media/x.png")), '<img class="core-md-image" alt="a" src="media/x.png">');
+  assert.equal(imageHtml("a", escapeHtml("C:/x&y.png")), '<img class="core-md-image" alt="a" src="C:/x&amp;y.png">');
+  const url = "https://ex.org/a.png?x=1";
+  assert.equal(
+    replaceRemoteImage(`![A](${url}) and [link](${url}) and ![B](${url} 'notible-width=200') and ![C](${url}x)`, url, "media/f.png"),
+    `![A](media/f.png) and [link](${url}) and ![B](media/f.png 'notible-width=200') and ![C](${url}x)`,
+  );
+}

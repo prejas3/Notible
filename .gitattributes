@@ -1,0 +1,2 @@
+# NO-245: the Markdown corpus is compared byte for byte; keep it LF on every checkout.
+tests/markdown-corpus/** -text

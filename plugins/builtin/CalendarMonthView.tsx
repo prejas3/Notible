@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PluginContext, PluginObject } from "../../packages/plugin-api/src/index.ts";
 import { ensureCalendarEventType, configureCalendar, removeCalendar, projectCalendarConnections, reconcileCalendarConnections, type CalendarConnection } from "./calendar.ts";
 import {
@@ -9,13 +9,34 @@ import "./surface.css";
 import "./calendar-month-view.css";
 // Rendered inside another builtin surface, which supplies the provider.
 import { useT, type Translate } from "./i18n.tsx";
-import { Select, DatePicker } from "../../src/core/ui/index.ts";
+import { Checkbox, Button, Select, DatePicker, TIME_HINT } from "../../src/core/ui/index.ts";
 import { composeEventTimestamps, eventGridDays, moveEventToDay } from "./calendar-month.ts";
 
 interface Props {
   context: PluginContext;
   containerId: string;
   host?: { openObject(id: string): Promise<void> };
+  /** NO-224 one Calendar: dated work (tasks, issues) shown with the events. */
+  work?: {
+    records: PluginObject[];
+    /** The record's day, "YYYY-MM-DD" (or longer); "" for none. */
+    dayOf: (record: PluginObject) => string;
+    colorOf?: (record: PluginObject) => string | undefined;
+    /** Drag a work item to another day. */
+    onMove?: (id: string, day: string) => void;
+    /** Double-click a day: type a task title right there (Enter or click away saves, Escape drops it). */
+    onQuickAdd?: (title: string, day: string) => void;
+  };
+  /** Off when the Planning plugin (which owns calendar events and sync) is off: work only. */
+  eventsEnabled?: boolean;
+  /** Double-click a day when events are off. */
+  onCreateOnDay?: (day: string) => void;
+  /** Drawn at the start of the month header (the view picker), so it stays one row. */
+  leading?: ReactNode;
+  /** Below the grid (the "No date" fold). */
+  footer?: ReactNode;
+  /** Only the plugin that owns `calendar_event` (Planning) may create or update the type (NO-224). */
+  ownsEventType?: boolean;
 }
 
 const REMINDER_OPTIONS = ["none", "at-time", "5-min-before", "30-min-before", "1-day-before"] as const;
@@ -107,7 +128,7 @@ function propsOf(object: PluginObject): Record<string, unknown> {
   try { const parsed = JSON.parse(object.props) as unknown; return parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : {}; } catch { return {}; }
 }
 
-export function CalendarMonthView({ context, containerId, host }: Props) {
+export function CalendarMonthView({ context, containerId, host, work, eventsEnabled = true, onCreateOnDay, leading, footer, ownsEventType = true }: Props) {
   const t = useT();
   const [monthStart, setMonthStart] = useState(() => startOfMonth(new Date()));
   const [events, setEvents] = useState<PluginObject[]>([]);
@@ -139,10 +160,11 @@ export function CalendarMonthView({ context, containerId, host }: Props) {
   const days = useMemo(() => monthGridDays(monthStart), [monthStart]);
 
   async function refresh() {
+    if (!eventsEnabled) { setEvents([]); setConnections([]); return; }
     setBusy(true);
     setError("");
     try {
-      await ensureCalendarEventType(context);
+      if (ownsEventType) await ensureCalendarEventType(context);
       const [nextEvents, children, project] = await Promise.all([
         context.data.objects.query({ type: "calendar_event", parentId: containerId, limit: 500 }),
         context.data.objects.query({ parentId: containerId, limit: 500 }),
@@ -214,8 +236,8 @@ export function CalendarMonthView({ context, containerId, host }: Props) {
     } catch (value) { setError(errorMessage(value)); }
   }
 
-  useEffect(() => { void refresh(); }, [context, containerId, monthStart]);
-  useEffect(() => { void loadStatus(); }, [context]);
+  useEffect(() => { void refresh(); }, [context, containerId, monthStart, eventsEnabled]);
+  useEffect(() => { if (eventsEnabled) void loadStatus(); }, [context, eventsEnabled]);
   useEffect(() => { if (showConnections) void loadStatus(); }, [showConnections]);
 
   useEffect(() => {
@@ -225,7 +247,7 @@ export function CalendarMonthView({ context, containerId, host }: Props) {
       const to = rfc3339Local(days[days.length - 1], true);
       const collected: ExternalCalendarEvent[] = [];
       let failed = false;
-      for (const provider of PROVIDERS) {
+      for (const provider of eventsEnabled ? PROVIDERS : []) {
         if (!status[provider]?.connected) continue;
         // Wait for calendar_list_sources to have run (it fills the Rust handle
         // map). Firing sync before that raced into "unknown calendar".
@@ -261,6 +283,14 @@ export function CalendarMonthView({ context, containerId, host }: Props) {
     }
     return map;
   }, [events, gridStart, gridEnd]);
+  const workByDate = useMemo(() => {
+    const map = new Map<string, PluginObject[]>();
+    for (const record of work?.records ?? []) {
+      const key = work!.dayOf(record).slice(0, 10);
+      if (key) map.set(key, [...(map.get(key) ?? []), record]);
+    }
+    return map;
+  }, [work]);
   const externalByDate = useMemo(() => {
     const map = new Map<string, ExternalCalendarEvent[]>();
     for (const event of external) {
@@ -275,8 +305,15 @@ export function CalendarMonthView({ context, containerId, host }: Props) {
 
   // The form opens next to where you clicked, not under the whole month (T9).
   const [formAt, setFormAt] = useState<{ x: number; y: number } | null>(null);
+  const [quickDay, setQuickDay] = useState<string | null>(null);
+  // CCS/1 RULE:CALENDAR-DAY-ACTIONS With work shown, double-click a day = quick task; the day number = new event.
+  const onDayDoubleClick = (key: string, at: { x: number; y: number }) => {
+    if (work?.onQuickAdd) setQuickDay(key);
+    else if (eventsEnabled) openCreate(key, at);
+    else onCreateOnDay?.(key);
+  };
   // Drag an event onto another day.
-  const dragEvent = useRef<{ id: string; x: number; y: number; moved: boolean } | null>(null);
+  const dragEvent = useRef<{ id: string; x: number; y: number; moved: boolean; work?: boolean } | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
   const dragOverRef = useRef<string | null>(null);
   const justDragged = useRef(false);
@@ -297,7 +334,7 @@ export function CalendarMonthView({ context, containerId, host }: Props) {
       const day = dragOverRef.current;
       dragOverRef.current = null;
       setDragOver(null);
-      if (drag?.moved && day) void moveEvent(drag.id, day);
+      if (drag?.moved && day) { if (drag.work) work?.onMove?.(drag.id, day); else void moveEvent(drag.id, day); }
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -398,16 +435,17 @@ export function CalendarMonthView({ context, containerId, host }: Props) {
 
   return <div className="cal-month">
     <header className="cal-month-header">
+      {leading}
       <button type="button" className="cal-nav" onClick={() => setMonthStart((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))} aria-label={t("Previous month")}>‹</button>
       <strong>{monthStart.toLocaleDateString(calLocale(), { month: "long", year: "numeric" })}</strong>
       <button type="button" className="cal-nav" onClick={() => setMonthStart((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))} aria-label={t("Next month")}>›</button>
       <button type="button" className="cal-today" onClick={() => setMonthStart(startOfMonth(new Date()))}>{t("Today")}</button>
-      <button type="button" className="cal-today" aria-expanded={showConnections} onClick={() => setShowConnections((open) => !open)}>{t("Connections")}{connections.length ? ` · ${connections.length}` : ""}</button>
+      {eventsEnabled && <button type="button" className="cal-today" aria-expanded={showConnections} onClick={() => setShowConnections((open) => !open)}>{t("Connections")}{connections.length ? ` · ${connections.length}` : ""}</button>}
     </header>
     {error && <div className="cal-error" role="alert">{error}</div>}
-    {showConnections && <section className="cal-conn" onClick={(event) => event.stopPropagation()}>
+    {eventsEnabled && showConnections && <section className="cal-conn" onClick={(event) => event.stopPropagation()}>
       <h3>{t("External calendars")}</h3>
-      {sharingOff && <p className="cal-conn-off">{t("Reading calendars is off. Turn on “Let plugins read your calendars” in Settings → Files & links.")}</p>}
+      {sharingOff && <p className="cal-conn-off">{t("Reading calendars is off. Turn on “Let plugins read your calendars” in Settings → Plugins → Access.")}</p>}
       {!sharingOff && PROVIDERS.map((provider) => {
         const s = status[provider];
         const label = provider === "google" ? "Google" : "Outlook";
@@ -415,16 +453,16 @@ export function CalendarMonthView({ context, containerId, host }: Props) {
         if (!s.configured) return <p key={provider} className="cal-conn-row">{t("{provider} sign-in isn't available in this build.", { provider: label })}</p>;
         if (!s.connected) return <div key={provider} className="cal-conn-row">
           <span>{label}</span>
-          <button type="button" className="cal-primary" disabled={connecting !== null} onClick={() => void connectProvider(provider)}>
+          <Button disabled={connecting !== null} onClick={() => void connectProvider(provider)}>
             {connecting === provider ? t("Waiting for the browser…") : t("Connect {provider}", { provider: label })}
-          </button>
+          </Button>
         </div>;
         return <div key={provider} className="cal-conn-provider">
           <div className="cal-conn-row"><strong>{label}</strong><span className="cal-conn-ok">{t("Connected")}</span><button type="button" className="cal-secondary" onClick={() => void disconnectProvider(provider)}>{t("Disconnect")}</button></div>
           <ul className="cal-conn-sources">
             {(sources[provider] ?? []).map((source) => {
               const on = connections.some((c) => c.id === `${provider}:${source.id}`);
-              return <li key={source.id}><label><input type="checkbox" checked={on} onChange={(event) => void toggleSource(provider, source, event.target.checked)} />{source.name}</label></li>;
+              return <li key={source.id}><Checkbox label={source.name} checked={on} onChange={(checked) => void toggleSource(provider, source, checked)} /></li>;
             })}
             {(sources[provider] ?? []).length === 0 && <li className="cal-conn-empty">{t("No calendars on this account.")}</li>}
           </ul>
@@ -438,24 +476,40 @@ export function CalendarMonthView({ context, containerId, host }: Props) {
         const inMonth = day.getMonth() === monthStart.getMonth();
         const dayEvents = eventsByDate.get(key) ?? [];
         const dayExternal = externalByDate.get(key) ?? [];
+        const dayWork = workByDate.get(key) ?? [];
         // The whole cell is a mouse target (unchanged); the day number is a
         // real button so the day is reachable and activatable by keyboard.
-        return <div key={key} data-cal-day={key} title={t("Double-click to add an event on this day")} className={`cal-cell${inMonth ? "" : " cal-cell-outside"}${key === isoDate(new Date()) ? " cal-cell-today" : ""}${dragOver === key ? " cal-cell-drop" : ""}`} onDoubleClick={(clickEvent) => openCreate(key, { x: clickEvent.clientX, y: clickEvent.clientY })}>
-          <button type="button" className="cal-cell-date" onClick={(clickEvent) => { clickEvent.stopPropagation(); openCreate(key); }} aria-label={t("New event on {date}", { date: key })}>{day.getDate()}</button>
+        return <div key={key} data-cal-day={key} title={work?.onQuickAdd || (!eventsEnabled && onCreateOnDay) ? t("Double-click to add a task on this day") : eventsEnabled ? t("Double-click to add an event on this day") : undefined} className={`cal-cell${inMonth ? "" : " cal-cell-outside"}${key === isoDate(new Date()) ? " cal-cell-today" : ""}${dragOver === key ? " cal-cell-drop" : ""}`} onDoubleClick={(clickEvent) => { if ((clickEvent.target as HTMLElement).closest(".cal-event, .cal-quick-new, .cal-cell-date")) return; onDayDoubleClick(key, { x: clickEvent.clientX, y: clickEvent.clientY }); }}>
+          <button type="button" className="cal-cell-date" onClick={(clickEvent) => { clickEvent.stopPropagation(); if (eventsEnabled) openCreate(key); else if (work?.onQuickAdd) setQuickDay(key); else onCreateOnDay?.(key); }} aria-label={eventsEnabled ? t("New event on {date}", { date: key }) : t("New task on {date}", { date: key })}>{day.getDate()}</button>
           <div className="cal-cell-events">
+            {/* CCS/1 RULE:ONE-CALENDAR Work first (open it on click, drag to move its date), then events, then read-only external events. */}
+            {dayWork.map((record) => <button type="button" key={record.id} className="cal-event cal-work" style={{ borderInlineStartColor: work?.colorOf?.(record) }} title={record.title || t("Untitled")}
+              onPointerDown={(pointer) => { if (pointer.button === 0 && work?.onMove) { justDragged.current = false; dragEvent.current = { id: record.id, x: pointer.clientX, y: pointer.clientY, moved: false, work: true }; } }}
+              onDoubleClick={(clickEvent) => clickEvent.stopPropagation()}
+              onClick={(clickEvent) => { clickEvent.stopPropagation(); if (justDragged.current) { justDragged.current = false; return; } void host?.openObject(record.id); }}>{record.title || t("Untitled")}</button>)}
+            {quickDay === key && <input className="cal-quick-new" autoFocus placeholder={t("New task…")} aria-label={t("New task on {date}", { date: key })}
+              onKeyDown={(keyEvent) => {
+                if (keyEvent.nativeEvent.isComposing || (keyEvent.key !== "Escape" && keyEvent.key !== "Enter")) return;
+                keyEvent.preventDefault();
+                keyEvent.stopPropagation();
+                if (keyEvent.key === "Escape") keyEvent.currentTarget.value = "";
+                keyEvent.currentTarget.blur();
+              }}
+              onBlur={(blurEvent) => { const value = blurEvent.currentTarget.value.trim(); setQuickDay(null); if (value) work?.onQuickAdd?.(value, key); }} />}
             {dayEvents.map((event) => <button type="button" key={event.id} className="cal-event" onPointerDown={(pointer) => { if (pointer.button === 0) { justDragged.current = false; dragEvent.current = { id: event.id, x: pointer.clientX, y: pointer.clientY, moved: false }; } }} onDoubleClick={(clickEvent) => clickEvent.stopPropagation()} onClick={(clickEvent) => { clickEvent.stopPropagation(); if (justDragged.current) { justDragged.current = false; return; } openEdit(event, { x: clickEvent.clientX, y: clickEvent.clientY }); }}>{event.title || t("Untitled")}</button>)}
             {dayExternal.map((event) => <button type="button" key={event.id} className={`cal-event cal-event-external cal-event-${event.provider}`} title={t("{provider} · read-only", { provider: providerLabel(event.provider) })} onClick={(clickEvent) => { clickEvent.stopPropagation(); setSelectedDate(null); setEditingId(null); setExternalDetail(event); }}>{event.title || t("Untitled")}</button>)}
           </div>
         </div>;
       })}
     </div>
+    {footer}
     {selectedDate && <section className={`cal-form${formAt ? " cal-form-floating" : ""}`} style={formAt ? { left: Math.max(8, Math.min(formAt.x + 12, window.innerWidth - 400)), top: Math.max(8, Math.min(formAt.y - 20, window.innerHeight - 480)) } : undefined} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setSelectedDate(null); setEditingId(null); } }}>
       <h3>{editingId ? t("Edit event") : t("New event")} · {selectedDate}</h3>
       <label>{t("Title")}<input value={title} onChange={(event) => setTitle(event.target.value)} autoFocus /></label>
       <div className="cal-form-row">
-        <label className="cal-form-checkbox"><input type="checkbox" checked={allDay} onChange={(event) => setAllDay(event.target.checked)} />{t("All day")}</label>
-        {!allDay && <label>{t("Start time")}<input type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} /></label>}
-        {!allDay && <label>{t("End time")}<input type="time" value={endTime} onChange={(event) => setEndTime(event.target.value)} /></label>}
+        <Checkbox className="cal-form-checkbox" label={t("All day")} checked={allDay} onChange={(checked) => setAllDay(checked)} />
+        {!allDay && <label>{t("Start time")}<input type="text" placeholder={TIME_HINT} maxLength={5} value={startTime} onChange={(event) => setStartTime(event.target.value)} /></label>}
+        {!allDay && <label>{t("End time")}<input type="text" placeholder={TIME_HINT} maxLength={5} value={endTime} onChange={(event) => setEndTime(event.target.value)} /></label>}
         <label>{t("End date")}<DatePicker value={endDate || null} min={selectedDate} ariaLabel={t("End date")} onChange={(next) => setEndDate(next)} /></label>
       </div>
       <div className="cal-form-row">
@@ -463,10 +517,10 @@ export function CalendarMonthView({ context, containerId, host }: Props) {
       </div>
       <label>{t("Link to note/task/issue")}<Select value={linkedObjectId} ariaLabel={t("Link to note/task/issue")} placeholder={t("No link")} onChange={(next) => setLinkedObjectId(next)} options={links.map((item) => ({ value: item.id, label: `${item.type}: ${item.title || t("Untitled")}` }))} /></label>
       <div className="cal-form-actions">
-        <button type="button" className="cal-primary" onClick={() => void saveEvent()} disabled={busy}>{editingId ? t("Save") : t("Create event")}</button>
-        {editingId && linkedObjectId && <button type="button" onClick={() => void host?.openObject(linkedObjectId)}>{t("Open linked item")}</button>}
-        {editingId && <button type="button" className="cal-danger" onClick={() => void deleteEvent()} disabled={busy}>{t("Delete")}</button>}
-        <button type="button" onClick={() => { setSelectedDate(null); setEditingId(null); }}>{t("Cancel")}</button>
+        <Button variant="primary" onClick={() => void saveEvent()} disabled={busy}>{editingId ? t("Save") : t("Create event")}</Button>
+        {editingId && linkedObjectId && <Button onClick={() => void host?.openObject(linkedObjectId)}>{t("Open linked item")}</Button>}
+        {editingId && <Button variant="danger" onClick={() => void deleteEvent()} disabled={busy}>{t("Delete")}</Button>}
+        <Button onClick={() => { setSelectedDate(null); setEditingId(null); }}>{t("Cancel")}</Button>
       </div>
     </section>}
     {externalDetail && <section className="cal-form cal-detail" onClick={(event) => event.stopPropagation()}>
@@ -474,7 +528,7 @@ export function CalendarMonthView({ context, containerId, host }: Props) {
       <p className="cal-detail-line">{formatExternalWhen(externalDetail)}</p>
       {externalDetail.location && <p className="cal-detail-line">{externalDetail.location}</p>}
       <p className="cal-detail-meta">{t("Read-only · from {provider}", { provider: externalDetail.provider === "google" ? "Google" : "Outlook" })}</p>
-      <div className="cal-form-actions"><button type="button" onClick={() => setExternalDetail(null)}>{t("Close")}</button></div>
+      <div className="cal-form-actions"><Button onClick={() => setExternalDetail(null)}>{t("Close")}</Button></div>
     </section>}
   </div>;
 }

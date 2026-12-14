@@ -120,7 +120,8 @@ for (const plugin of plugins) {
   await host.enable(plugin);
   const snapshot = host.getSnapshot(plugin.manifest.id)[0];
   assert(snapshot.commands.length >= 1, `${plugin.manifest.id} command registration missing`);
-  const expectedViews = ["notible.planning", "notible.finance", "notible.whiteboard", "notible.properties", "notible.views"].includes(plugin.manifest.id) ? 2 : 1;
+  // Views: its surface, the workspace dashboard, Notes (NO-211) and Calendar (NO-224).
+  const expectedViews = plugin.manifest.id === "notible.views" ? 4 : ["notible.planning", "notible.finance", "notible.whiteboard", "notible.properties"].includes(plugin.manifest.id) ? 2 : 1;
   assert(snapshot.views.length === expectedViews, `${plugin.manifest.id} view registration missing`);
   // A builtin view is either Core's lazy React descriptor or the public
   // `mount` contract. The workspace dashboard uses `mount` deliberately, so

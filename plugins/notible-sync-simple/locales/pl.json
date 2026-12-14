@@ -1,5 +1,6 @@
 {
   "strings": {
+    "Keep this workspace the same on your own computers through Google Drive, without pairing them. The key is kept on your Drive, so anyone who can sign in to that Google account can read the workspace.": "Synchronizuj przestrzeń roboczą przez Dysk Google bez parowania komputerów. Klucz jest na Dysku, więc każda osoba, która może zalogować się na to konto Google, może odczytać przestrzeń roboczą.",
     "Sync brought back '{title}': it was edited on {device} after you deleted it.": "Synchronizacja przywróciła „{title}”: po usunięciu była edytowana na urządzeniu {device}.",
     "Sync kept your edit to '{title}': it had been deleted on {device}.": "Synchronizacja zachowała Twoją zmianę w „{title}”: notatkę usunięto na urządzeniu {device}.",
     "Sync kept your edit to '{title}', but {device} moved it to the trash.": "Synchronizacja zachowała Twoją zmianę w „{title}”, ale notatkę przeniesiono do kosza na urządzeniu {device}.",
@@ -49,7 +50,7 @@
     "Connected": "Połączono",
     "Sign out and revoke access": "Wyloguj i cofnij dostęp",
     "Snapshots are kept in the “{folder}” folder on your Drive.": "Migawki są przechowywane w folderze „{folder}” na Twoim Dysku.",
-    "Pasted images go in its “media” subfolder, and only travel while Settings → Files & links → “Let plugins read pasted images” is on. Notes sync either way.": "Wklejone obrazy trafiają do jego podfolderu „media” i są przesyłane tylko wtedy, gdy włączone jest Ustawienia → Pliki i linki → „Pozwól wtyczkom czytać wklejone obrazy”. Notatki synchronizują się zawsze.",
+    "Pasted images go in its “media” subfolder, and only travel while Settings → Plugins → Access → “Let plugins read pasted images” is on. Notes sync either way.": "Wklejone obrazy trafiają do jego podfolderu „media” i są przesyłane tylko wtedy, gdy włączone jest Ustawienia → Wtyczki → Dostęp → „Pozwól wtyczkom czytać wklejone obrazy”. Notatki synchronizują się zawsze.",
     "Devices": "Urządzenia",
     "Automatic sync": "Automatyczna synchronizacja",
     "Every {count} min": "Co {count} min",

@@ -9,7 +9,7 @@ Adds whiteboards: freeform canvases of cards, shapes and sections that you drag 
 
 ![Dragging a card on a whiteboard](help/whiteboard-drag.webm)
 
-Create one with **+ → Whiteboard**, or add a **Whiteboard** tab to a folder, project or workspace under **Modules**.
+Create one with **+ → Whiteboard**, or add a **Whiteboard** view to a folder, project or workspace under **⋯ → Modules and view settings…**.
 
 **On by default.**
 

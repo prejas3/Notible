@@ -23,7 +23,7 @@ client configuration:
 The optional `NOTIBLE_DB_PATH` environment variable points to a different database.
 Notible shows a ready-made configuration for Claude Code, Codex, Claude
 Desktop, Cursor, VS Code, Windsurf, LM Studio, Combwork and other clients in
-Settings → MCP server → Connection. For the clients with a configuration file
+Settings → AI assistants → Connection. For the clients with a configuration file
 (all but Claude Code and Codex) an "Add to …" button shows the change, asks
 once more, backs the file up and sets only its `notible` entry; for Combwork
 it writes `<workspace>\.combwork\mcp\notible.json`. Cursor and VS Code also
@@ -35,7 +35,7 @@ The server uses `@modelcontextprotocol/sdk` 1.32 over stdio and answers the
 current MCP protocol revision (2025-11-25), with the older revisions still
 accepted. On `initialize` it sends short `instructions`: the propose → apply
 flow, the `CREATE` confirmation, the app-drained write queue, Protect from AI,
-hidden finance, and that Settings → MCP server decides what it may do.
+hidden finance, and that Settings → AI assistants decides what it may do.
 
 Every tool has a `title` and annotations (`openWorldHint: false` for all):
 
@@ -51,7 +51,7 @@ and the app whatever a client does with them.
 
 ## Settings
 
-What an AI may do beyond reading is set in Notible, Settings → MCP server,
+What an AI may do beyond reading is set in Notible, Settings → AI assistants,
 and stored in the app's `mcp_settings` table on this device only (not synced).
 The server reads it on every call; no MCP tool can change it, and the app
 accepts changes only from its separate MCP settings window, which plugins
@@ -153,7 +153,7 @@ Cleanup (move to Trash, approved by the user in Notible):
 - `get_trash_request_status(requestId)` reports `pending`, `rejected`,
   `expired`, `conflict` or `applied`.
 
-The user turns cleanup on per workspace or project in Settings → MCP server,
+The user turns cleanup on per workspace or project in Settings → AI assistants,
 then approves or rejects each note there. Notible re-checks every note, makes
 a backup, moves the approved ones to the Trash, and logs it. The user can
 undo it for 24 hours. Requests expire after 15 minutes, or when the app quits

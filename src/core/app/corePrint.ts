@@ -63,6 +63,9 @@ h6 { font-size: ${options.fontPt}pt; }
 p, li { orphans: 2; widows: 2; }
 blockquote { margin: 1em 0; padding-left: 1em; border-left: 2px solid #bbb; color: #444; }
 hr { border: 0; border-top: 1px solid #ccc; }
+img.core-md-remote-image, .core-md-remote-download { display: none; }
+.core-md-remote-card { display: inline-flex; gap: 8px; border: 1px solid #ccc; border-radius: 6px; padding: 4px 8px; font-size: .9em; }
+.core-md-remote-host { color: #666; }
 img.core-md-image { ${options.wideImages ? "display: block; width: 100%;" : "max-width: 100%;"} height: auto; page-break-inside: avoid; }
 table { border-collapse: collapse; width: 100%; page-break-inside: avoid; }
 th, td { border: 1px solid #bbb; padding: 0.3em 0.5em; text-align: left; }

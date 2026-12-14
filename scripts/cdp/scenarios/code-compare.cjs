@@ -119,7 +119,7 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     const polishText = JSON.parse(fs.readFileSync(path.join(repo, "locales/pl.json"), "utf8")).strings.app;
     const translated = commandNames.filter((name) => polishText[name] && polishText[name] !== name);
     const english = offered.filter((row) => translated.some((name) => row.includes(name)));
-    check(commandNames.length === 16 && english.length === 0 && offered.some((text) => text.includes("Porównanie kodu")), `(a) in Polish no / entry is English (${translated.length} of ${commandNames.length} names checked)`, english.join(" | "));
+    check(commandNames.length === 19 && english.length === 0 && offered.some((text) => text.includes("Porównanie kodu")), `(a) in Polish no / entry is English (${translated.length} of ${commandNames.length} names checked)`, english.join(" | "));
     await page.keyboard.press("Escape");
     await caretOut();
 

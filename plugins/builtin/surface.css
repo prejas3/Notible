@@ -50,7 +50,6 @@
 .domain-primary,
 .planning-primary,
 .pd-primary,
-.cal-primary,
 .pp-primary,
 .plugin-view-load-row > button,
 .plugin-view-create-line > button.btn-primary {
@@ -68,7 +67,6 @@
 .domain-primary:hover:not(:disabled),
 .planning-primary:hover:not(:disabled),
 .pd-primary:hover:not(:disabled),
-.cal-primary:hover:not(:disabled),
 .pp-primary:hover:not(:disabled) {
   border-color: var(--notible-accent-hover);
   background: var(--notible-accent-hover);
@@ -81,7 +79,6 @@
 .pd-multiselect-toggle,
 .cal-nav,
 .cal-today,
-.cal-form-actions button:not(.cal-primary):not(.cal-danger),
 .pp-custom-field-new button,
 .pp-custom-field-add,
 .plugin-query-actions button,
@@ -107,8 +104,10 @@
 
 /* Toolbars pack many buttons into one strip, so they get a denser variant
    rather than an unrelated definition. */
+/* Only the toolbar's own buttons: Core's view picker sits in this row (NO-226). */
 .ns-btn-sm,
-.pd-gantt-toolbar button {
+.pd-gantt-toolbar > button,
+.pd-gantt-zoom > button {
   border: 1px solid var(--notible-border);
   border-radius: 7px;
   padding: 5px 10px;
@@ -119,8 +118,7 @@
   font-size: 12px;
 }
 
-.ns-btn-danger,
-.cal-danger {
+.ns-btn-danger {
   border: 1px solid var(--notible-danger);
   border-radius: 8px;
   padding: 8px 12px;
@@ -312,10 +310,16 @@
   border-bottom-color: var(--notible-accent);
 }
 
-/* A checkbox is the one field where the control comes before its label. */
-.ns-field-check,
-.cal-form-checkbox,
-.properties-editor-bool {
+/* Keep composite checkboxes inline inside the grid of stacked field labels. */
+.cal-form-checkbox.nb-checkbox,
+.properties-editor-bool.nb-checkbox {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-self: start;
+}
+
+.ns-field-check {
   display: flex;
   flex-direction: row-reverse;
   align-items: center;
@@ -323,17 +327,13 @@
   gap: 8px;
 }
 
-.ns-field-check input,
-.cal-form-checkbox input,
-.properties-editor-bool input {
+.ns-field-check input {
   width: auto;
 }
 
 /* Every native checkbox / radio on a builtin surface follows the theme accent
    instead of the browser's default blue. One line beats a hand-drawn control. */
 .ns-field-check input,
-.cal-form-checkbox input,
-.properties-editor-bool input,
 .plugin-domain-view input[type="checkbox"],
 .plugin-domain-view input[type="radio"],
 .pd-panel input[type="checkbox"],
@@ -488,13 +488,13 @@
 /* Shared control rhythm across builtin screens. */
 .ns-btn, .ns-btn-primary, .domain-primary, .domain-secondary,
 .planning-primary, .planning-secondary, .pd-primary, .pd-secondary,
-.cal-primary, .pp-primary { min-block-size: 36px; font-weight: 550; transition: background-color 160ms, border-color 160ms; }
+.pp-primary { min-block-size: 36px; font-weight: 550; transition: background-color 160ms, border-color 160ms; }
 :where(.domain-plugin-surface, .planning-surface, .pd-dashboard, .cal-month, .plugin-domain-view, .wd-root, .automation-plugin-surface) :is(button, input, select, textarea):focus-visible { outline: 2px solid var(--notible-accent); outline-offset: 2px; }
 .ns-card, .domain-card, .planning-create-card, .planning-list-card, .pd-card { border-color: var(--notible-border-subtle); border-radius: 8px; }
 @media (prefers-reduced-motion: reduce) {
   .ns-btn, .ns-btn-primary, .domain-primary, .domain-secondary,
   .planning-primary, .planning-secondary, .pd-primary, .pd-secondary,
-  .cal-primary, .pp-primary { transition: none; }
+  .pp-primary { transition: none; }
 }
 
 /* Marks UI a theme pack must never restyle away (Core adds the enforcing rules). */

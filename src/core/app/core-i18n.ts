@@ -51,7 +51,7 @@ const legacyPolish: Record<string, Translation> = {
   // Update notice
   "Notible {version} is ready": "Notible {version} jest gotowy",
   "Downloading and installing…": "Pobieranie i instalowanie…",
-  "The update could not be installed. Try again from Settings → Updates.": "Nie udało się zainstalować aktualizacji. Spróbuj z Ustawienia → Aktualizacje.",
+  "The update could not be installed. Try again from Settings → About and updates.": "Nie udało się zainstalować aktualizacji. Spróbuj z Ustawienia → Wersja i aktualizacje.",
   "Signed update. Notible closes and reopens on the new version.": "Podpisana aktualizacja. Notible zamknie się i otworzy w nowej wersji.",
   "Update now": "Zaktualizuj teraz",
   "Installing": "Instalowanie",
@@ -291,6 +291,25 @@ const UNTRANSLATABLE = new Set([
 ]);
 
 /**
+ * NO-262: Notible's own Polish for the words above. They ship inside the app,
+ * not in a language pack, so a stranger cannot change them; installed packs
+ * still never translate these. Polish users saw "Restore" and "Cancel" in
+ * English next to Polish sentences.
+ */
+const TRUSTED_POLISH: Record<string, string> = {
+  Delete: "Usuń", "Delete all": "Usuń wszystko", Cancel: "Anuluj", Continue: "Dalej",
+  "This cannot be undone.": "Tego nie można cofnąć.",
+  "Move to trash": "Przenieś do kosza", "Delete forever": "Usuń na zawsze", "Empty trash": "Opróżnij kosz",
+  Restore: "Przywróć", "Restore and reload": "Przywróć i wczytaj ponownie",
+  "Add plugin folder": "Dodaj folder wtyczki", "Install .zip": "Zainstaluj .zip", Remove: "Usuń",
+  Revoke: "Cofnij dostęp", "Unlink folder": "Odłącz folder",
+};
+/** The fixed wording of a protected string: English, or Notible's own Polish. */
+function protectedText(key: string, language: CoreLanguage): string {
+  return language === "pl" ? TRUSTED_POLISH[key] ?? key : key;
+}
+
+/**
  * Core owns its own language preference, and deliberately does not read the
  * legacy app's.
  *
@@ -433,7 +452,7 @@ export function translateForPlugin(
 ): string {
   const language = readCoreLanguage();
   const count = typeof values?.count === "number" ? values.count : undefined;
-  if (UNTRANSLATABLE.has(key)) return values ? interpolate(key, values) : key;
+  if (UNTRANSLATABLE.has(key)) { const fixed = protectedText(key, language); return values ? interpolate(fixed, values) : fixed; }
   const bundle = installedByNamespace[language];
   const template =
     resolve(bundle?.[namespace]?.[key], language, count)
@@ -479,7 +498,7 @@ export function useCoreI18n() {
     // UNTRANSLATABLE: a locale file is written by a stranger, and relabelling
     // a destructive control is valid JSON.
     const translated = UNTRANSLATABLE.has(value)
-      ? undefined
+      ? protectedText(value, language)
       : resolve(installed[language]?.[value], language, count)
         ?? resolve(builtIn(language)[value], language, count);
     const template = translated ?? value;

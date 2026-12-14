@@ -67,13 +67,12 @@ async function install({ name, page }) {
 
 const invoke = (page, command, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [command, args]);
 
-/** Settings → Plugins → Sync Simple, then "Synchronise now"; returns the status. */
+/** Settings → Sync, then "Synchronise now"; returns the status. */
 async function syncNow({ page }) {
   const now = page.getByRole("button", { name: "Synchronise now" });
   if (!await now.isVisible()) {
     await page.getByRole("button", { name: "Settings", exact: true }).last().click();
-    await page.getByRole("button", { name: /^Plugins/ }).click();
-    await page.locator(".core-plugin-index-row", { hasText: "Sync Simple" }).first().click();
+    await page.locator(".core-settings-nav button", { hasText: /^Sync$/ }).click();
   }
   await now.waitFor({ timeout: 15000 });
   await now.click();

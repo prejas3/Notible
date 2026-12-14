@@ -67,9 +67,11 @@ assert(appSource.includes("navigateToSettingsSection(\"plugins\")"), "Plugins sh
 assert(appSource.includes("pluginsTab === \"all\""), "the builtin plugin catalogue (former Plugin Matrix) should live in the Plugins screen's All tab");
 assert(appSource.includes("settingsSection === \"about\""), "Settings should carry an About section in place of the Core boundary screen");
 assert(!appSource.includes("section === \"matrix\""), "Plugin Matrix must not be a standalone top-level section outside the Settings shell");
-for (const contract of ["restoreFromTrash", "listRelations", "core-settings-shell"]) {
+for (const contract of ["<TrashPanel", "listRelations", "core-settings-shell"]) {
   assert(appSource.includes(contract), `Core-only app is missing the ${contract} contract`);
 }
+
+await import("./trash-check.mjs");
 
 const doc = (text) => JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
 const target = { id: "target", title: "Current title", content: doc(""), props: JSON.stringify({ aliases: ["Old title"] }), type: "note", parent_id: null, updated_at: 1 };
@@ -80,6 +82,10 @@ assert(backlinkModel.resolveBacklinks(target, [target]).length === 0, "Backlinks
 assert(JSON.stringify(backlinkModel.resolveBacklinks(target, [target, sourceOne, sourceTwo]).map((item) => item.source.id)) === JSON.stringify(["one", "two"]), "Backlinks should resolve multiple title and alias links");
 assert(backlinkModel.resolveBacklinks(target, [target, relationSource], [{ from_id: "relation", to_id: "target", kind: "references" }])[0]?.source.id === "relation", "Backlinks should include incoming object relations");
 assert(backlinkModel.resolveBacklinks(null, [sourceOne]).length === 0, "Removed backlink target should not produce sources");
+// READER-TEXT (NO-254): a link in a data table cell still counts; its snippet is the link, not the table's JSON.
+const tableSource = { id: "table", title: "Table", content: doc('Intro\n```notible-table\n{"rows":[{"a":"See [[Current title]]"}]}\n```'), props: "{}", type: "note", parent_id: null, updated_at: 1 };
+const tableLink = backlinkModel.resolveBacklinks(target, [target, tableSource], [], new Set(["notible-table"]))[0];
+assert(tableLink?.source.id === "table" && tableLink.context === "[[Current title]]", `a data table's JSON must not be a backlink snippet: ${tableLink?.context}`);
 assert(backlinkModel.resolveWikilinkTarget("Current title", [target])?.id === "target", "Exact wikilinks should resolve to a workspace object");
 assert(backlinkModel.resolveWikilinkTarget("Old title", [target])?.id === "target", "Alias wikilinks should resolve to a workspace object");
 assert(markdownEditorSource.includes('<h${heading[1].length}>') && markdownEditorSource.includes('</h${heading[1].length}>'),
@@ -167,8 +173,62 @@ const host = new core.ExtensionHost();
   assert(sourceWriteAllowed("a", "a", "x\n```\n# injected") === false, "a source that would close the fence is refused");
 }
 
+// CCS/1 RULE:NOTICE-ERROR (NO-221)
+const showErrorBody = appSource.slice(appSource.indexOf("function showError("), appSource.indexOf("function actionSucceeded("));
+const showNoticeBody = appSource.slice(appSource.indexOf("function showNotice("), appSource.indexOf("RULE:NOTICE-SCREEN"));
+assert(showErrorBody.includes("setError(") && !/setNotice|noticeTimer/.test(showErrorBody), "An error must leave Undo and its timer alone");
+assert(showNoticeBody.includes("setNotice(") && !showNoticeBody.includes("setError"), "A notice cannot dismiss an unrelated error");
+assert(appSource.includes("setError(current => current?.key === key ? null : current)"), "Only a matching success clears the current error");
+assert(appSource.includes("showNoticeRef.current = (text: string) => showNotice(text, undefined, { screenBound: false });"), "Reminders and in-app notifications must stay non-screen-bound");
+
+// CCS/1 RULE:SEARCH-RELOAD-FRESH (NO-217) only the search box's keystroke reload may reuse the loaded workspace list.
+assert(appSource.includes("needle && options?.reuseWorkspace && allObjectsRef.current.length ? allObjectsRef.current : listObjects(5000)"), "reload() must re-read the workspace unless reuseWorkspace is set");
+assert((appSource.match(/reuseWorkspace: true/g) ?? []).length === 1 && appSource.includes("void reload(query, { reuseWorkspace: true }); }, 180);"), "Only the search box's debounced reload may pass reuseWorkspace");
+
 const result = await core.enablePluginSet(host, []);
 assert(result.loaded.length === 0 && result.failed.length === 0, "Core-only bootstrap should load no plugin");
 assert(host.getSnapshot().length === 0, "Core-only host should have no domain registrations");
 
 console.log("Core-only checks passed: minimal data adapter, empty host and no domain registrations.");
+
+// CCS/1 RULE:NOTE-LOOK-B (NO-256) backlink snippets read as text.
+{
+  const snippet = backlinkModel.backlinkSnippetText;
+  const titles = (target) => target === "look" ? "Look" : null;
+  const cases = [
+    ["Links to [[Look]] and **more** detail.", "Links to Look and more detail."],
+    ["Links to [[look]] here", "Links to Look here"],
+    ["See [[Gone note]]", "See Gone note"],
+    ["See [[Look|the look]] _now_", "See the look now"],
+    ["- [ ] Ask about [[Look]]", "Ask about Look"],
+    ["## Heading with `code` and [site](https://x.y)", "Heading with code and site"],
+    ["> quote with ==green:mark== and ~~gone~~", "quote with mark and gone"],
+    ["file_name and 2*3*4 stay", "file_name and 2*3*4 stay"],
+  ];
+  for (const [input, expected] of cases) {
+    const got = snippet(input, titles);
+    assert(got === expected, `backlink snippet: ${JSON.stringify(input)} gave ${JSON.stringify(got)}, wanted ${JSON.stringify(expected)}`);
+  }
+}
+
+// CCS/1 RULE:SLASH-GROUPS (NO-256) the "/" menu groups its rows and folds the headings into one.
+{
+  const core = (id) => ({ pluginId: commands.CORE_COMMAND_SOURCE, command: commandById.get(id) ?? { id } });
+  const all = commands.CORE_COMMANDS.map((command) => ({ pluginId: commands.CORE_COMMAND_SOURCE, command }))
+    .concat([{ pluginId: "notible.whiteboard", command: { id: "create-whiteboard", creates: { type: "whiteboard" } } }, { pluginId: "notible.tables", command: { id: "data-table", insertsBlock: true } }]);
+  const items = commands.slashMenuItems(all);
+  const groups = [...new Set(items.map((item) => item.group))];
+  assert(JSON.stringify(groups) === JSON.stringify(["text", "lists", "blocks", "insert", "create"]), `slash groups in order: ${groups}`);
+  assert(items[0].headings?.length === 6 && items[0].entry.command.id === "heading-1", "the six headings fold into one first row");
+  assert(items.filter((item) => /^heading-/.test(item.entry.command.id)).length === 1, "no heading row besides the folded one");
+  assert(items.find((item) => item.entry.command.id === "data-table")?.group === "blocks", "a plugin block goes under Blocks");
+  assert(items.find((item) => item.entry.command.id === "mermaid")?.group === "blocks" && items.find((item) => item.entry.command.id === "image")?.group === "insert", "Mermaid under Blocks, Image under Insert");
+  const one = commands.slashMenuItems([core("heading-2"), core("quote")]);
+  assert(!one[0].headings && one[0].entry.command.id === "heading-2", "one heading level stays its own row");
+  const code = commands.slashMenuItems([core("quote"), ...commands.CODE_FORMAT_COMMANDS.slice(0, 2).map((command) => ({ pluginId: commands.CORE_COMMAND_SOURCE, command }))]);
+  assert(code[0].group === "code" && code.at(-1).group === "blocks", "code block tools come first");
+  assert(commands.headingShortcutMatches(commands.CORE_COMMAND_SOURCE, "heading-2", "h2") && commands.headingShortcutMatches(commands.CORE_COMMAND_SOURCE, "heading-6", "H6 "), "/h2 names Heading 2");
+  assert(!commands.headingShortcutMatches(commands.CORE_COMMAND_SOURCE, "heading-3", "h2") && !commands.headingShortcutMatches("notible.x", "heading-2", "h2"), "/h2 names only Core's Heading 2");
+  assert(appSource.includes("headingShortcutMatches(pluginId, command.id, needle)"), "the slash filter uses the /h1-/h6 shortcut");
+  assert(appSource.includes("spellCheck={spellCheckOn}") && appSource.includes('localStorage.getItem("notible-core-spellcheck") === "true"'), "spelling marks are off unless turned on (NO-256)");
+}

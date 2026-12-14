@@ -3,6 +3,7 @@
 
 import Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'node:crypto';
+import { documentFromText, EMPTY_EDITOR_PARAGRAPH, markLiteralLines, textFromDocument, withoutLayoutMarkers } from './core-document.js';
 
 const FINANCE_TYPES = new Set(['financial_entry', 'time_entry', 'vendor']);
 // NO-71: a project's budget settings (migration 013 in db.rs, the finance
@@ -11,7 +12,7 @@ const FINANCE_TYPES = new Set(['financial_entry', 'time_entry', 'vendor']);
 const FINANCE_PROP_KEYS = new Set(['baseCurrency', 'plannedBudget', 'approvedBudget', 'openingCash', 'budgetAlertThreshold', 'financeVisibility']);
 
 /**
- * MCP-SETTINGS (Hive #29): the user's switches in Settings → MCP server, read
+ * MCP-SETTINGS (Hive #29): the user's switches in Settings → AI assistants, read
  * from the app's device-local `mcp_settings` table on every call, so a change
  * applies without restarting the client. Defaults match the behaviour before
  * the switches existed (edits on, finance off). The env vars come from the
@@ -39,145 +40,31 @@ export function mcpSettings(db, env = process.env) {
 const includeFinance = (db) => mcpSettings(db).includeFinance;
 
 function assertEditsAllowed(db) {
-  if (!mcpSettings(db).allowEdits) throw new Error('Edits through MCP are turned off in Notible (Settings → MCP server → Allow edits). Use propose_object_update and let the user make the change.');
+  if (!mcpSettings(db).allowEdits) throw new Error('Edits through MCP are turned off in Notible (Settings → AI assistants → Allow edits). Use propose_object_update and let the user make the change.');
 }
 
 // ---------------------------------------------------------------------------
-// TipTap JSON -> plain text / markdown-ish conversion
+// Stored note <-> Markdown: Core's own converters (NO-251 MCP-CORE)
 // ---------------------------------------------------------------------------
 
-const EMPTY_EDITOR_PARAGRAPH = '\u200b';
-const LITERAL_PARAGRAPH_PREFIX = '\u200b\u200b';
-const escapeLiteralParagraph = (text) => text.replace(/[!-/:-@\[-`{-~]/gu, '\\$&');
-const unescapeLiteralParagraph = (text) => text.replace(/\\([!-/:-@\[-`{-~])/gu, '$1');
+// core-document.js is built from src/core/app/coreDocument.ts (npm run
+// build:mcp-core) and committed; npm test fails when it is stale. The MCP
+// read form is the editor's text without layout markers, as in .md export.
+export { documentFromText };
 
-function inlineText(node) {
-  if (!node) return '';
-  if (node.type === 'text') {
-    let t = node.text ?? '';
-    const marks = (node.marks ?? []).map((m) => m.type);
-    if (marks.includes('code')) t = '`' + t + '`';
-    if (marks.includes('bold')) t = '**' + t + '**';
-    if (marks.includes('italic')) t = '*' + t + '*';
-    const link = (node.marks ?? []).find((m) => m.type === 'link');
-    if (link?.attrs?.href) t = `[${t}](${link.attrs.href})`;
-    return t;
-  }
-  if (node.type === 'hardBreak') return '\n';
-  if (node.type === 'mention') return '@' + (node.attrs?.label ?? node.attrs?.id ?? '');
-  if (Array.isArray(node.content)) return node.content.map(inlineText).join('');
-  return '';
-}
-
-function renderNode(node, ctx = { indent: 0, listType: null, index: 0 }) {
-  if (!node || typeof node !== 'object') return '';
-  const pad = '  '.repeat(ctx.indent);
-  const children = Array.isArray(node.content) ? node.content : [];
-
-  switch (node.type) {
-    case 'doc':
-      // Same as the app's textFromDocument: one paragraph per line, empties kept,
-      // so read → edit → write round-trips without doubling blank lines.
-      return children.map((c) => renderNode(c, ctx)).join('\n');
-    case 'paragraph': {
-      const text = inlineText(node);
-      if (node.attrs?.notibleLayout === 'literal') return pad + escapeLiteralParagraph(text);
-      if (text.startsWith(LITERAL_PARAGRAPH_PREFIX)) {
-        return pad + escapeLiteralParagraph(unescapeLiteralParagraph(text.slice(LITERAL_PARAGRAPH_PREFIX.length)));
-      }
-      return text === EMPTY_EDITOR_PARAGRAPH ? '' : pad + text;
-    }
-    case 'heading': {
-      const level = node.attrs?.level ?? 1;
-      return '#'.repeat(Math.min(level, 6)) + ' ' + inlineText(node);
-    }
-    case 'bulletList':
-      return children
-        .map((li) => renderNode(li, { ...ctx, listType: 'bullet' }))
-        .join('\n');
-    case 'orderedList':
-      return children
-        .map((li, i) => renderNode(li, { ...ctx, listType: 'ordered', index: i + 1 }))
-        .join('\n');
-    case 'taskList':
-      return children
-        .map((li) => renderNode(li, { ...ctx, listType: 'task' }))
-        .join('\n');
-    case 'listItem':
-    case 'taskItem': {
-      let marker = '- ';
-      if (ctx.listType === 'ordered') marker = `${ctx.index}. `;
-      if (node.type === 'taskItem' || ctx.listType === 'task') {
-        marker = node.attrs?.checked ? '- [x] ' : '- [ ] ';
-      }
-      const inner = children
-        .map((c, i) => {
-          const rendered = renderNode(c, { ...ctx, indent: 0 });
-          return rendered;
-        })
-        .filter(Boolean)
-        .join('\n' + pad + '  ');
-      return pad + marker + inner.trimStart();
-    }
-    case 'codeBlock': {
-      const lang = node.attrs?.language ?? '';
-      return '```' + lang + '\n' + inlineText(node) + '\n```';
-    }
-    case 'blockquote':
-      return children
-        .map((c) => renderNode(c, ctx))
-        .join('\n')
-        .split('\n')
-        .map((l) => '> ' + l)
-        .join('\n');
-    case 'horizontalRule':
-      return '---';
-    case 'image':
-      return `![${node.attrs?.alt ?? ''}](${node.attrs?.src ?? ''})`;
-    case 'table': {
-      const rows = children.map((row) =>
-        (row.content ?? [])
-          .map((cell) =>
-            (cell.content ?? []).map((c) => renderNode(c, ctx)).join(' ').trim()
-          )
-          .join(' | ')
-      );
-      if (rows.length === 0) return '';
-      const out = ['| ' + rows[0] + ' |'];
-      const cols = (children[0]?.content ?? []).length;
-      out.push('|' + ' --- |'.repeat(Math.max(cols, 1)));
-      for (const r of rows.slice(1)) out.push('| ' + r + ' |');
-      return out.join('\n');
-    }
-    default:
-      // Unknown block: try inline text, then recurse.
-      if (children.length) {
-        return children.map((c) => renderNode(c, ctx)).filter(Boolean).join('\n');
-      }
-      return inlineText(node);
-  }
+/** One stored paragraph as the line MCP shows for it. */
+function paragraphLine(node) {
+  return withoutLayoutMarkers(textFromDocument(JSON.stringify({ type: 'doc', content: [node] }), true));
 }
 
 /**
- * Convert a stored `content` value (TipTap JSON string) to readable text.
+ * Convert a stored `content` value (TipTap JSON string) to readable Markdown.
  * Falls back to returning the raw string if it is not valid TipTap JSON.
  */
 export function tiptapToText(content) {
   if (content == null || content === '') return '';
-  let doc = content;
-  if (typeof content === 'string') {
-    try {
-      doc = JSON.parse(content);
-    } catch {
-      return content; // not JSON -> return raw text as-is
-    }
-  }
-  if (!doc || typeof doc !== 'object') return String(content);
-  try {
-    return renderNode(doc).trimEnd();
-  } catch {
-    return typeof content === 'string' ? content : JSON.stringify(content);
-  }
+  const raw = typeof content === 'string' ? content : JSON.stringify(content);
+  return withoutLayoutMarkers(textFromDocument(raw, true)).trimEnd();
 }
 
 // ---------------------------------------------------------------------------
@@ -235,54 +122,11 @@ function cleanPropsPatch(patch) {
   return patch;
 }
 
-/** CCS/1 RULE: Match Core's documentFromText, including existing legacy markers. */
-export function documentFromText(text, encodeEditorLayout = false, previousContent) {
-  const legacyMarkers = new Map();
-  if (encodeEditorLayout && previousContent?.includes(EMPTY_EDITOR_PARAGRAPH)) {
-    const previous = parseJsonSafe(previousContent);
-    for (const paragraph of Array.isArray(previous?.content) ? previous.content : []) {
-      const line = inlineText(paragraph);
-      if (line === EMPTY_EDITOR_PARAGRAPH || line.startsWith(LITERAL_PARAGRAPH_PREFIX)) {
-        legacyMarkers.set(line, (legacyMarkers.get(line) ?? 0) + 1);
-      }
-    }
-  }
-  const content = String(text).split('\n').map((line) => {
-    const legacyCount = legacyMarkers.get(line) ?? 0;
-    if (legacyCount) legacyMarkers.set(line, legacyCount - 1);
-    if (encodeEditorLayout && !legacyCount && line === EMPTY_EDITOR_PARAGRAPH) {
-      return { type: 'paragraph', attrs: { notibleLayout: 'empty' } };
-    }
-    if (encodeEditorLayout && !legacyCount && line.startsWith(LITERAL_PARAGRAPH_PREFIX)) {
-      return {
-        type: 'paragraph',
-        attrs: { notibleLayout: 'literal' },
-        content: [{ type: 'text', text: unescapeLiteralParagraph(line.slice(LITERAL_PARAGRAPH_PREFIX.length)) }],
-      };
-    }
-    return line ? { type: 'paragraph', content: [{ type: 'text', text: line }] } : { type: 'paragraph' };
-  });
-  return JSON.stringify({ type: 'doc', content });
-}
-
-function documentFromMcpText(text, previousContent) {
+export function documentFromMcpText(text, previousContent) {
   if (previousContent !== undefined && text === tiptapToText(previousContent)) return previousContent;
 
   const lines = text.split('\n');
-  let fence;
-  const editorText = lines.map((line) => {
-    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
-    if (fence) {
-      if (delimiter && delimiter[1][0] === fence[0] && delimiter[1].length >= fence.length && !delimiter[2].trim()) fence = undefined;
-      return line;
-    }
-    if (delimiter) {
-      fence = delimiter[1];
-      return line;
-    }
-    const literal = unescapeLiteralParagraph(line);
-    return line !== literal && escapeLiteralParagraph(literal) === line ? LITERAL_PARAGRAPH_PREFIX + line : line;
-  }).join('\n');
+  const editorText = markLiteralLines(lines).join('\n');
   const serialized = documentFromText(editorText, true, text.includes(EMPTY_EDITOR_PARAGRAPH) ? previousContent : undefined);
   const previous = parseJsonSafe(previousContent);
   if (previous?.type !== 'doc' || !Array.isArray(previous.content)
@@ -292,7 +136,7 @@ function documentFromMcpText(text, previousContent) {
   const next = JSON.parse(serialized);
   let oldLines;
   try {
-    oldLines = previous.content.map((node) => renderNode(node));
+    oldLines = previous.content.map(paragraphLine);
   } catch {
     return serialized;
   }
@@ -491,7 +335,7 @@ export function appendToNote(db, { id, markdown, expectedUpdatedAt }) {
   } else if (doc?.type === 'doc' && Array.isArray(doc.content) && JSON.stringify(doc) === stored) {
     // The new block goes after the last visible block, one blank line below
     // it; blank paragraphs the note ends with stay after it, as in the app.
-    const blank = (node) => node?.type === 'paragraph' && renderNode(node).trim() === '';
+    const blank = (node) => node?.type === 'paragraph' && paragraphLine(node).trim() === '';
     let end = doc.content.length;
     while (end > 0 && blank(doc.content[end - 1])) end -= 1;
     const kept = doc.content.slice(0, end);
@@ -770,7 +614,7 @@ export function requestTrashNotes(db, { preview, reason, client = '' }, now = Da
                 VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`)
       .run(id, session.session_id, String(client).slice(0, 100), text, preview.scopeId, JSON.stringify(items), now, now + CLEANUP_REQUEST_TTL_MS);
     return { requestId: id, status: 'pending', items: items.length, expiresAt: new Date(now + CLEANUP_REQUEST_TTL_MS).toISOString(),
-      next: 'The user reviews each note in Notible (Settings → MCP server). Check get_trash_request_status later.' };
+      next: 'The user reviews each note in Notible (Settings → AI assistants). Check get_trash_request_status later.' };
   }).immediate();
 }
 

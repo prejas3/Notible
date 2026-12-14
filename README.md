@@ -16,7 +16,7 @@
 - **Offline and private by default.** Everything works without a network connection or an account. Sign-in is only needed for optional extras such as syncing between computers through your own Google Drive.
 - **Starts as a notes app, grows when you need it.** A calm Markdown editor with `[[wiki links]]` and backlinks; turn on projects, tasks, boards, tables, a timeline, a calendar, automations or budgets only when you want them.
 - **Free and open source.** MIT licence, no paid tiers.
-- **Works with AI assistants on your terms.** A bundled MCP server lets tools such as Claude Code, Codex, Claude Desktop, Cursor or VS Code read your notes and propose edits you approve; Settings → MCP server sets each client up in one click, and anything marked **Protect from AI** stays read-only.
+- **Works with AI assistants on your terms.** A bundled MCP server lets tools such as Claude Code, Codex, Claude Desktop, Cursor or VS Code read your notes and propose edits you approve; you can set up each client in one click under Settings → AI assistants, and anything marked **Protect from AI** stays read-only.
 - **Extensible.** Built-in features are plugins on the same public API third-party authors use; themes and language packs install from the app.
 
 ### How it compares
@@ -65,7 +65,7 @@ Notible is useful before any optional domain plugin is loaded. Core provides:
 - `[[wiki links]]` between notes, with backlinks and word count below each note;
 - a nested tree of workspaces, folders, projects, and notes with drag-to-reorder, recently opened notes, and back navigation (Alt+Left);
 - workspace search (Ctrl+K), quick create (Ctrl+N), interface zoom (Ctrl+= / Ctrl+-), and in-app help (F1);
-- SQLite persistence with migrations, per-note version history, trash, backups and restore (Settings → Recovery), and media storage;
+- SQLite persistence with migrations, per-note version history, trash, backups and restore (Settings → Backups and recovery), and media storage;
 - sync plumbing (outbox, tombstones) and a view for reviewing and resolving sync conflicts;
 - English and Polish UI, installable language packs, and light/dark themes;
 - the extension host: manifests, permissions, loading, lifecycle, and registered commands, views, settings, editor extensions, and UI slots;
@@ -132,7 +132,7 @@ flowchart LR
 
 Plugin manifests declare data, media, network, notification, editor, and workspace UI permissions. The host validates packages and mediates native access; untrusted code requires explicit approval.
 
-The bundled [`mcp-server/`](mcp-server/) lets compatible AI clients work with Notible through a constrained tool surface. The server enforces what Settings → MCP server shows: items marked **Protect from AI** can be read but never changed, trashed and archived items are invisible to it, and finance data stays hidden unless you turn it on. Optional Cloudflare Workers in [`server/`](server/) and [`services/notible-teams/`](services/notible-teams/) provide sign-in, synchronization, and team services; they are not required for local use.
+The bundled [`mcp-server/`](mcp-server/) lets compatible AI clients work with Notible through a constrained tool surface. The server enforces what Settings → AI assistants shows: items marked **Protect from AI** can be read but never changed, trashed and archived items are invisible to it, and finance data stays hidden unless you turn it on. Optional Cloudflare Workers in [`server/`](server/) and [`services/notible-teams/`](services/notible-teams/) provide sign-in, synchronization, and team services; they are not required for local use.
 
 On Windows, the local SQLite workspace and managed files live in the app data directory for `com.notible.app` (`%APPDATA%\com.notible.app`). Sync is optional, and the desktop app works without an account.
 
@@ -177,7 +177,7 @@ scripts/                  Checks, packaging, demo, and sandbox automation
 
 ## Bugs and feedback
 
-Report a bug or suggest an idea in [GitHub Issues](../../issues). In the app, **Report a bug** and **Send feedback** in Help and in Settings → About open a new issue in your browser; a bug report is filled in with your Notible version and operating system, and nothing is sent until you submit it.
+Report a bug or suggest an idea in [GitHub Issues](../../issues). In the app, **Report a bug** and **Send feedback** in Help and in Settings → About and updates open a new issue in your browser; a bug report is filled in with your Notible version and operating system, and nothing is sent until you submit it.
 
 ## License
 

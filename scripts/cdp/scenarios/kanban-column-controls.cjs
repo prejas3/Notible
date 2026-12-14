@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const path = require("node:path");
 const { chromium } = require("playwright-core");
+const { showAs } = require("../view-picker.cjs");
 
 const name = `codex-kanban-columns-${process.pid}`;
 const sandbox = (...args) => execFileSync("node", [path.join(__dirname, "../sandbox.cjs"), ...args], { encoding: "utf8" });
@@ -63,7 +64,7 @@ async function run() {
       await toolbarForm.waitFor({ state: "hidden" });
     };
     await checkToolbarDefault();
-    const layout = (name) => page.locator(".plugin-view-layouts").getByRole("button", { name, exact: true });
+    const layout = (name) => ({ click: () => showAs(page, name) }); // NO-223: layouts live in the view picker
     await layout("List").click();
     await page.locator(".plugin-view-list-row").first().waitFor();
     await checkToolbarDefault();
@@ -72,7 +73,8 @@ async function run() {
 
     await action("in-progress").click();
     await collapse.waitFor();
-    await search.click();
+    // NO-222: search is an icon that opens the box.
+    await page.getByRole("button", { name: "Search", exact: true }).click();
     await collapse.waitFor({ state: "hidden" });
     assert.equal(await search.evaluate((el) => el === document.activeElement), true, "outside click reaches the search input");
     await action("in-progress").click();
@@ -134,8 +136,11 @@ async function run() {
     await page.getByRole("menuitemcheckbox", { name: "Hide empty statuses" }).click();
     assert.equal(await columns.count(), 5, "the populated To do column stays visible");
     await page.locator(".core-object-row", { hasText: "Simple status project" }).click();
-    await page.getByRole("combobox", { name: "Showing", exact: true }).click();
-    await page.getByRole("option", { name: "All types", exact: true }).click();
+    // NO-222: "Showing" became the Show chips in Filter and sort.
+    await page.getByRole("button", { name: "Filter and sort", exact: true }).click();
+    await page.getByRole("dialog", { name: "Filter and sort" }).getByRole("button", { name: "All types", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog", { name: "Filter and sort" }).waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "New task", exact: true }).click();
     const newTaskForm = page.locator(".plugin-view-create-form");
     await newTaskForm.getByRole("textbox", { name: "Title" }).fill("Simple task");

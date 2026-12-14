@@ -1,0 +1,10 @@
+{
+  "id": "example.estimates",
+  "name": "Studio Rzeka • Estymacja",
+  "version": "0.1.0",
+  "apiVersion": "1.22",
+  "description": "Dodaje pole Story points do zadań w wersji demonstracyjnej.",
+  "author": "Studio Rzeka",
+  "entry": "main.js",
+  "permissions": ["data.write"]
+}

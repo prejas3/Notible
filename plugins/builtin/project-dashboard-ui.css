@@ -18,24 +18,8 @@
 .pd-kanban-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .pd-multiselect-menu { position: relative; }
 .pd-multiselect-toggle { min-width: 120px; padding: 5px 8px; text-align: left; }
-.pd-multiselect-panel { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; display: grid; gap: 4px; min-width: 160px; max-height: 220px; overflow: auto; padding: 8px; border: 1px solid var(--notible-border); border-radius: 8px; background: var(--notible-surface); box-shadow: 0 10px 24px rgba(0,0,0,0.12); }
+.pd-multiselect-panel { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; display: grid; gap: 4px; min-width: 160px; max-height: 220px; overflow: auto; padding: 8px; border: 1px solid var(--notible-border); border-radius: 8px; background: var(--notible-surface); box-shadow: 0 10px 24px rgba(0,0,0,0.12); }
 .pd-multiselect-panel label { display: flex; align-items: center; gap: 6px; font-weight: 400; font-size: 12px; color: var(--notible-text); white-space: nowrap; }
-.pd-status-checkbox { display: inline-grid; flex: none; place-items: center; }
-.pd-status-checkbox > * { grid-area: 1 / 1; }
-.pd-status-checkbox input {
-  appearance: none;
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  border: 1px solid var(--notible-border);
-  border-radius: 4px;
-  background: var(--notible-surface);
-  cursor: pointer;
-}
-.pd-status-checkbox input:checked { border-color: var(--notible-accent); }
-.pd-status-checkbox input:focus-visible { outline: 2px solid var(--notible-accent); outline-offset: 2px; }
-.pd-status-checkbox svg { visibility: hidden; color: var(--notible-accent); pointer-events: none; }
-.pd-status-checkbox input:checked + svg { visibility: visible; }
 .pd-card { display: grid; gap: 10px; }
 .pd-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .pd-metrics div { border: 1px solid var(--notible-border); border-radius: 8px; padding: 14px; }
@@ -47,7 +31,7 @@
 .pd-gantt { display: grid; gap: 8px; --pd-gantt-label-w: 290px; --pd-gantt-track-x: calc(46px + var(--pd-gantt-label-w)); }
 .pd-gantt-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .pd-gantt-zoom-label { margin-right: 2px; color: var(--notible-muted); font-size: 11px; font-weight: 700; text-transform: uppercase; }
-.pd-gantt-toolbar button.active { border-color: var(--notible-accent); background: color-mix(in srgb, var(--notible-accent) 12%, transparent); color: var(--notible-accent); }
+.pd-gantt-toolbar > button.active, .pd-gantt-zoom > button.active { border-color: var(--notible-accent); background: color-mix(in srgb, var(--notible-accent) 12%, transparent); color: var(--notible-accent); }
 .pd-gantt-toolbar .nb-select { min-inline-size: 170px; }
 .pd-gantt-nav-btn { display: inline-flex; align-items: center; justify-content: center; padding: 5px 6px; }
 .pd-gantt-range-label { min-width: 168px; text-align: center; color: var(--notible-text); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -387,7 +371,7 @@
 .pd-plan-col { padding: 14px; background: var(--notible-hover); border-radius: 8px; }
 .pd-plan-card { padding: 12px; border-radius: 6px; background: var(--notible-surface); }
 .pd-more { position: relative; display: inline-flex; }
-.pd-more-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 20; display: grid; min-width: 150px; padding: 4px; border: 1px solid var(--notible-border); border-radius: 8px; background: var(--notible-surface); box-shadow: 0 10px 28px rgb(0 0 0 / 14%); }
+.pd-more-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 40; display: grid; min-width: 150px; padding: 4px; border: 1px solid var(--notible-border); border-radius: 8px; background: var(--notible-surface); box-shadow: 0 10px 28px rgb(0 0 0 / 14%); }
 .pd-finance-toolbar .pd-more-menu button { border: 0; background: transparent; text-align: left; padding: 6px 10px; border-radius: 6px; }
 .pd-finance-toolbar .pd-more-menu button:hover { background: var(--notible-hover); }
 .pd-finance-empty { margin: 4px 0 16px; color: var(--notible-muted); font-size: 13px; }
@@ -402,3 +386,19 @@
 .pd-gantt-key i.pd-gantt-bar { position: static; display: inline-block; width: 14px; height: 8px; min-width: 0; border-radius: 3px; margin-inline-start: 6px; cursor: default; }
 /* The Dependencies picker is one control in the row, not a full-width bar. */
 .pd-gantt-toolbar .nb-control { flex: 0 0 auto; width: auto; }
+
+/* NO-225: one toolbar row per screen, the view picker first; empty screens say one line. */
+.pd-gantt-toolbar { flex-wrap: nowrap; min-width: 0; }
+.pd-gantt-toolbar > * { flex: none; }
+.pd-gantt-toolbar .pd-gantt-range-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pd-gantt-zoom { display: inline-flex; gap: 2px; margin-inline-start: auto; }
+.pd-gantt-links { display: inline-flex; align-items: center; justify-content: center; padding: 5px 7px; }
+.pd-gantt-legend { display: flex; justify-content: flex-end; margin-top: 4px; }
+.pd-gantt-legend .pd-gantt-key { margin-inline-start: 0; flex-wrap: wrap; }
+.pd-view-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; }
+.pd-view-head-gap { flex: 1; }
+.pd-view-head .pd-finance-toolbar { padding-bottom: 0; }
+.pd-quiet { display: grid; justify-items: start; gap: 8px; padding: 14px 2px; color: var(--notible-muted); font-size: 13px; }
+.pd-quiet p { margin: 0; max-width: 64ch; }
+.pd-quiet-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pd-quiet-line { padding: 14px 2px; margin: 0; }

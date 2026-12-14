@@ -1,0 +1,26 @@
+/* NO-211 Notes view: one compact table of a container's notes and folders. */
+.nv { min-width: 0; }
+.nv-table { width: 100%; border-collapse: collapse; font-size: 13px; color: var(--notible-text); }
+.nv-table th { padding: 0; border-bottom: 1px solid var(--notible-border-subtle); text-align: left; font-weight: 500; }
+.nv-sort { display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; border: 0; background: none; color: var(--notible-muted); font: inherit; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; cursor: pointer; }
+.nv-sort:hover, .nv-sort.is-on { color: var(--notible-text); }
+.nv-sort:focus-visible { outline: 2px solid var(--notible-accent); outline-offset: -2px; border-radius: 4px; }
+.nv-table td { padding: 0 12px; height: 36px; border-bottom: 1px solid var(--notible-border-subtle); vertical-align: middle; }
+.nv-table tbody tr:hover { background: var(--notible-hover); }
+.nv-title button, .nv-folder button { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.nv-title button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nv-title svg { flex: none; color: var(--notible-muted); }
+.nv-title button:hover span { text-decoration: underline; }
+.nv-title button:focus-visible, .nv-folder button:focus-visible { outline: 2px solid var(--notible-accent); outline-offset: 2px; border-radius: 3px; }
+.nv-table tr.is-folder .nv-title { font-weight: 600; }
+.nv-folder, .nv-changed { color: var(--notible-muted); white-space: nowrap; }
+.nv-folder button:hover { color: var(--notible-text); text-decoration: underline; }
+.nv-open span { display: inline-flex; align-items: center; gap: 5px; color: var(--notible-accent); white-space: nowrap; }
+.nv-open .nv-none { color: var(--notible-muted); }
+.nv-empty { margin-top: 4px; }
+/* Narrow panes keep every column: titles and folder paths shorten instead. */
+.nv-table { table-layout: fixed; }
+.nv-table th:nth-child(1) { width: 44%; }
+.nv-table th:nth-child(2) { width: 24%; }
+.nv-folder { overflow: hidden; text-overflow: ellipsis; }
+.nv-folder button { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

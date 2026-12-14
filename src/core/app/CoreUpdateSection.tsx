@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
-import { RefreshCw, Download, Settings2, CheckCircle2 } from "lucide-react";
+import { RefreshCw, Download, CheckCircle2 } from "lucide-react";
 import { checkForUpdate, installUpdate, isAutostartEnabled, setAutostart } from "../data/core-data-api.ts";
 import { CoreSwitch } from "./CoreSwitch.tsx";
 import { useCoreI18n } from "./core-i18n.ts";
-import packageJson from "../../../package.json";
 
 const UPDATES_ENABLED = import.meta.env.VITE_NOTIBLE_UPDATER_ENABLED === "true"
   || (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window);
@@ -66,22 +65,9 @@ export function CoreUpdateSection() {
     }
   }
 
+  // NO-262: Updates is part of "About and updates", which shows the version once.
   return (
-    <article className="core-settings-section core-view-in">
-      <div className="core-settings-section-heading">
-        <div>
-          <p className="core-eyebrow">{t("Updates")}</p>
-          <h2>{t("Keep Notible current")}</h2>
-          <p>{t("Checks the signed release feed and installs updates without leaving the app.")}</p>
-        </div>
-        <span className="core-settings-mark"><Settings2 size={21} /></span>
-      </div>
-
-      <div className="core-setting-row">
-        <div><label>{t("Installed version")}</label></div>
-        <span className="core-setting-value">{packageJson.version}</span>
-      </div>
-
+    <>
       {!UPDATES_ENABLED && (
         <div className="core-settings-note"><strong>{t("Not available here")}</strong><p>{t("The update channel is only active in the installed desktop build.")}</p></div>
       )}
@@ -103,7 +89,7 @@ export function CoreUpdateSection() {
               layout change, so nothing else in the row ever jumps. */}
           <button
             type="button"
-            className={`core-button core-update-button${status === "available" && available ? " core-button-primary" : ""}`}
+            className="core-button core-button-primary core-update-button"
             disabled={status === "checking" || status === "installing"}
             onClick={() => void (status === "available" && available ? installNow() : checkNow())}
           >
@@ -120,6 +106,6 @@ export function CoreUpdateSection() {
           ? <span className="core-setting-value">{t("Not available here")}</span>
           : <CoreSwitch checked={autostart} disabled={autostartBusy} label={t("Launch at startup")} onChange={() => void toggleAutostart()} />}
       </div>
-    </article>
+    </>
   );
 }

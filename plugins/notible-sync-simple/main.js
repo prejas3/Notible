@@ -2621,10 +2621,10 @@ const styles = `
 .nsync-summary[data-state="busy"] .nsync-summary__dot { background: var(--notible-accent); }
 .nsync-summary[data-state="error"] .nsync-summary__dot { background: var(--notible-danger); }
 .nsync-now__row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-.nsync .status { max-width: 90ch; margin: 0; color: var(--notible-muted); font-size: 12px; line-height: 1.5; }
+.nsync .status { max-width: 90ch; margin: 0; color: var(--notible-muted); font-size: 13px; line-height: 1.5; }
 .nsync .status:empty { display: none; }
 .nsync .status[data-state="error"] { color: var(--notible-danger); }
-.nsync-details > summary { width: fit-content; cursor: pointer; color: var(--notible-faint); font-size: 12px; }
+.nsync-details > summary { width: fit-content; cursor: pointer; color: var(--notible-faint); font-size: 13px; }
 .nsync-details ul {
   display: grid;
   gap: 4px;
@@ -2633,7 +2633,7 @@ const styles = `
   padding-left: 18px;
   overflow: auto;
   color: var(--notible-muted);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
 }
 .nsync-rows { display: grid; }
@@ -2647,14 +2647,14 @@ const styles = `
 .nsync-step[open] { padding-bottom: 20px; }
 .nsync-step > summary { display: flex; align-items: center; gap: 10px; list-style: none; cursor: pointer; }
 .nsync-step > summary::-webkit-details-marker { display: none; }
-.nsync-step > summary::after { content: "\\25B8"; margin-left: 2px; color: var(--notible-faint); font-size: 11px; }
-.nsync-step[open] > summary::after { content: "\\25BE"; }
+.nsync-step > summary::after { content: ""; flex: none; width: 6px; height: 6px; margin: 0 3px 0 4px; border-right: 1.5px solid var(--notible-faint); border-bottom: 1.5px solid var(--notible-faint); transform: rotate(-45deg); transition: transform 150ms ease; }
+.nsync-step[open] > summary::after { transform: translateY(-2px) rotate(45deg); }
 /* <details> ignores grid/gap on its content in Chromium, hence a body. */
 .nsync-step__body { display: grid; gap: 14px; padding-top: 14px; }
 .nsync-warning .nsync-step__body { gap: 8px; padding-top: 8px; }
-.nsync-step h4 { margin: 0; color: var(--notible-text); font-size: 13px; font-weight: 600; line-height: 1.2; }
-.nsync-step__badge { flex: 0 0 auto; margin-left: auto; color: var(--notible-muted); font-size: 12px; }
-.nsync p { max-width: 76ch; margin: 0; color: var(--notible-muted); font-size: 12px; line-height: 1.55; }
+.nsync-step h4 { margin: 0; color: var(--notible-text); font-size: 14px; font-weight: 600; line-height: 1.2; }
+.nsync-step__badge { flex: 0 0 auto; margin-left: auto; color: var(--notible-muted); font-size: 13px; }
+.nsync p { max-width: 76ch; margin: 0; color: var(--notible-muted); font-size: 13px; line-height: 1.55; }
 .nsync-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-top: 2px; }
 .nsync button {
   min-height: 32px;
@@ -2664,7 +2664,7 @@ const styles = `
   background: transparent;
   color: var(--notible-text);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
   transition: background-color 160ms ease, border-color 160ms ease;
 }
@@ -2692,32 +2692,31 @@ const styles = `
   background: var(--notible-surface);
   color: var(--notible-text);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
 }
 .nsync input[type="number"] { width: 64px; text-align: center; font-variant-numeric: tabular-nums; }
 /* The app's own switch (Core's .core-switch), not the OS checkbox. */
-.nsync-switch { position: relative; display: inline-flex; flex: 0 0 auto; width: 40px; height: 24px; }
-.nsync .nsync-switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; background: transparent; opacity: 0; cursor: pointer; }
-.nsync-switch span { display: block; width: 40px; height: 24px; box-sizing: border-box; border: 1px solid var(--notible-border); border-radius: 999px; background: var(--notible-hover); transition: background 160ms ease, border-color 160ms ease; }
-.nsync-switch span::after { content: ""; display: block; width: 18px; height: 18px; margin: 2px; border-radius: 50%; background: var(--notible-raised); box-shadow: 0 1px 3px rgb(55 48 39 / 20%); transition: transform 160ms ease; }
-.nsync-switch input:checked + span { border-color: var(--notible-accent); background: var(--notible-accent); }
-.nsync-switch input:checked + span::after { transform: translateX(16px); }
-.nsync-switch input:focus-visible + span { outline: 2px solid var(--notible-accent); outline-offset: 2px; }
-.nsync-schedule { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; color: var(--notible-text); font-size: 12px; }
+.nsync-schedule { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; color: var(--notible-text); font-size: 13px; }
 .nsync-field { display: grid; gap: 6px; }
-.nsync-field label { color: var(--notible-muted); font-size: 12px; }
+.nsync-field label { color: var(--notible-muted); font-size: 13px; }
 .nsync-device-name { max-width: 260px; }
-.nsync-peers { display: grid; gap: 4px; margin: 0; padding-left: 18px; color: var(--notible-text); font-size: 12px; }
-.nsync-hint { color: var(--notible-faint) !important; font-size: 11px !important; }
+.nsync-peers { display: grid; gap: 4px; margin: 0; padding-left: 18px; color: var(--notible-text); font-size: 13px; }
+.nsync-hint { color: var(--notible-faint) !important; font-size: 12px !important; }
 /* One red line always visible, the full cost one disclosure away. */
-.nsync-warning > summary { width: fit-content; cursor: pointer; color: var(--notible-danger); font-size: 12px; font-weight: 600; }
+.nsync-warning > summary { width: fit-content; cursor: pointer; color: var(--notible-danger); font-size: 13px; font-weight: 600; }
+/* A drawn chevron, as in Core's Settings, instead of the browser's triangle. */
+:is(.nsync-details, .nsync-warning) > summary { display: flex; align-items: center; gap: 8px; list-style: none; }
+:is(.nsync-details, .nsync-warning) > summary::-webkit-details-marker { display: none; }
+:is(.nsync-details, .nsync-warning) > summary::before { content: ""; flex: none; width: 6px; height: 6px; margin-inline: 2px 1px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 150ms ease; }
+:is(.nsync-details, .nsync-warning)[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
 .nsync-warning > summary::after { content: " — what this means"; font-weight: 400; color: var(--notible-faint); }
 `;
 
 /** A checkbox drawn as the app's switch. */
 const switchFor = (input) => {
   input.setAttribute("role", "switch");
-  return element("span", { className: "nsync-switch" }, [input, element("span", { ariaHidden: "true" })]);
+  input.setAttribute("role", "switch");
+  return element("span", { className: "core-switch" }, [input, element("span", { ariaHidden: "true" })]);
 };
 
 function element(tag, properties = {}, children = []) {
@@ -2869,7 +2868,7 @@ function mountPanel(sync, container) {
       account.append(
         element("p", {
           textContent: t("Snapshots are kept in the “{folder}” folder on your Drive.", { folder: FOLDER_NAME }),
-          title: t("Pasted images go in its “media” subfolder, and only travel while Settings → Files & links → “Let plugins read pasted images” is on. Notes sync either way."),
+          title: t("Pasted images go in its “media” subfolder, and only travel while Settings → Plugins → Access → “Let plugins read pasted images” is on. Notes sync either way."),
         }),
         element("div", { className: "nsync-actions" }, [out]),
       );
@@ -2970,7 +2969,7 @@ export default {
   manifest: {
     id: "notible.sync.simple",
     name: "Notible Sync Simple",
-    version: "0.5.12",
+    version: "0.5.13",
     apiVersion: "1.26",
     description: "Keep this workspace the same on your own computers through Google Drive, without pairing them. The key is kept on your Drive, so anyone who can sign in to that Google account can read the workspace.",
     author: "Notible",

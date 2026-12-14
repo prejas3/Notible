@@ -1,6 +1,9 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isWork, matchesDeadline, type DeadlineFilter, workDeadline, workspaceHorizon } from "./work-deadline.ts";
+import { watchLocalDay } from "./watch-local-day.ts";
+import { Checkbox, useActionMenu } from "../../src/core/ui/index.ts";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { CSSProperties, DragEvent as ReactDragEvent, PointerEvent as ReactPointerEvent } from "react";
-import { Check, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Link2 } from "lucide-react";
 import type { PluginContext, PluginObject, PluginType } from "../../packages/plugin-api/src/index.ts";
 import { ViewContent, dateLabel } from "./views-ui.tsx";
 import { boardStatusesForTypes, defaultStatus, isClosedStatus, schemaField, selectOptions, shownStatuses, statusColor, statusForType, statusLabel } from "./task-statuses.ts";
@@ -24,6 +27,8 @@ interface Props {
   /** Set by Core when this dashboard is mounted as one object tab (API 1.5).
    * Its presence also hides this component's own tab strip. */
   tab?: "tasks" | "timeline" | "milestones" | "calendar" | "finance";
+  /** NO-225: Core's view picker, drawn at the start of each screen's one toolbar row. */
+  viewPicker?: ReactNode;
 }
 
 type Tab = "tasks" | "timeline" | "milestones" | "calendar" | "finance";
@@ -61,8 +66,7 @@ function textPropOf(object: PluginObject, key: string): string {
 
 function dateOf(object: PluginObject): string {
   const props = propsOf(object);
-  const value = props.due ?? props.targetDate ?? props.startDate ?? props.date;
-  return typeof value === "string" ? value : "";
+  return workDeadline(object.type, props, new Date()).date;
 }
 
 const GANTT_ROW_HEIGHT = 44;
@@ -132,7 +136,9 @@ function formatWindowLabel(startMs: number, endMs: number): string {
 /** Real (not decorative) date-scaled timeline: bars are positioned/sized by
  * actual computed date range, dependency lines connect finish-to-start
  * predecessors, and the day/week/month toggle changes tick granularity. */
-function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote, onReorder, onMoveItem, onConflict }: {
+function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote, onReorder, onMoveItem, onConflict, leading }: {
+  /** The view picker, first in the one toolbar row (NO-225). */
+  leading?: ReactNode;
   items: PluginObject[];
   onAddDep: (id: string, predecessorId: string, kind: DependencyKind) => void;
   onChangeDepKind: (id: string, predecessorId: string, kind: DependencyKind) => void;
@@ -217,17 +223,13 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
     });
   }, [menu]);
 
-  useEffect(() => {
-    if (!menu) return;
-    const closeWhenOutside = (event: PointerEvent) => { if (!menuRef.current?.contains(event.target as Node)) setMenu(null); };
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setMenu(null); };
-    window.addEventListener("pointerdown", closeWhenOutside);
-    window.addEventListener("keydown", closeOnEscape);
-    return () => { window.removeEventListener("pointerdown", closeWhenOutside); window.removeEventListener("keydown", closeOnEscape); };
-  }, [menu]);
+  useActionMenu(menu && !!menuPos, menuRef, () => setMenu(null));
 
   const dated = useMemo(() => items.map((item) => ({ item, range: dateRangeOf(item) })).filter((entry): entry is { item: PluginObject; range: { start: number; end: number } } => entry.range !== null), [items]);
-  if (dated.length === 0) return <p className="pd-muted">{t("No dated tasks, issues, milestones, cycles or releases to place on a timeline yet.")}</p>;
+  if (dated.length === 0) return <>
+    {leading && <div className="pd-gantt-toolbar">{leading}</div>}
+    <p className="pd-muted pd-quiet-line">{t("No dated tasks, issues, milestones, cycles or releases to place on a timeline yet.")}</p>
+  </>;
 
   const min = Math.min(...dated.map((entry) => entry.range.start));
   const max = Math.max(...dated.map((entry) => entry.range.end));
@@ -273,7 +275,9 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
     const start = startOfMonth(Date.now());
     setManualWindow({ start, end: addMonths(start, GANTT_WINDOW_MONTHS) });
   }
-  const sorted = [...dated].sort((left, right) => left.range.start - right.range.start);
+  // CCS/1 RULE:TIMELINE-DONE-LAST Open work first, done work after it, each by start date (NO-225).
+  const sorted = [...dated].sort((left, right) => Number(isClosedStatus(textPropOf(left.item, "status"))) - Number(isClosedStatus(textPropOf(right.item, "status")))
+    || left.range.start - right.range.start);
   const indexOfId = new Map(sorted.map((entry, index) => [entry.item.id, index]));
   // While a bar is being dragged its range comes from `barDrag`, not the
   // (stale) stored dates — used by both the bar and its dependency lines so
@@ -517,21 +521,22 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
   }
 
   return <div className="pd-gantt" style={{ "--pd-gantt-label-w": `${labelWidth}px` } as CSSProperties}>
+    {/* CCS/1 RULE:TIMELINE-ONE-ROW Picker, dates, Today, zoom, Fit and the links toggle in one row; the colour key sits under the chart. */}
     <div className="pd-gantt-toolbar">
+      {leading}
       <button type="button" className="pd-gantt-nav-btn" aria-label={t("Previous month")} onClick={() => navigateWindow(-1)}><ChevronLeft size={14} /></button>
-      <span className="pd-gantt-range-label">{formatWindowLabel(rangeMin, rangeMin + rangeSpan)}</span>
+      <span className="pd-gantt-range-label" title={formatWindowLabel(rangeMin, rangeMin + rangeSpan)}>{formatWindowLabel(rangeMin, rangeMin + rangeSpan)}</span>
       <button type="button" className="pd-gantt-nav-btn" aria-label={t("Next month")} onClick={() => navigateWindow(1)}><ChevronRight size={14} /></button>
       <button type="button" onClick={jumpToToday}>{t("Today")}</button>
-      <span className="pd-gantt-zoom-label">{t("Zoom")}</span>
-      {(["day", "week", "month"] as GanttZoom[]).map((option) => <button type="button" key={option} className={zoom === option ? "active" : ""} onClick={() => setZoom(option)}>{t(labelOf(option))}</button>)}
-      <span className="pd-gantt-zoom-hint">{t(ZOOM_UNIT_LABEL[zoom])}</span>
-      <Select
-        ariaLabel={t("Dependencies")}
-        value={depFilter}
-        onChange={(next) => setDepFilter(next as "all" | "selected")}
-        options={[{ value: "all", label: t("Dependencies: All") }, { value: "selected", label: t("Dependencies: Selected") }]}
-      />
+      <span className="pd-gantt-zoom" role="group" aria-label={t("Zoom")} title={t(ZOOM_UNIT_LABEL[zoom])}>
+        {(["day", "week", "month"] as GanttZoom[]).map((option) => <button type="button" key={option} className={zoom === option ? "active" : ""} aria-pressed={zoom === option} onClick={() => setZoom(option)}>{t(labelOf(option))}</button>)}
+      </span>
       <button type="button" className={manualWindow === null ? "active" : ""} onClick={() => setManualWindow(null)}>{t("Fit")}</button>
+      <button type="button" className={`pd-gantt-links${depFilter === "selected" ? " active" : ""}`} aria-pressed={depFilter === "selected"}
+        title={depFilter === "selected" ? t("Dependencies: Selected") : t("Dependencies: All")} aria-label={t("Dependencies: Selected")}
+        onClick={() => setDepFilter((current) => current === "all" ? "selected" : "all")}><Link2 size={14} aria-hidden="true" /></button>
+    </div>
+    <div className="pd-gantt-legend">
       <span className="pd-gantt-key" aria-label={t("Colours")}>
         {["todo", "in-progress", "review", "blocked", "done"].map((status) =>
           <span key={status}><i className="pd-gantt-bar" style={{ backgroundColor: statusColor(status), opacity: isClosedStatus(status) ? .7 : 1 }} />{statusLabel(status, t)}</span>)}
@@ -556,7 +561,7 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
         const selectedClass = item.id === selectedId ? " is-selected" : "";
         const isMilestone = item.type === "milestone";
         return <div
-          className="pd-gantt-row"
+          className="pd-gantt-row" tabIndex={0}
           key={item.id}
           data-gantt-item-id={item.id}
           style={{ height: GANTT_ROW_HEIGHT }}
@@ -564,7 +569,7 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
           onDragStart={(event) => event.dataTransfer.setData("text/plain", item.id)}
           onDragOver={(event) => event.preventDefault()}
           onDrop={(event) => handleDrop(event, item)}
-          onContextMenu={(event) => { event.preventDefault(); setMenuPos(null); setMenu({ itemId: item.id, x: event.clientX, y: event.clientY }); }}
+          onContextMenu={(event) => { event.preventDefault(); event.currentTarget.focus(); setMenuPos(null); setMenu({ itemId: item.id, x: event.clientX, y: event.clientY }); }}
         >
           <span className="pd-gantt-reorder-handle" aria-hidden="true" title={t("Drag to reorder")}>⠿</span>
           <span className="pd-gantt-label" title={item.title || t("Untitled")}><strong>{item.title || t("Untitled")}</strong><em className={`pd-gantt-kind pd-gantt-kind-${item.type}`}>{t(labelOf(item.type))}</em>{status && <em className="pd-gantt-status">{statusLabel(status, t)}</em>}</span>
@@ -691,7 +696,7 @@ function GanttChart({ items, onAddDep, onChangeDepKind, onRemoveDep, onOpenNote,
   </div>;
 }
 
-function ProjectDashboardInner({ context: rawContext, host, initialContainerId, tab: hostTab }: Props) {
+function ProjectDashboardInner({ context: rawContext, host, initialContainerId, tab: hostTab, viewPicker }: Props) {
   const t = useT();
   const context = rawContext as PluginContext;
   const containerId = initialContainerId ?? "";
@@ -699,6 +704,7 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
   // choice and this component must not draw a second strip below Core's.
   const [tab, setTab] = useState<Tab>(hostTab ?? "tasks");
   useEffect(() => { if (hostTab) setTab(hostTab); }, [hostTab]);
+  const [deadlineItems, setDeadlineItems] = useState<PluginObject[]>([]);
   const [work, setWork] = useState<PluginObject[]>([]);
   const [planning, setPlanning] = useState<PluginObject[]>([]);
   const [types, setTypes] = useState<PluginType[]>([]);
@@ -711,18 +717,27 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
   const entryTitleRef = useRef<HTMLInputElement>(null);
   const [entryValues, setEntryValues] = useState<Record<string, unknown>>({});
   const [budgetDraft, setBudgetDraft] = useState({ baseCurrency: "", plannedBudget: "", approvedBudget: "", openingCash: "", budgetAlertThreshold: "80" });
+  // NO-225: Finance with nothing in it is one line and its next steps; each step opens only its own form.
+  const [financeOpen, setFinanceOpen] = useState<Set<"budget" | "entry" | "time" | "schedule">>(() => new Set());
+  useEffect(() => { setFinanceOpen(new Set()); }, [initialContainerId]);
   const savedBudget = useRef(budgetDraft);
   const [timeDraft, setTimeDraft] = useState({ title: "", person: "", date: "", hours: "", billableRate: "", costRate: "", billable: true });
   const [scheduleDraft, setScheduleDraft] = useState({ person: "", week: "", hours: "" });
   const [importOpen, setImportOpen] = useState(false);
   const [financeMoreOpen, setFinanceMoreOpen] = useState(false);
+  const financeTrigger = useRef<HTMLButtonElement>(null);
+  const financeList = useRef<HTMLSpanElement>(null);
+  useActionMenu(financeMoreOpen, financeList, () => setFinanceMoreOpen(false), financeTrigger);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [statusFilters, setStatusFilters] = useState<string[]>([]);
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [priorityFilter, setPriorityFilter] = useState("");
-  const [dueFilter, setDueFilter] = useState<"" | "overdue" | "today" | "this_week" | "no_date">("");
+  const [horizon, setHorizon] = useState(7);
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => watchLocalDay(() => setNow(new Date())), []);
+  const [dueFilter, setDueFilter] = useState<"" | DeadlineFilter>("");
   const [propertyFilterKey, setPropertyFilterKey] = useState("");
   const [propertyFilterValue, setPropertyFilterValue] = useState("");
 
@@ -737,6 +752,8 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
   const [planningValues, setPlanningValues] = useState<Record<string, unknown>>({});
   const [editingPlanningId, setEditingPlanningId] = useState<string | null>(null);
   const [planningMenu, setPlanningMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const planningList = useRef<HTMLDivElement>(null);
+  useActionMenu(planningMenu, planningList, () => setPlanningMenu(null));
   const [editingPlanningValues, setEditingPlanningValues] = useState<Record<string, unknown>>({});
   const planningCreateTypeDef = useMemo(() => types.find((candidate) => candidate.name === planningCreateType), [types, planningCreateType]);
   const editingPlanningRecord = useMemo(() => planning.find((item) => item.id === editingPlanningId) ?? null, [planning, editingPlanningId]);
@@ -808,9 +825,12 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
         financeSummary(context, { parentId: containerId }),
         context.data.objects.get(containerId),
       ]);
+      const days = await workspaceHorizon(project, (id) => context.data.objects.get(id));
       if (request !== refreshRequest.current || signal?.aborted) return true;
+      setHorizon(days);
       setTypes(nextTypes);
       setSummary(nextSummary);
+      setDeadlineItems(children.filter((item) => isWork(item.type, propsOf(item))));
       setWork(children.filter((item) => WORK_TYPES.includes(item.type)));
       setPlanning(children.filter((item) => PLANNING_TYPES.includes(item.type)));
       setEntries(children.filter((item) => item.parent_id === containerId && (item.type === "financial_entry" || item.type === "time_entry")));
@@ -862,25 +882,13 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
     for (const item of work) { const value = propsOf(item)[propertyFilterKey]; if (typeof value === "string" && value) values.add(value); }
     return [...values].sort();
   }, [work, propertyFilterKey]);
-  const filteredWork = work.filter((item) => {
+  const filteredWork = (dueFilter ? deadlineItems : work).filter((item) => {
     const props = propsOf(item);
     if (statusFilters.length > 0 && !statusFilters.includes(String(props.status ?? ""))) return false;
     if (priorityFilter && props.priority !== priorityFilter) return false;
     if (dueFilter) {
-      const due = dateOf(item);
-      if (dueFilter === "no_date") { if (due) return false; }
-      else {
-        if (!due) return false;
-        const today = new Date(); today.setHours(0, 0, 0, 0);
-        const dueDate = new Date(`${due.slice(0, 10)}T00:00:00`);
-        if (dueFilter === "overdue" && (isClosedStatus(props.status) || !(dueDate < today))) return false;
-        if (dueFilter === "today" && dueDate.getTime() !== today.getTime()) return false;
-        if (dueFilter === "this_week") {
-          const weekStart = new Date(today); weekStart.setDate(today.getDate() - ((today.getDay() + 6) % 7));
-          const weekEnd = new Date(weekStart); weekEnd.setDate(weekStart.getDate() + 7);
-          if (!(dueDate >= weekStart && dueDate < weekEnd)) return false;
-        }
-      }
+      const deadline = workDeadline(item.type, props, now, horizon);
+      if (!matchesDeadline(deadline, dueFilter)) return false;
     }
     if (propertyFilterKey && propertyFilterValue && String(props[propertyFilterKey] ?? "") !== propertyFilterValue) return false;
     return true;
@@ -1145,6 +1153,12 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
 
   if (!containerId) return <div className="pd-empty"><p>{t("No container selected.")}</p></div>;
 
+  // CCS/1 RULE:FINANCE-QUIET Quiet only while nothing at all is set: no budget, no entries, no time, no allocations.
+  const financeQuiet = !loading && !importOpen && entries.length === 0 && allocations.length === 0
+    && (!summary || [summary.actualCost, summary.actualIncome, summary.timeCost, summary.billableRevenue].every((value) => !value))
+    && ["plannedBudget", "approvedBudget", "openingCash"].every((field) => projectProps[field] === undefined || projectProps[field] === "");
+  const showFinanceCard = (card: "budget" | "entry" | "time" | "schedule") => !financeQuiet || financeOpen.has(card);
+
   return <section className="pd-dashboard" data-plugin-surface="notible.planning">
     {!hostTab && <nav className="pd-tabs" role="tablist">{TABS.map((candidate) => <button type="button" key={candidate.id} role="tab" aria-selected={tab === candidate.id} className={tab === candidate.id ? "active" : ""} onClick={() => setTab(candidate.id)}>{t(candidate.label)}</button>)}</nav>}
     {error && <div className="pd-message pd-error" role="alert">{error}</div>}
@@ -1158,18 +1172,12 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
           <div className="pd-multiselect-menu">
             <button type="button" className="pd-multiselect-toggle" aria-expanded={statusMenuOpen} onClick={() => setStatusMenuOpen((current) => !current)}>{statusFilters.length === 0 ? t("All") : t("Selected: {count}", { count: statusFilters.length })}</button>
             {statusMenuOpen && <div className="pd-multiselect-panel" role="group" aria-label={t("Status")} onMouseLeave={() => setStatusMenuOpen(false)}>
-              {statusOptions.map((option) => <label key={option}>
-                <span className="pd-status-checkbox">
-                  <input type="checkbox" checked={statusFilters.includes(option)} onChange={(event) => setStatusFilters((current) => event.target.checked ? [...current, option] : current.filter((value) => value !== option))} />
-                  <Check size={12} aria-hidden="true" />
-                </span>
-                {statusLabel(option, t)}
-              </label>)}
+              {statusOptions.map((option) => <Checkbox key={option} label={statusLabel(option, t)} checked={statusFilters.includes(option)} onChange={(checked) => setStatusFilters((current) => checked ? [...current, option] : current.filter((value) => value !== option))} />)}
             </div>}
           </div>
         </label>
         <label className="pd-filter">{t("Priority")}<Select value={priorityFilter} ariaLabel={t("Priority")} placeholder={t("All")} onChange={(next) => setPriorityFilter(next)} options={priorityOptions.map((option) => ({ value: option, label: t(labelOf(option)) }))} /></label>
-        <label className="pd-filter">{t("Due")}<Select value={dueFilter} ariaLabel={t("Due")} placeholder={t("Any")} onChange={(next) => setDueFilter(next as typeof dueFilter)} options={[{ value: "overdue", label: t("Overdue") }, { value: "today", label: t("Today") }, { value: "this_week", label: t("This week") }, { value: "no_date", label: t("No date") }]} /></label>
+        <label className="pd-filter">{t("Due")}<Select value={dueFilter} ariaLabel={t("Due")} placeholder={t("Any")} onChange={(next) => setDueFilter(next as typeof dueFilter)} options={[{ value: "overdue", label: t("Overdue") }, { value: "today", label: t("Today") }, { value: "soon", label: t("Due in the next {count} days", { count: horizon }) }, { value: "this_week", label: t("This week") }, { value: "no_date", label: t("No deadline") }]} /></label>
         {propertyKeys.length > 0 && <label className="pd-filter">{t("Property")}<Select value={propertyFilterKey} ariaLabel={t("Property")} placeholder={t("None")} onChange={(next) => { setPropertyFilterKey(next); setPropertyFilterValue(""); }} options={propertyKeys.map((key) => ({ value: key, label: labelOf(key) }))} /></label>}
         {propertyFilterKey && <label className="pd-filter">{t("Value")}<Select value={propertyFilterValue} ariaLabel={t("Value")} placeholder={t("Any")} onChange={(next) => setPropertyFilterValue(next)} options={propertyValueOptions.map((value) => ({ value, label: value }))} /></label>}
       </div>
@@ -1179,18 +1187,18 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
     </div>}
 
     {tab === "timeline" && <div className="pd-panel core-view-in" key="timeline">
-      <div className="pd-panel-actions">
-        <h3 className="pd-timeline-heading">{t("Timeline")}</h3>
-      </div>
-      <GanttChart items={[...work, ...planning]} onAddDep={addDep} onChangeDepKind={changeDepKind} onRemoveDep={removeDep} onOpenNote={(id) => void host?.openObject(id)} onReorder={reorderByDrag} onMoveItem={moveItem} onConflict={setError} />
+      {!hostTab && <div className="pd-panel-actions"><h3 className="pd-timeline-heading">{t("Timeline")}</h3></div>}
+      <GanttChart leading={viewPicker} items={[...work, ...planning]} onAddDep={addDep} onChangeDepKind={changeDepKind} onRemoveDep={removeDep} onOpenNote={(id) => void host?.openObject(id)} onReorder={reorderByDrag} onMoveItem={moveItem} onConflict={setError} />
     </div>}
 
     {tab === "milestones" && <div className="pd-panel pd-panel-narrow core-view-in" key="milestones">
-      <div className="pd-panel-actions">
-        {!loading && planning.length === 0 && <p className="pd-muted">{t("No milestones, cycles or releases yet.")}</p>}
-        <button type="button" className="pd-primary" aria-expanded={planningCreateOpen} onClick={() => setPlanningCreateOpen((open) => !open)}>
+      <div className="pd-panel-actions pd-view-head">
+        {viewPicker}
+        <span className="pd-view-head-gap" />
+        {/* While empty, the quiet line below holds the one "New planning item". */}
+        {(loading || planning.length > 0 || planningCreateOpen) && <button type="button" className="pd-primary" aria-expanded={planningCreateOpen} onClick={() => setPlanningCreateOpen((open) => !open)}>
           {t("New planning item")}
-        </button>
+        </button>}
       </div>
       {planningCreateOpen && <div className="pd-card pd-create">
         <div className="pd-create-head">
@@ -1231,8 +1239,13 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
         </div>
       </div>}
 
+      {!loading && planning.length === 0 && !planningCreateOpen && <div className="pd-quiet" role="status">
+        <p>{t("No milestones, cycles or releases yet. A milestone is a date to hit, a cycle is a stretch of work, a release is something you ship.")}</p>
+        <button type="button" className="pd-secondary" onClick={() => setPlanningCreateOpen(true)}>{t("New planning item")}</button>
+      </div>}
+      {/* CCS/1 RULE:PLANNING-QUIET Only the groups that hold something (NO-225). */}
       {planning.length > 0 && <div className="pd-plan-board">
-            {([["milestone", t("Milestones")], ["release", t("Releases")], ["cycle", t("Cycles")]] as const).map(([kind, heading]) => {
+            {([["milestone", t("Milestones")], ["release", t("Releases")], ["cycle", t("Cycles")]] as const).filter(([kind]) => planning.some((item) => item.type === kind)).map(([kind, heading]) => {
               const items = planning.filter((item) => item.type === kind);
               return <section className="pd-plan-col" key={kind}>
                 <header className="pd-plan-col-head"><span>{heading}</span><span className="pd-plan-col-count">{items.length}</span></header>
@@ -1243,16 +1256,16 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
                       key={item.id}
                       className="pd-plan-card"
                       onClick={() => openPlanningEdit(item)}
-                      onContextMenu={(event) => { event.preventDefault(); setPlanningMenu({ id: item.id, x: event.clientX, y: event.clientY }); }}
+                      onContextMenu={(event) => { event.preventDefault(); event.currentTarget.focus(); setPlanningMenu({ id: item.id, x: event.clientX, y: event.clientY }); }}
                     >
                       <strong>{item.title || t("Untitled")}</strong>
-                      <small>{dateLabel(dateOf(item)) || "No date"}</small>
+                      <small>{dateOf(item) ? dateLabel(dateOf(item)) : t("No deadline")}</small>
                     </button>)}
               </section>;
             })}
           </div>}
 
-      {planningMenu && <div className="pd-gantt-menu" role="menu" style={{ position: "fixed", left: planningMenu.x, top: planningMenu.y }}>
+      {planningMenu && <div ref={planningList} className="pd-gantt-menu" role="menu" style={{ position: "fixed", left: planningMenu.x, top: planningMenu.y }}>
         <button type="button" onClick={() => { const item = planning.find((candidate) => candidate.id === planningMenu.id); if (item) openPlanningEdit(item); setPlanningMenu(null); }}>{t("Edit")}</button>
         <button type="button" onClick={() => { void host?.openObject(planningMenu.id); setPlanningMenu(null); }}>{t("Open note")}</button>
         <button type="button" className="pd-gantt-menu-danger" onClick={() => void deletePlanningItem(planningMenu.id)}>{t("Move to trash")}</button>
@@ -1261,24 +1274,26 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
     </div>}
 
     {tab === "calendar" && <div className="pd-panel core-view-in" key="calendar">
-      <div className="pd-panel-actions">
-        <h3 className="pd-timeline-heading">{t("Calendar")}</h3>
-      </div>
-      <CalendarMonthView context={context} containerId={containerId} host={host} />
+      {!hostTab && <div className="pd-panel-actions"><h3 className="pd-timeline-heading">{t("Calendar")}</h3></div>}
+      <CalendarMonthView context={context} containerId={containerId} host={host} leading={viewPicker} />
     </div>}
 
     {tab === "finance" && <div className="pd-panel core-view-in" key="finance">
+      <div className="pd-view-head">
+      {viewPicker}
+      <span className="pd-view-head-gap" />
       <div className="pd-finance-toolbar">
         <span className="pd-more">
-          <button type="button" className={financeMoreOpen || importOpen ? "active" : ""} aria-expanded={financeMoreOpen} aria-haspopup="menu" onClick={() => setFinanceMoreOpen((current) => !current)}>{t("Import and export")}</button>
-          {financeMoreOpen && <span className="pd-more-menu" role="menu">
+          <button type="button" ref={financeTrigger} className={financeMoreOpen || importOpen ? "active" : ""} aria-expanded={financeMoreOpen} aria-haspopup="menu" onClick={() => setFinanceMoreOpen((current) => !current)}>{t("Import and export")}</button>
+          {financeMoreOpen && <span ref={financeList} className="pd-more-menu" role="menu">
             <button type="button" role="menuitem" onClick={() => { setFinanceMoreOpen(false); void exportFinanceCsv(); }}>{t("Export CSV")}</button>
             <button type="button" role="menuitem" onClick={() => { setFinanceMoreOpen(false); void exportFinanceXlsx(); }}>{t("Export XLSX")}</button>
             <button type="button" role="menuitem" onClick={() => { setFinanceMoreOpen(false); setImportOpen((current) => !current); }}>{t("Import CSV")}</button>
           </span>}
         </span>
       </div>
-      {importOpen && <div className="pd-card"><label className="pd-finance-import"><input type="file" accept=".csv,.tsv,text/csv" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importFinanceCsv(file); }} /><span>{t("Choose a finance CSV (record_type column: financial_entry / time_entry)")}</span></label></div>}
+      </div>
+      {importOpen && <div className="pd-card"><label className="pd-finance-import"><input className="nb-file" type="file" accept=".csv,.tsv,text/csv" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importFinanceCsv(file); }} /><span>{t("Choose a finance CSV (record_type column: financial_entry / time_entry)")}</span></label></div>}
 
       {(() => {
         const cur = summary?.reportingCurrency ?? "";
@@ -1296,6 +1311,13 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
         ];
         // Nothing recorded yet: one sentence instead of seven zeros (V-SURFACES-06).
         const nothingYet = !summary || [summary.actualCost, summary.actualIncome, summary.timeCost, summary.billableRevenue].every((value) => !value);
+        if (nothingYet && financeQuiet) return <div className="pd-quiet" role="status">
+          <p>{t("No budget, costs, income or time recorded for this project yet.")}</p>
+          <span className="pd-quiet-actions">
+            {([["budget", t("Set a budget")], ["entry", t("Add entry")], ["time", t("Add time entry")], ["schedule", t("Plan capacity")]] as const).map(([card, label]) =>
+              <button type="button" key={card} className="pd-secondary" aria-expanded={financeOpen.has(card)} onClick={() => setFinanceOpen((current) => new Set(current).add(card))}>{label}</button>)}
+          </span>
+        </div>;
         if (nothingYet) return <p className="pd-finance-empty">{t("No costs, income or time recorded yet. Set a budget below, or add a time entry or a cost to this project.")}</p>;
         return <div className="pd-metrics">{rows.map(([label, value]) => <div key={label}><strong title={value}>{value}</strong><span>{label}</span></div>)}</div>;
       })()}
@@ -1308,16 +1330,16 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
       )}
       {summary && summary.alerts.length > 0 && <div className="pd-finance-alerts" role="status">{summary.alerts.map((alert) => <span key={alert.key}>{financeAlertText(alert)}</span>)}</div>}
 
-      <div className="pd-card pd-finance-budget">
+      {showFinanceCard("budget") && <div className="pd-card pd-finance-budget">
         <h3>{t("Budget")}</h3>
         <div className="pd-finance-budget-grid">
           <label>{t("Base currency")}<input value={budgetDraft.baseCurrency} onChange={(event) => setBudgetDraft({ ...budgetDraft, baseCurrency: event.target.value })} onBlur={() => void onPersistProjectProps({ baseCurrency: budgetDraft.baseCurrency.trim() })} /></label>
           {([["plannedBudget", tr("Planned budget")], ["approvedBudget", tr("Approved budget")], ["openingCash", tr("Opening cash")]] as const).map(([field, label]) => <label key={field}>{t(label)}<input type="number" step="0.01" value={budgetDraft[field]} onChange={(event) => setBudgetDraft({ ...budgetDraft, [field]: event.target.value })} onBlur={() => void onPersistProjectProps({ [field]: budgetDraft[field] === "" ? "" : Number(budgetDraft[field]) })} /></label>)}
           <label>{t("Alert at")}<span className="pd-finance-threshold"><input type="number" min="1" max="100" value={budgetDraft.budgetAlertThreshold} onChange={(event) => setBudgetDraft({ ...budgetDraft, budgetAlertThreshold: event.target.value })} onBlur={() => void onPersistProjectProps({ budgetAlertThreshold: Number(budgetDraft.budgetAlertThreshold) || 80 })} />%</span></label>
         </div>
-      </div>
+      </div>}
 
-      <div className="pd-card">
+      {showFinanceCard("entry") && <div className="pd-card">
         <h3>{t("New financial entry")}</h3>
         <div className="pd-finance-entry-form">
           <label>{t("Title")}<input ref={entryTitleRef} value={entryTitle} aria-invalid={entryTitleInvalid || undefined}
@@ -1328,9 +1350,9 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
         </div>
         <PropertiesEditor type={financeTypeDef} values={entryValues} onChange={setEntryValues} context={context} />
         <button type="button" className="pd-primary" onClick={() => void createEntry()}>{t("Add entry")}</button>
-      </div>
+      </div>}
 
-      <div className="pd-card">
+      {showFinanceCard("time") && <div className="pd-card">
         <h3>{t("New time entry")}</h3>
         <div className="pd-finance-time-form">
           <label>{t("Work description")}<input value={timeDraft.title} onChange={(event) => setTimeDraft({ ...timeDraft, title: event.target.value })} /></label>
@@ -1339,12 +1361,12 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
           <label>{t("Hours")}<input type="number" step="0.25" value={timeDraft.hours} onChange={(event) => setTimeDraft({ ...timeDraft, hours: event.target.value })} /></label>
           <label>{t("Billable rate")}<input type="number" step="0.01" value={timeDraft.billableRate} onChange={(event) => setTimeDraft({ ...timeDraft, billableRate: event.target.value })} /></label>
           <label>{t("Cost rate")}<input type="number" step="0.01" value={timeDraft.costRate} onChange={(event) => setTimeDraft({ ...timeDraft, costRate: event.target.value })} /></label>
-          <label className="pd-finance-billable"><input type="checkbox" checked={timeDraft.billable} onChange={(event) => setTimeDraft({ ...timeDraft, billable: event.target.checked })} />{t("Billable")}</label>
+          <Checkbox className="pd-finance-billable" label={t("Billable")} checked={timeDraft.billable} onChange={(checked) => setTimeDraft({ ...timeDraft, billable: checked })} />
         </div>
         <button type="button" className="pd-primary" onClick={() => void createTimeEntry()}>{t("Add time entry")}</button>
-      </div>
+      </div>}
 
-      <div className="pd-card">
+      {showFinanceCard("schedule") && <div className="pd-card">
         <h3>{t("Weekly capacity schedule")}</h3>
         <div className="pd-finance-schedule-form">
           <input placeholder={t("Person")} value={scheduleDraft.person} onChange={(event) => setScheduleDraft({ ...scheduleDraft, person: event.target.value })} />
@@ -1362,12 +1384,12 @@ function ProjectDashboardInner({ context: rawContext, host, initialContainerId, 
                 <strong>{allocations.filter((row) => row.person === person).reduce((sum, row) => sum + Number(row.hours), 0)}h</strong>
               </Fragment>)}
             </div></div>}
-      </div>
+      </div>}
 
-      <div className="pd-card">
+      {!financeQuiet && <div className="pd-card">
         <h3>{t("Entries")} · {entries.length}</h3>
         {entries.length === 0 ? <p className="pd-muted">{t("No financial or time entries for this project yet.")}</p> : <div className="pd-record-list">{entries.map((entry) => <button type="button" key={entry.id} onClick={() => void host?.openObject(entry.id)}><strong>{entry.title || t("Untitled")}</strong><small>{entry.type === "financial_entry" ? t("Financial entry") : t("Time entry")}</small></button>)}</div>}
-      </div>
+      </div>}
     </div>}
   </section>;
 }

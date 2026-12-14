@@ -34,9 +34,11 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     await page.waitForTimeout(300);
   }
   async function bodyFromTitle() {
-    // Tab is the known-good way into the body; E1 is checked separately.
+    // Enter at the end of the title (E1). Tab from the title reaches the
+    // header (Note actions ⋯) first since NO-256, as keyboard order should.
     await page.locator(".core-title-input").focus();
-    await page.keyboard.press("Tab");
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
   }
 
   try {
@@ -189,7 +191,7 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
       }
     }
   } catch (error) {
-    check(false, `scenario crashed: ${error.message.split("\n")[0]}`);
+    check(false, `scenario crashed: ${error.message.split("\n")[0]} ${(error.stack.match(/r1a\-writing\.cjs:\d+/g) || []).join(" ")}`);
   } finally {
     await browser.close().catch(() => {});
     if (!process.argv.includes("--keep-open")) sandboxCli("stop", NAME);

@@ -41,7 +41,7 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
       const click = HTMLAnchorElement.prototype.click;
       HTMLAnchorElement.prototype.click = function () { if (this.download) return; return click.call(this); };
     });
-    await page.getByRole("button", { name: "Download as Markdown (.md)" }).click();
+    await page.getByRole("button", { name: "Note actions" }).click(); await page.getByRole("menuitem", { name: "Download as Markdown (.md)" }).click();
     const text = await page.evaluate(() => window.__exported);
     return text == null ? "<no export>" : text.replace(/\r\n/g, "\n").replace(/^# .*\n+/, "").trim();
   }
@@ -55,8 +55,9 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     await page.keyboard.press("Enter");
     await fast("function greet() {");
     const code = await savedMarkdown();
-    // "{" auto-closes to "{}", so the typed line ends with "}".
-    check(code === "```\nfunction greet() {}\n```", "typing straight after /Code block stays in order", JSON.stringify(code));
+    // "{" auto-closes to "{}", so the typed line ends with "}". The block gets
+    // its detected language (NO-127, "javascript" here); what matters is the order.
+    check(/^```[a-z]*\nfunction greet\(\) \{\}\n```$/u.test(code), "typing straight after /Code block stays in order", JSON.stringify(code));
 
     // Six [[ picks in one sentence: was `[[Research archive ]informs …]]]]]`.
     const targets = ["Alpha notes", "Beta notes", "Gamma notes", "Delta notes", "Epsilon notes", "Zeta notes"];

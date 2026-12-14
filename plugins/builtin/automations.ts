@@ -1,3 +1,4 @@
+import { parseDay } from "./work-deadline.ts";
 import type { PluginContext, PluginObject } from "../../packages/plugin-api/src/index.ts";
 import { createBuiltinSurface } from "./scaffold.ts";
 import { isClosedStatus } from "./task-statuses.ts";
@@ -28,6 +29,7 @@ export interface PluginAutomationRule {
   enabled: boolean;
   trigger: PluginAutomationTrigger;
   conditions?: PluginAutomationQuery;
+  localOverdue?: boolean;
   actions: PluginAutomationAction[];
   stopOnError: boolean;
   /** Epoch ms of this rule's last recurring fire. Only `recurring` rules use
@@ -128,7 +130,7 @@ function tagsOf(value: unknown): string[] {
   return (Array.isArray(value) ? value.map(String) : String(value ?? "").split(",")).map((tag) => tag.trim().toLocaleLowerCase()).filter(Boolean);
 }
 
-function queryConditionMatches(object: PluginObject, condition: PluginAutomationCondition): boolean {
+function queryConditionMatches(object: PluginObject, condition: PluginAutomationCondition, local: boolean, now: Date): boolean {
   const actual = Array.isArray(pluginValue(object, condition.field))
     ? (pluginValue(object, condition.field) as unknown[]).map(String).join(", ")
     : String(pluginValue(object, condition.field) ?? "");
@@ -141,7 +143,11 @@ function queryConditionMatches(object: PluginObject, condition: PluginAutomation
     case "not_contains": return !left.includes(right);
     case "empty": return left.length === 0;
     case "not_empty": return left.length > 0;
-    case "overdue": return !isClosedStatus(pluginValue(object, "status")) && left.length > 0 && left.slice(0, 10) < localISODate();
+    case "overdue": {
+      // Existing rules retain prefix semantics until their owner accepts the preview.
+      const day = local ? parseDay(actual) : left.slice(0, 10);
+      return !isClosedStatus(pluginValue(object, "status")) && !!day && day < localISODate(now);
+    }
     case "today": return left.slice(0, 10) === localISODate();
     case "gt": case "after": { const c = compareValues(actual, String(condition.value ?? "")); return c !== null && c > 0; }
     case "gte": { const c = compareValues(actual, String(condition.value ?? "")); return c !== null && c >= 0; }
@@ -153,9 +159,9 @@ function queryConditionMatches(object: PluginObject, condition: PluginAutomation
   }
 }
 
-function pluginQueryMatches(object: PluginObject, query?: PluginAutomationQuery): boolean {
+function pluginQueryMatches(object: PluginObject, query: PluginAutomationQuery | undefined, local: boolean, now: Date): boolean {
   if (!query || query.children.length === 0) return true;
-  const results = query.children.map((child) => child.kind === "condition" ? queryConditionMatches(object, child) : pluginQueryMatches(object, child));
+  const results = query.children.map((child) => child.kind === "condition" ? queryConditionMatches(object, child, local, now) : pluginQueryMatches(object, child, local, now));
   return query.combinator === "or" ? results.some(Boolean) : results.every(Boolean);
 }
 
@@ -244,6 +250,7 @@ export function parsePluginAutomationRules(value: unknown): PluginAutomationRule
       name: rule.name || "Automation",
       enabled: rule.enabled !== false,
       trigger: rule.trigger as PluginAutomationTrigger,
+      ...(rule.localOverdue === true ? { localOverdue: true } : {}),
       conditions: rule.conditions as PluginAutomationQuery | undefined,
       actions: rule.actions.filter((action): action is PluginAutomationAction => !!action && typeof action === "object" && typeof (action as PluginAutomationAction).id === "string"),
       stopOnError: rule.stopOnError !== false,
@@ -283,7 +290,7 @@ export function pluginAutomationMatches(rule: PluginAutomationRule, object: Plug
     if (rule.trigger.relation && rule.trigger.relation !== relationEvent.relation) return false;
     if (rule.trigger.targetId && rule.trigger.targetId !== relationEvent.targetId) return false;
   }
-  return pluginQueryMatches(object, rule.conditions);
+  return pluginQueryMatches(object, rule.conditions, !!rule.localOverdue, now);
 }
 
 /** Which of `records` a rule would act on right now, without writing anything.
@@ -295,7 +302,7 @@ export function previewRuleMatches(rule: PluginAutomationRule, records: PluginOb
   return records.filter((record) => {
     if (rule.trigger.type === "date_reached") return pluginAutomationMatches({ ...rule, enabled: true }, record, "date_reached", undefined, now);
     if (rule.trigger.type === "property_changed" && !triggerValueMatches(pluginValue(record, rule.trigger.field), rule.trigger.value)) return false;
-    return pluginQueryMatches(record, rule.conditions);
+    return pluginQueryMatches(record, rule.conditions, !!rule.localOverdue, now);
   });
 }
 
@@ -377,7 +384,7 @@ export async function executeAutomationRule(context: PluginContext, rule: Plugin
         // notible.notifications reads — it costs nothing if that plugin is
         // not installed, and does not require it to be for this action to
         // fire the toast.
-        await context.data.objects.create({ type: "notification", title, props: JSON.stringify({ body: body ?? "", read: false, at: Date.now() }) }).catch(() => {});
+        await context.data.objects.create({ type: "notification", title, props: JSON.stringify({ sourceId: object.id, body: body ?? "", read: false, at: Date.now() }) }).catch(() => {});
       }
       else if (action.type === "create_record") { const created = await context.data.objects.create({ type: action.objectType, title: action.title, props: JSON.stringify(action.props ?? {}), parentId: containerId ?? undefined }); step.detail = `created ${action.objectType} "${action.title}" (${created.id})`; }
       else if (action.type === "add_relation") {
@@ -744,5 +751,5 @@ export const automationsPlugin = createBuiltinSurface({
   settingsRender: (context) => ({ kind: "react-loader", loader: () => import("./automations-ui"), context }),
   // Automations belong to the project they automate, not to a screen in
   // Settings that first asks you which project you meant.
-  objectTabs: [{ id: "automations", label: "Automations", description: "Rules that react to record changes — set a field, notify, roll up status.", objectTypes: ["project", "folder", "space"], defaultFor: ["project"], order: 6, viewId: "surface" }],
+  objectTabs: [{ id: "automations", label: "Automations", description: "Rules that react to record changes — set a field, notify, roll up status.", objectTypes: ["project", "folder", "space"], defaultFor: ["project"], order: 6, viewId: "surface", placement: "actions" }],
 });
