@@ -385,11 +385,15 @@ function markdownBlocksFromPaste(text: string, dashList: boolean, codeLike: bool
       indents.length = 1;
       return `${separator}${indent}-${content}`;
     }
-    const width = indent.replaceAll("\t", "    ").length;
-    while (indents.length > 1 && indents[indents.length - 1] > width) indents.pop();
-    if (width > indents[indents.length - 1]) indents.push(width);
-    return `${separator}${"\t".repeat(indents.length - 1)}-${content}`;
+    return `${separator}${bulletTabs(indent, indents)}-${content}`;
   }).join("\n");
+}
+
+function bulletTabs(indent: string, indents: number[]) {
+  const width = indent.replaceAll("\t", "    ").length;
+  while (indents.length > 1 && indents[indents.length - 1] > width) indents.pop();
+  if (width > indents[indents.length - 1]) indents.push(width);
+  return "\t".repeat(indents.length - 1);
 }
 
 /** Turns plain-text bullet characters (•, ‣, ◦, ●, ▪) pasted with no
@@ -427,7 +431,97 @@ function encodeTableCell(value: string) {
 }
 
 function tableCellMarkdown(cell: Element) {
-  return encodeTableCell(nodeMarkdown(cell));
+  // Every keystroke serializes the whole table. Wrapping spans are purely
+  // visual, so a cell with only text and those spans can be read in one go.
+  // Marks, line breaks and links still need the inline Markdown serializer.
+  for (let child = cell.firstElementChild; child; child = child.nextElementSibling) {
+    if (child.tagName !== "SPAN" || child.className !== "core-table-word" || child.childElementCount) {
+      return encodeTableCell(nodeMarkdown(cell));
+    }
+  }
+  return encodeTableCell(trimMarkdown((cell.textContent ?? "").replace(ZERO_WIDTH_SPACE, "")));
+}
+
+// Literal hyphens allow line breaks even with hyphens:none. Keep the
+// original characters for Markdown and clipboard, and leave spaces wrappable.
+function trackTableWrapping(root: HTMLElement) {
+  function update(cell: Element, caret: { node: Text; offset: number; moved: boolean } | null) {
+    // Mirror splitText's boundary rule for the one text node with a caret.
+    // Moving the suffix into a span would otherwise strand it in the parent.
+    function split(node: Text, at: number) {
+      const suffix = node.splitText(at);
+      if (caret?.node === node && caret.offset > at) {
+        caret.node = suffix;
+        caret.offset -= at;
+      }
+      return suffix;
+    }
+    const text = cell.textContent ?? "";
+    cell.classList.toggle("core-table-long", /\S{25}/u.test(text));
+    // Typing can turn a protected word into several words or a long ID.
+    for (const span of cell.querySelectorAll(".core-table-word")) {
+      const value = span.textContent ?? "";
+      if (!/^\S{1,24}$/u.test(value) || !/\S-\S/u.test(value)) {
+        if (caret && span.contains(caret.node)) caret.moved = true;
+        span.replaceWith(...span.childNodes);
+      }
+    }
+    if (!text.includes("-")) return;
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      if (!node.parentElement?.closest(".core-table-word")) nodes.push(node);
+    }
+    for (const node of nodes) {
+      // Work backwards so earlier offsets stay valid. Splitting a text node
+      // transfers the live caret to the suffix, but moving it into a span
+      // would leave the caret behind.
+      for (const match of [...node.data.matchAll(/\S+/gu)].reverse()) {
+        if (!/\S-\S/u.test(match[0]) || /\S{25}/u.test(match[0])) continue;
+        const end = match.index + match[0].length;
+        if (end < node.length) split(node, end);
+        const word = match.index ? split(node, match.index) : node;
+        const span = document.createElement("span");
+        span.className = "core-table-word";
+        if (caret?.node === word) caret.moved = true;
+        word.replaceWith(span);
+        span.append(word);
+      }
+    }
+  }
+  // Reading Selection after each DOM write forces layout of the whole table.
+  // Snapshot once before the batch, then restore only a displaced caret.
+  function wrap(cells: NodeListOf<Element> | Set<Element>) {
+    const selection = window.getSelection();
+    const node = selection?.anchorNode;
+    const caret = selection?.isCollapsed && node instanceof Text
+      ? { node, offset: selection.anchorOffset, moved: false } : null;
+    const active = caret?.node.parentElement?.closest("th, td");
+    cells.forEach(cell => update(cell, cell === active ? caret : null));
+    if (caret?.moved && root.contains(caret.node)) selection?.collapse(caret.node, caret.offset);
+  }
+  const initial = root.querySelectorAll("th, td");
+  if (initial.length) wrap(initial);
+  const observer = new MutationObserver(records => {
+    const cells = new Set<Element>();
+    for (const { target, addedNodes } of records) {
+      const cell = (target instanceof Element ? target : target.parentElement)?.closest("th, td");
+      if (cell) cells.add(cell);
+      for (const node of addedNodes) {
+        if (!(node instanceof Element)) continue;
+        if (node.matches("th, td")) cells.add(node);
+        else node.querySelectorAll("th, td").forEach(item => cells.add(item));
+      }
+    }
+    if (cells.size) {
+      wrap(cells);
+      // The records produced synchronously by wrap describe its own spans.
+      observer.takeRecords();
+    }
+  });
+  observer.observe(root, { subtree: true, childList: true, characterData: true });
+  return () => observer.disconnect();
 }
 
 function tableCellHtml(cell: string) {
@@ -589,6 +683,7 @@ export function renderCoreMarkdown(value: string, options: { dashList?: boolean;
   const bulletPrefix = dashList ? /^\t*[-*][^\S\t]+/u : /^\t*\*[^\S\t]+/u;
   const lines = value.replaceAll("\r\n", "\n").split("\n");
   const html: string[] = [];
+  let normalizedThrough = -1;
   let index = 0;
   let start = 0;
   const pushBlock = (block: string, end = index) => {
@@ -597,7 +692,22 @@ export function renderCoreMarkdown(value: string, options: { dashList?: boolean;
   };
   while (index < lines.length) {
     start = index;
-    const line = lines[index] ?? "";
+    let line = lines[index] ?? "";
+    // Imported and MCP documents retain source indentation. Translate each
+    // list run for the editor just as paste does, leaving stored lines intact.
+    // Fences consume their own lines below, so examples in code stay literal.
+    if (dashList && index > normalizedThrough && /^[ \t]*[-*] +\S/u.test(line)) {
+      const indents = [0];
+      for (let i = index; i < lines.length; i++) {
+        const bullet = /^([ \t]*)([-*])( +\S.*)$/u.exec(lines[i]);
+        if (!bullet || /^[ \t]*\*(?:[ \t]*\*){2,}[ \t]*$/u.test(lines[i])) break;
+        const [, indent, marker, body] = bullet;
+        normalizedThrough = i;
+        const tabs = bulletTabs(indent, indents);
+        if (indent.includes(" ")) lines[i] = tabs + marker + body;
+      }
+      line = lines[index];
+    }
     if (line.trim() === "") { index += 1; continue; }
     if (line.startsWith(LITERAL_PARAGRAPH_PREFIX)) {
       const literal = unescapeLiteralParagraph(line.slice(LITERAL_PARAGRAPH_PREFIX.length));
@@ -619,7 +729,7 @@ export function renderCoreMarkdown(value: string, options: { dashList?: boolean;
     // keeps leading tabs, so eating them here left the screen one character
     // shorter than the saved text, and every offset after it wrong. That is
     // how a highlight pushed a list item out of its list (E6).
-    const heading = /^(#{1,6})\s[^\S\t]*(.*)$/u.exec(line);
+    const heading = /^ {0,3}(#{1,6})\s[^\S\t]*(.*)$/u.exec(line);
     if (heading) { pushBlock(`<h${heading[1].length}>${caretHost(inlineHtml(heading[2]))}</h${heading[1].length}>`, index + 1); index += 1; continue; }
     if (/^---+\s*$/u.test(line)) { pushBlock("<hr>", index + 1); index += 1; continue; }
     const image = MARKDOWN_IMAGE_LINE.exec(line);
@@ -710,12 +820,16 @@ function nodeText(node: Element) {
 const MARKDOWN_LEADING_WHITESPACE = /^[^\S\t]+/u;
 const QUOTE_PREFIX = "> ";
 
+function trimMarkdown(text: string) {
+  // Leading tabs are content (the Tab key's indent); other edge whitespace is not.
+  return text.replace(MARKDOWN_LEADING_WHITESPACE, "").trimEnd();
+}
+
 /** Inline-mark-aware serialization of an element's content — the counterpart
  * to nodeText for anything that should round-trip bold/italic/underline/
  * strike/highlight, not just plain characters. */
 function nodeMarkdown(node: Element): string {
-  // Leading tabs are content (the Tab key's indent); other edge whitespace is not.
-  return untrimmedNodeMarkdown(node).replace(MARKDOWN_LEADING_WHITESPACE, "").trimEnd();
+  return trimMarkdown(untrimmedNodeMarkdown(node));
 }
 
 function untrimmedNodeMarkdown(node: Element): string {
@@ -1588,6 +1702,10 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
     return root ? trackBlockMarkdown(root) : undefined;
   }, []);
   const lastValue = useRef(value);
+  useLayoutEffect(() => {
+    const root = internalRef.current;
+    return root ? trackTableWrapping(root) : undefined;
+  }, []);
   /** Pasting a screenshot writes to the DOM outside the browser's own editing
    * commands (it has to: the file is saved to disk asynchronously first), so
    * the native undo stack never learns about it and Ctrl+Z appeared to do
@@ -2796,11 +2914,22 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
             return;
           }
         }
-        // Ctrl+click opens a [[link]], like a web link; a plain click puts the
-        // caret in it so its text can be edited (E21).
+        // A plain click follows a note link. Keep selection gestures and
+        // Alt+click available for editing the underlying Markdown.
         const link = element?.closest<HTMLElement>(".core-md-wikilink");
         const target = link?.dataset.coreWikilink;
-        if (target && (event.ctrlKey || event.metaKey)) onWikilinkClick?.(target);
+        // The visible label is generated content. Hit testing can put the
+        // caret outside the span, so reveal the source before placing it.
+        if (link && event.altKey && !event.shiftKey && !readOnly && window.getSelection()?.isCollapsed) {
+          event.preventDefault();
+          link.classList.add("is-editing");
+          const raw = link.textContent ?? "";
+          setCaretInElementText(link, raw.endsWith("]]") ? raw.length - 2 : raw.length);
+          return;
+        }
+        if (target && !event.altKey && !event.shiftKey && window.getSelection()?.isCollapsed) {
+          onWikilinkClick?.(target);
+        }
       }}
       onInput={(event) => {
         if (insidePluginRender(event.target)) return;
@@ -3256,6 +3385,20 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
           const root = event.currentTarget;
           const selection = window.getSelection();
           const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+          const container = range?.startContainer;
+          const host = container instanceof HTMLElement ? container : container?.parentElement;
+          if (range && host?.closest("th, td")?.contains(range.endContainer)) {
+            // With preserved spaces WebView2 inserts a literal newline. Use
+            // its normal line-break handling so the cell keeps a <br>.
+            const previous = host.style.whiteSpace;
+            host.style.whiteSpace = "normal";
+            try {
+              if (document.execCommand("insertLineBreak")) event.preventDefault();
+            } finally {
+              host.style.whiteSpace = previous;
+            }
+            return;
+          }
           const paragraphAt = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest("p");
           const start = range && paragraphAt(range.startContainer);
           const end = range && paragraphAt(range.endContainer);

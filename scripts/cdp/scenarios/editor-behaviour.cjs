@@ -18,6 +18,7 @@ const name = `codex-editor-behaviour-${process.pid}`;
 const sandbox = (...args) => execFileSync(process.execPath, [
   path.join(__dirname, "../sandbox.cjs"), ...args,
 ], { encoding: "utf8" });
+const { seedJournals, scratchNote } = require("./long-notes-fixture.cjs");
 const cases = [];
 function test(card, label, run, known = false) {
   cases.push({ card, label, run, known });
@@ -56,6 +57,7 @@ test("NO-181", "search snippets show rendered text without Markdown syntax", asy
   const snippet = page.locator(".core-search-hit", { hasText: title }).locator(".core-search-hit-snippet");
   await snippet.waitFor();
   assert.equal(await snippet.textContent(), "Heading Needle Documentation Alias Finished");
+  await ui.key("Escape");
 });
 
 test("NO-181", "Polish views use per-type fields and share status colours with the timeline", async (ui) => {
@@ -604,6 +606,7 @@ test("NO-180", "new literal paragraphs and blank lines keep editor layout outsid
   await ui.page.getByRole("textbox", { name: "Search notes and settings" }).fill("raw");
   const snippet = ui.page.locator(".core-search-hit", { hasText: ui.title }).locator(".core-search-hit-snippet");
   assert.equal(await snippet.textContent(), "**raw** After");
+  await ui.key("Escape");
 });
 
 test("NO-187", "MCP reads and reapplies compatibility notes without changing the stored body", async (ui) => {
@@ -897,7 +900,7 @@ for (const mode of ["typing", "text input", "slash", "toolbar", "paste", "HTML p
     const reopened = [];
     for (let level = 1; level <= 6; level++) {
       const title = `Headings ${mode} ${level}`;
-      await ui.newNote(title);
+      await ui.prepare(title);
       const text = `Heading example ${level}`;
       if (mode === "typing") await ui.type(`${"#".repeat(level)} ${text}`);
       if (mode === "text input") {
@@ -992,6 +995,173 @@ test("baseline", "list Tab, Shift+Tab and Enter", async (ui) => {
   assert.deepEqual((await ui.editor.locator("p").allTextContents()).map(cleanText), ["Outside"]);
 });
 
+test("NO-374", "300 dated rows open without a long frame and stay editable", async (ui) => {
+  const { page, title } = ui;
+  const row = page.locator(".core-object-row").filter({ has: page.getByText(title, { exact: true }) }).first();
+  async function measure(dated) {
+    const rows = Array.from({ length: 300 }, (_, i) =>
+      `| R-${i + 1} | 2026-11-02 | Anna-Maria Holm-Lindqvist | follow-up re-check x-ray co-op ${i + 1} |`);
+    const markdown = ["| A | B | C | D |", "| --- | --- | --- | --- |",
+      ...rows.map(line => dated ? line : line.replaceAll("-", " "))].join("\n");
+    await openRow(ui, "Editor behaviour anchor");
+    await page.evaluate(async ({ title, content }) => {
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      const { id } = (await invoke("list_objects", {})).find(object => object.title === title);
+      await invoke("update_object", { id, content });
+    }, { title, content: flatDoc(markdown) });
+
+    // Time the actual sidebar click through the first painted frame with row 300.
+    const timing = await row.evaluate(async button => {
+      const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve(performance.now())));
+      const start = await frame();
+      let previous = start, gap = 0;
+      button.click();
+      for (;;) {
+        const now = await frame();
+        gap = Math.max(gap, now - previous);
+        previous = now;
+        const last = document.querySelector(".core-editor-content tbody tr:last-child td:last-child");
+        if (last?.textContent.endsWith(" 300")) break;
+        if (now - start > 3000) throw Error("Last table row missing");
+      }
+      const painted = await frame();
+      return { open: painted - start, gap: Math.max(gap, painted - previous) };
+    });
+    const spans = await ui.editor.locator(".core-table-word").count();
+    console.log("300 rows", { spans, ...timing });
+    assert.equal(spans, dated ? 2400 : 0);
+    assert.ok(timing.open < 150 && timing.gap < 100, JSON.stringify(timing));
+
+    const cell = ui.editor.locator("tbody tr").first().locator("td").last();
+    const median = await cell.evaluate(async cell => {
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      cell.closest("[contenteditable]").focus();
+      getSelection().collapse(cell, cell.childNodes.length);
+      const samples = [];
+      for (let i = 0; i < 25; i++) {
+        await frame();
+        document.body.getBoundingClientRect();
+        const start = performance.now();
+        document.execCommand("insertText", false, "z");
+        await Promise.resolve();
+        samples.push(performance.now() - start);
+      }
+      return samples.slice(4).sort((a, b) => a - b)[10];
+    });
+    const typed = markdown.replace(" 1 |\n", " 1" + "z".repeat(25) + " |\n");
+    await waitStored(ui, title, typed);
+    if (dated) {
+      // Split a protected word and type through the unwrap, then undo the
+      // complete edit sequence, including the timed inserts.
+      await cell.locator(".core-table-word").first().evaluate(span => {
+        getSelection().collapse(span.firstChild, 3);
+      });
+      await ui.type("Q");
+      await ui.key("Backspace");
+      await ui.type(" X");
+      assert.match(await cell.textContent(), /^fol Xlow-up /);
+      await ui.key("Enter");
+      await waitStored(ui, title, typed.replace("follow-up", "fol X<br>low-up"));
+      for (let i = 0; i < 30; i++) await ui.key("Control+z");
+      await waitStored(ui, title, markdown);
+      assert.equal(await cell.textContent(), "follow-up re-check x-ray co-op 1");
+    }
+    return median;
+  }
+  const plain = await measure(false);
+  const dated = await measure(true);
+  console.log("300 rows, median ms per key", { plain, dated });
+  assert.ok(dated <= plain * 1.3 + 1, "Dated table typing slowed down");
+});
+
+test("NO-374", "wrapping keeps formatted table text in stored Markdown", async (ui) => {
+  const markdown = [
+    "| Name | Route |",
+    "| --- | --- |",
+    "| **Anna-Maria**<br>Holm-Lindqvist | north-east |",
+  ].join("\n");
+  await ui.paste(markdown);
+  await ui.editor.locator("strong .core-table-word").waitFor();
+  await waitStored(ui, ui.title, markdown);
+  await ui.reopen(ui.title);
+  assert.equal(await ui.editor.locator("td strong").textContent(), "Anna-Maria");
+  assert.equal(await ui.editor.locator("td br").count(), 1);
+});
+
+test("NO-345", "short table columns keep whole words beside prose", async (ui) => {
+  const prose = "This sentence has several ordinary words. ".repeat(7).trim();
+  await ui.slash("Markdown table");
+  await ui.type("Version");
+  await ui.key("Tab");
+  await ui.type(prose);
+  const { CORE_PRINT_DEFAULTS, printableDocument } = await import("../../../src/core/app/corePrint.ts");
+  async function check(columns, width = 640) {
+    const table = ui.editor.locator("table");
+    const html = printableDocument("Widths", await table.evaluate(el => el.outerHTML), CORE_PRINT_DEFAULTS);
+    await table.evaluate(async (el, { html, columns, targetWidth }) => {
+      function measure(node) {
+        node.style.width = targetWidth + "px";
+        for (const row of node.rows) {
+          for (const cell of [...row.cells].slice(0, columns)) {
+            const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) {
+              const text = walker.currentNode;
+              for (const match of text.data.matchAll(/\S+/gu)) {
+                const range = node.ownerDocument.createRange();
+                range.setStart(text, match.index);
+                range.setEnd(text, match.index + match[0].length);
+                if (range.getClientRects().length > 1) throw Error("Split word " + match[0]);
+              }
+            }
+          }
+        }
+        if (node.offsetWidth > targetWidth + 2 || node.scrollWidth > targetWidth + 2) {
+          throw Error("Table overflow " + node.scrollWidth + " at " + targetWidth);
+        }
+      }
+      const frame = document.createElement("iframe");
+      frame.style.position = "absolute";
+      frame.style.visibility = "hidden";
+      frame.srcdoc = html;
+      const loaded = new Promise(resolve => { frame.onload = () => resolve(); });
+      document.body.append(frame);
+      const width = el.style.width;
+      try {
+        measure(el);
+        await loaded;
+        measure(frame.contentDocument.querySelector("table"));
+      } finally {
+        el.style.width = width;
+        frame.remove();
+      }
+    }, { html, columns, targetWidth: width });
+  }
+  await check(1);
+  await ui.clear();
+  await ui.paste(["| Version | Date | Author | Comment |", "| --- | --- | --- | --- |",
+    `| V1.0-rc | 2026-11-02 | Mira Holm-Lindqvist | ${"x".repeat(150)} |`,
+    ...Array(19).fill(`| V1.0 | 06.05.25 | Alexandria Example | ${prose} |`)].join("\n"));
+  assert.equal(await ui.editor.locator("tr").count(), 21);
+  await check(3);
+  await ui.clear();
+  const values = ["2026-11-02 to 2026-12-01", "Holm-Lindqvist Anna-Maria", "ref-2026-11-02-abcdefg",
+    "Jean-Baptiste Saint-Ex", "north-east sub-station", "x-ray re-check pre-op"];
+  await ui.paste(["| A | B | C | D | E | F |", "| --- | --- | --- | --- | --- | --- |",
+    "| " + values.join(" | ") + " |", "| | | | Jean-Baptiste Saint-Exupéry | | |"].join("\n"));
+  assert.deepEqual(await ui.editor.locator("tbody tr").first().locator("td").allTextContents(), values);
+  await check(6, 715);
+  const last = ui.editor.locator("tbody tr").first().locator("td").last();
+  await last.evaluate(cell => {
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    range.collapse(false);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  });
+  await ui.type(" new-word more");
+  assert.equal(await last.textContent(), values[5] + " new-word more");
+});
+
 test("baseline", "table Tab advances through cells and adds a row", async (ui) => {
   await ui.slash("Markdown table");
   for (const [index, text] of ["Name", "Qty", "Eggs", "3", "Milk"].entries()) {
@@ -1048,6 +1218,69 @@ async function openRow(ui, title) {
   await ui.page.waitForFunction((title) => document.querySelector(".core-title-input")?.value === title, title);
   await ui.frame();
 }
+
+test("NO-373", "a linked journal keeps its image, sections and wide table on reopen", async (ui) => {
+  const title = "Tide table";
+  await openRow(ui, title);
+  await ui.editor.focus();
+  await ui.key("Control+Home");
+  await ui.image("blue");
+  await ui.page.locator(".core-dirty.is-saved").waitFor();
+  await ui.reopen(title);
+  assert.equal(await ui.editor.locator("img").count(), 1);
+  assert.equal(await ui.editor.locator("h2").count(), 10);
+  assert.equal(await ui.editor.locator("pre").count(), 10);
+  assert.equal(await ui.editor.locator(".core-md-wikilink").count(), 10);
+  assert.equal(await ui.editor.locator("tbody tr").count(), 48);
+  assert.match(await ui.editor.locator("tbody tr").last().innerText(), /violet-lantern-western-passage-47/);
+});
+
+test("NO-368", "Alt-click edits the note link inside its brackets", async (ui) => {
+  const source = "Typed links";
+  await ui.prepare(source);
+  const line = "See [[Tide table]] then more text after it.";
+  await ui.type(line);
+  await waitStored(ui, source, line);
+  const link = ui.editor.locator(".core-md-wikilink");
+  await link.click({ modifiers: ["Alt"] });
+  await ui.editor.locator(".core-md-wikilink.is-editing").waitFor();
+  await ui.type("Z");
+  await waitStored(ui, source, "See [[Tide tableZ]] then more text after it.");
+});
+
+test("NO-346", "plain clicks follow MCP and picker links and show backlinks", async (ui) => {
+  const targets = ["Juniper Orchard", "Maple Orchard"];
+  const source = "Orchard directory";
+  await ui.prepare(source);
+  await ui.type("Index");
+  await ui.page.locator(".core-dirty.is-saved").waitFor();
+  const id = await ui.page.evaluate(async title =>
+    (await window.__TAURI_INTERNALS__.invoke("list_objects", {})).find(o => o.title === title).id, source);
+  await withMcp(ui.dbPath, async call => {
+    const before = await call("get_note", { id });
+    const proposal = await call("append_to_note", {
+      id, expectedUpdatedAt: before.updated_at, markdown: targets.map(title => `- [[${title}]]`).join("\n"),
+    });
+    await call("apply_object_update", { proposalId: proposal.proposalId });
+  });
+  const follow = async (selector, title) => {
+    await ui.editor.locator(selector).filter({ hasText: title }).click({ timeout: 10000 });
+    await ui.page.waitForFunction(title => document.querySelector(".core-title-input")?.value === title, title);
+    const toggle = ui.page.locator(".core-backlinks-toggle");
+    if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+    await ui.page.locator(".core-backlink-row").filter({ hasText: ui.title }).waitFor();
+  };
+  for (const title of targets) {
+    await follow("li .core-md-wikilink", title);
+    await ui.reopen(source);
+  }
+  // Keep the MCP source so a stale backlink cannot satisfy the picker check.
+  await ui.newNote("Picked orchard");
+  await ui.type("[[Juniper");
+  await ui.page.getByRole("listbox", { name: "Link a note" }).getByText(targets[0], { exact: true }).click();
+  await ui.page.locator(".core-dirty.is-saved").waitFor();
+  await follow(".core-md-wikilink", targets[0]);
+});
 
 test("NO-198", "Ctrl+Z after an image paste in another note leaves this note unchanged", async (ui) => {
   const source = ui.title;
@@ -1281,7 +1514,7 @@ test("NO-242", "R2: leaving the note right after typing over a sync write still 
     const current = await invoke("get_object", { id: found.id });
     await invoke("update_object", { id: found.id, content, expectedUpdatedAt: current.updated_at });
   }, { title: source, content: flatDoc("Base\n\nPlugin line") });
-  await ui.newNote(`${source} next`);
+  await openRow(ui, "Editor behaviour anchor");
   await waitStored(ui, source, "Base mine");
   const { button } = await assertOtherVersionOffered(ui, source, "Base\n\nPlugin line");
   assert.match(await ui.page.locator("[data-notice=overwrite]").textContent(), new RegExp(`“${source}”`, "u"));
@@ -1680,20 +1913,34 @@ function editorDriver(page, sandboxDir) {
 async function run() {
   const filter = process.argv[2];
   const selected = cases.filter(({ card }) => !filter || card === filter);
+  // Measure typing before the shared note accumulates undo and sync history.
+  selected.sort((a, b) => Number(b.card === "NO-247") - Number(a.card === "NO-247"));
   if (!selected.length) throw new Error(`No editor cases for ${filter}`);
-  const instance = JSON.parse(sandbox("start", name));
+  const instance = JSON.parse(sandbox("start", name, ...(filter === "NO-374" ? ["--size", "1024x700"] : [])));
   let browser;
   try {
     browser = await chromium.connectOverCDP(instance.cdp);
     const page = browser.contexts()[0].pages()[0];
     page.setDefaultTimeout(5000);
     const ui = editorDriver(page, instance.dir);
-    await ui.newNote("Editor behaviour anchor");
+    const anchor = "Editor behaviour anchor";
+    await seedJournals(page, [anchor, "Tide table", "Juniper Orchard", "Maple Orchard"]);
+    const prepare = scratchNote(page, anchor);
+    ui.prepare = async title => {
+      // A search result can leave the sidebar filtered after opening it.
+      const search = page.locator(".core-search input");
+      if (await search.isVisible() && await search.inputValue()) {
+        await search.fill("");
+        await search.press("Escape");
+      }
+      await prepare(title);
+      ui.title = title;
+    };
     const failures = [];
     let knownFailures = 0;
     for (const [index, entry] of selected.entries()) {
       const label = `[${entry.card}] ${entry.label}`;
-      await ui.newNote(`Editor case ${index + 1}`);
+      await ui.prepare(`Editor case ${index + 1}`);
       try {
         await entry.run(ui);
         if (entry.known) {

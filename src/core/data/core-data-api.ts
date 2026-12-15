@@ -777,3 +777,7 @@ export function resolveConflict(pair:ConflictPair,content:string): Promise<{orig
 export function undoConflict(token:string): Promise<{original:PluginObject|null;copyRestored:boolean;keptNewer:boolean;copyMissing:boolean}> {
   return invoke<{original:PluginObject|null;copyRestored:boolean;keptNewer:boolean;copyMissing:boolean}>("sync_conflict_undo",{token}).then(r=>{notifyWorkspaceChanged();return r;});
 }
+
+export function pluginDataRequest<T>(args: Record<string, unknown>): Promise<T> {
+  return invoke<T>("plugin_data_request", args);
+}

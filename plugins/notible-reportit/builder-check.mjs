@@ -1,0 +1,278 @@
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
+import { createRequire } from "node:module";
+import { journal } from "../../scripts/cdp/scenarios/long-notes-fixture.cjs";
+import assert from "node:assert/strict";
+const { chromium } = createRequire(import.meta.url)("playwright-core");
+const browser = await chromium.launch({channel: process.env.CHANNEL || "msedge"});
+try {
+  const page = await browser.newPage({viewport:{width:1450,height:960}});
+  page.setDefaultTimeout(3500);
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  await page.route("https://builder.invalid/", r => r.fulfill({ contentType:"text/html", body:"<!doctype html><body></body>" }));
+  await page.goto("https://builder.invalid/");
+  await page.evaluate(async js => {
+    const mod = await import(URL.createObjectURL(new Blob([js,"\nexport {styles,renderReport,mountSurface};"],{type:"text/javascript"})));
+    document.head.append(Object.assign(document.createElement("style"),{textContent:mod.styles}));
+    window.mod = mod;
+    window.rows = [
+      {id:"s",type:"space",title:"Orbit"},
+      {id:"p",parent_id:"s",type:"project",title:"Dawn"},
+      {id:"f",parent_id:"p",type:"folder",title:"Amber"},
+      {id:"a",parent_id:"f",type:"note",title:"Rose",content:"Petals"},
+      {id:"b",type:"note",title:"Fern",content:"Leaves"},
+    ];
+    const db = window.db = new Map();
+    const pluginData = {
+      list: async prefix => [...db.keys()].filter(k=>k.startsWith(prefix)).map(key=>({key})),
+      get: async k => structuredClone(db.get(k) ?? null),
+      set: async (k,value,{expectedVersion}) => {
+        if ((db.get(k)?.version ?? 0)!==expectedVersion) throw Error("pluginData conflict");
+        const version = expectedVersion + 1;
+        db.set(k,{value:structuredClone(value),version});
+        return {version};
+      },
+      delete: async k => db.delete(k),
+    };
+    const objects = {
+      get: async id => structuredClone(rows.find(n=>n.id===id)),
+      query: async () => structuredClone(rows),
+    };
+    window.surface = () => {
+      document.body.replaceChildren();
+      return mod.mountSurface({pluginData,data:{objects,types:{list:async()=>[]}},
+        ui:{mountSelect:()=>({dispose(){}})}},{container:document.body});
+    };
+    window.mount = async () => {
+      const ui = window.ui = mod.documentPanel({pluginData,data:{objects}},rows);
+      document.body.replaceChildren(ui.panel);
+      ui.panel.hidden = false;
+      await ui.showList();
+    };
+    await mount();
+  },readFileSync(new URL("./main.js",import.meta.url),"utf8"));
+  const click = name => page.getByRole("button",{name,exact:true}).first().click();
+  const entries = page.locator(".ri-entry");
+  const notes = page.locator(".ri-note");
+  assert.deepEqual(await page.evaluate(()=>[rows.length,db.size]),[5,0]);
+  await page.getByText("Start with an example",{exact:true}).waitFor();
+  await page.getByText("No documents yet",{exact:true}).waitFor();
+  await page.getByPlaceholder("Document title").fill("Garden");
+  await click("Create");
+  for (const [filter,name] of [["Project","Dawn"],["Workspace","Orbit"],["Folder","Amber"]]) {
+    await page.getByText(filter,{exact:true}).click();
+    await click(name);
+    assert.equal(await notes.count(),1);
+    await page.locator("summary").filter({hasText:name}).click();
+    await click("All");
+  }
+  await page.getByPlaceholder("Search titles…").fill("fer");
+  assert.equal(await notes.count(),1);
+  await page.getByPlaceholder("Search titles…").fill("");
+  await click("+ Chapter");
+  await click("Add note · Rose");
+  await entries.last().getByLabel("Indent",{exact:true}).click();
+  await click("+ Chapter");
+  await notes.first().dragTo(page.getByText("Drop here to append"));
+  assert.equal(await entries.count(),4);
+  await entries.last().getByLabel("Indent",{exact:true}).click();
+  assert.match(await notes.first().innerText(),/1\.1, 2\.1/);
+  await click("Numbered");
+  assert.equal(await entries.nth(1).getByLabel("Unnumbered").count(),1);
+  await click("Unnumbered");
+  assert.match(await notes.first().innerText(),/1\.1, 2\.1/);
+  await entries.nth(2).getByLabel("Move up").click();
+  await entries.nth(3).dragTo(entries.first());
+  assert.match(await entries.first().innerText(),/Rose/);
+  await page.evaluate(()=>mount());
+  await click("Garden");
+  assert.equal(await entries.count(),4);
+  assert.deepEqual(await page.evaluate(async()=>{
+    rows[3].title="Bloom";
+    const result=await ui.build(rows);
+    return result.model.sections.filter(x=>x.title.includes("Bloom")).map(x=>x.blocks.length);
+  }),[1,1]);
+  // A repeated placement must carry the entire table both times.
+  assert.deepEqual(await page.evaluate(async content => {
+    const original = rows[3].content;
+    rows[3].content = content;
+    try {
+      const { model } = await ui.build(rows);
+      return model.sections.filter(section => section.title.includes("Bloom"))
+        .map(section => section.blocks.find(block => block.kind === "table")?.rows.length);
+    } finally { rows[3].content = original; }
+  }, journal("Bloom", "Fern")), [48, 48]);
+  assert.ok(await page.evaluate(async()=>{rows[3].trashed=true;return (await ui.build(rows)).blocked;}));
+  assert.equal(await page.locator("[data-missing=yes]").count(),2);
+  await page.evaluate(()=>{db.values().next().value.version++;});
+  await click("+ Chapter");
+  await click("Reload");
+  assert.equal(await entries.count(),4);
+  await click("Duplicate");
+  await click("Delete");
+  await click("Delete document");
+  await page.getByRole("button",{name:"Garden",exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>db.size),1);
+  await page.evaluate(async () => {
+    rows[3].trashed = false;
+    rows[3].props = {schemaScope:"opaque",schemaApplied:"opaque",season:"spring"};
+    rows[3].content = "## Petals\nPink";
+    rows[4].content = "## Not placed\nLeaves";
+    await mount();
+  });
+  await click("Garden");
+  assert.doesNotMatch(await notes.first().innerText(),/opaque/);
+  await page.getByText("Templates",{exact:true}).click();
+  await click("Create template");
+  await page.getByPlaceholder("Row label").fill("Plant name");
+  await page.getByPlaceholder("Row label").blur();
+  assert.match(await page.locator(".ri-sample").innerText(),/Plant name/);
+  await click("Insert typical rows");
+  assert.deepEqual(await page.getByPlaceholder("Row label").evaluateAll(nodes=>nodes.map(n=>n.value)),["Plant name","season","Petals"]);
+  await click("Optional");
+  assert.equal(await page.getByRole("button",{name:"Optional",exact:true}).first().getAttribute("aria-pressed"),"true");
+  await page.getByText("Profiles",{exact:true}).click();
+  await click("New profile");
+  await page.getByText("Add hiding rule",{exact:true}).click();
+  assert.equal(await page.getByRole("button",{name:"Hide heading · Not placed"}).count(),0);
+  await click("Hide row · note · Plant name");
+  assert.doesNotMatch(await page.locator(".ri-sample").innerText(),/Plant name/);
+  await page.evaluate(async () => {
+    rows[3].trashed = false;
+    rows[3].content = "## Internal\nCANARYA";
+    rows[4].content = "##   INTERNAL:  \nCANARYB";
+    await ui.build(rows);
+  });
+  await click("Add note · Fern");
+  await page.getByText("Add hiding rule",{exact:true}).click();
+  const headingChoice = page.getByRole("button",{name:/^Hide heading · internal/i});
+  assert.equal(await headingChoice.count(),1,"one heading choice across spelling variants");
+  await headingChoice.click();
+  // Two Bloom placements plus Fern.
+  await page.getByRole("button",{name:/Hide heading · Internal · 3 ×/i}).waitFor();
+  await page.getByText("Add hiding rule",{exact:true}).click();
+  assert.equal(await headingChoice.count(),1,"no duplicate choice after adding the chip");
+  await page.evaluate(()=>mount());
+  await click("Start with an example");
+  await entries.nth(2).waitFor();
+  assert.deepEqual(await page.evaluate(()=>[rows.length,db.size]),[5,2]);
+  await page.evaluate(()=>{window.app=surface();});
+  await click("Document");
+  await click("Weather journal");
+  await click("Preview document");
+  await page.locator(".ri-pages").getByText("Read the gauge at noon.").first().waitFor();
+  await page.evaluate(()=>{window.print = () => {window.printRequested = true;};});
+  await click("Print / Save as PDF");
+  await page.waitForFunction(()=>window.printRequested);
+  const weather = await pdfText();
+  assert.match(weather,/Record the cloud cover/);
+  assert.match(weather,/Read the gauge at noon/);
+  await page.evaluate(()=>app.dispose());
+  await page.evaluate(async()=>{
+    rows.push({id:"old",type:"note",title:"Old journal",content:"---\nreportit: document\ntemplate: Format\n---\n- [[Fern]]"},
+      {id:"fmt",type:"note",title:"Format",content:'---\nreportit: template\nlayouts: {}\n---'});
+    await mount();
+  });
+  const legacy = () => page.getByText("Document notes · Experimental",{exact:true}).click();
+  await legacy();
+  await click("Import · Old journal");
+  await page.getByText("Imported. You can delete").waitFor();
+  for (const title of ["Old journal","Format"])
+    await page.getByText(title,{exact:true}).first().waitFor();
+  assert.equal(await page.getByText(/Trash/).count(),0);
+  assert.match(await page.evaluate(async()=>JSON.stringify((await ui.build(rows)).model)),/CANARYB/);
+  await page.evaluate(()=>mount());
+  await legacy();
+  await click("Open imported document · Old journal");
+  assert.equal(await page.evaluate(()=>db.size),3);
+  console.log("Empty state, opt-in example, one-time import and read-only import notice passed");
+  await page.evaluate(()=>{window.app=surface();});
+  await click("Document");
+  await page.getByPlaceholder("Document title").fill("Garden notes");
+  await click("Create");
+  for (let i = 0; i < 4; i++) await click("Add note · Fern");
+  await page.getByText("Templates",{exact:true}).click();
+  await page.getByText("Copy templates from…",{exact:true}).click();
+  await click("Garden");
+  await page.getByPlaceholder("Row label").first().waitFor();
+  await click("Preview document");
+  await page.locator(".ri-outline button").first().click();
+  const warnings = page.locator(".reportit-preview-wrap .reportit-diagnostics");
+  assert.ok((await warnings.innerText()).match(/has no “Petals” section/g)?.length >= 4);
+  async function checkWidth(minimum) {
+    const ratio = await page.locator(".ri-pages").evaluate(async pages => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return pages.querySelector(".rp-page").getBoundingClientRect().width / pages.getBoundingClientRect().width;
+    });
+    console.log("Preview page width", ratio);
+    assert.ok(ratio >= minimum, `Page occupies ${ratio}, expected at least ${minimum}`);
+  }
+  await checkWidth(0.60);
+  await click("Full width");
+  assert.equal(await page.locator(".ri-outline").isVisible(),false);
+  await checkWidth(0.85);
+  await click("Edit selection");
+  await click("Add note · Bloom");
+  await page.getByText("Profiles",{exact:true}).click();
+  await click("New profile");
+  await page.getByPlaceholder("Profile name").fill("Visitor");
+  await page.getByText("Add hiding rule",{exact:true}).click();
+  await click("Hide note · season = spring");
+  assert.match(await entries.last().innerText(),/Hidden in profile Visitor/);
+  await page.evaluate(()=>{rows[4].content += "\nRemember Bloom.";});
+  await page.setViewportSize({width:720,height:960});
+  await click("Preview document");
+  await page.getByRole("button",{name:"Show outline"}).waitFor();
+  assert.match(await page.locator(".reportit-preview-wrap").innerText(),/mention a hidden note/);
+  assert.doesNotMatch(await page.locator(".reportit-preview-wrap").textContent(),/Bloom/);
+  await page.evaluate(()=>app.dispose());
+  await page.setViewportSize({width:1450,height:960});
+  await page.evaluate(async () => {
+    const notes = [
+      {id:"x",title:"CANARYJOB",type:"note",props:{kind:"job",access:"private"},content:"CANARYCONTENT"},
+      {id:"y",title:'Rain"] --> injected',type:"note",props:{kind:"job",secret:"CANARYFIELD"},content:"Clean\n[[id:x|CANARYLINK]]\n## Private\nCANARYHEADING\n## Visible\nClear"},
+      {id:"z",title:"Cloud",type:"note",props:{kind:"job"},content:"Clear\n## INTERNAL\nCANARYCASE\n## Internal:\nCANARYCOLON\n##   internal  \nCANARYSPACE\n## CAFE\u0301    Log：\nCANARYUNICODE\n## Open\nPublic tail\n[[Cloud#  INTERNAL:|CANARYANCHOR]]"},
+      {id:"m",title:"Info",type:"note",props:{kind:"memo"},content:"[CANARYALIAS](id:x)\nRaw CANARYJOB mention\n```mermaid\nflowchart TD\na[CANARYJOB]\n```"},
+    ];
+    const items = notes.map(n=>({uid:n.id,noteId:n.id,children:[]}));
+    const config = {title:"Weather",items:[{uid:"group",chapter:true,label:"Forecast",diagram:true,children:items}],
+      layouts:{job:{type:"keyValue",rows:[{id:"a",label:"Plant name",from:"body"},{id:"b",label:"CANARYROW",from:"props.secret"},{id:"c",label:"CANARYMAPPED",from:"section.INTERNAL"}]}},
+      profile:"public",profiles:{public:{allow:[],rules:[
+        {type:"property",name:"access",value:"private"},{type:"heading",name:"Private"},{type:"heading",name:"Internal"},{type:"heading",name:"Café Log"},{type:"row",kind:"job",id:"b"}
+      ]}}};
+    const run = () => mod.builderModel(config,notes).model;
+    const model = run();
+    if (/CANARY/.test(JSON.stringify(model)) || model.sections.length!==4 || !model.toc[1].startsWith("1.1 Rain")) throw Error("Profile leak");
+    const diagram = model.sections[0].blocks[0].text;
+    if (diagram.includes('"] --> injected') || diagram.indexOf("Rain") > diagram.indexOf("Cloud")) throw Error("Diagram escaping");
+    items.reverse();
+    const reordered = run().sections[0].blocks[0].text;
+    if (reordered.indexOf("Rain") < reordered.indexOf("Cloud")) throw Error("Stale diagram");
+    const result = await mod.renderReport(model,new Map(),document.body);
+    const host = document.createElement("div");
+    host.id = "rp-print-host";
+    host.append(result);
+    document.body.replaceChildren(host);
+  });
+  async function pdfText() {
+    const pdf = await page.pdf({preferCSSPageSize:true,printBackground:true});
+    const tool = process.env.PDFTOTEXT || (process.platform==="win32" ? "C:/Program Files/Git/mingw64/bin/pdftotext.exe" : "pdftotext");
+    const path = join(tmpdir(),"builder-" + crypto.randomUUID() + ".pdf");
+    writeFileSync(path,pdf,{flag:"wx"});
+    let extracted;
+    try { extracted = execFileSync(tool,[path,"-"],{encoding:"utf8"}); }
+    finally { unlinkSync(path); }
+    return extracted;
+  }
+  const extracted = await pdfText();
+  assert.match(extracted,/Plant name/);
+  assert.match(extracted,/Clean/);
+  assert.match(extracted,/Public tail/);
+  assert.doesNotMatch(extracted,/CANARY/);
+  console.log("Public PDF text contains visible rows and zero canaries");
+  assert.deepEqual(errors,[]);
+  console.log("Document storage, filters, pointer drag, repeats, conflict and missing notes passed");
+} finally { await browser.close(); }

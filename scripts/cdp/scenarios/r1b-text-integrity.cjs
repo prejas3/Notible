@@ -198,17 +198,10 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     await page.waitForTimeout(1500); // the essay is saved again: its link must survive that
     const link = editor.locator(".core-md-wikilink").first();
     const linkBox = await link.boundingBox();
+    // NO-346: a plain click follows the link (Alt+click edits it, see editor-behaviour NO-368).
     await page.mouse.click(linkBox.x + linkBox.width / 2, linkBox.y + linkBox.height / 2);
-    await page.waitForTimeout(300);
-    check(await page.locator(".core-title-input").inputValue() === "E7 essay", "E21 a plain click on a link does not leave the note");
-    // The plain click put the caret in the link, which shows its raw text: measure again.
-    const openBox = await link.boundingBox();
-    // page.mouse.click ignores `modifiers`; hold Ctrl on the keyboard instead.
-    await page.keyboard.down("Control");
-    await page.mouse.click(openBox.x + openBox.width / 2, openBox.y + openBox.height / 2);
-    await page.keyboard.up("Control");
     await page.waitForTimeout(500);
-    check(await titleBecomes("Team meeting"), "E21/E22 Ctrl+click opens the renamed note after the linking note was saved again");
+    check(await titleBecomes("Team meeting"), "E21/E22 a plain click opens the renamed note after the linking note was saved again");
     await page.locator(".core-backlinks-toggle[aria-expanded=false]").click({ timeout: 3000 }).catch(() => {}); // NO-256: the list unfolds from the count
     await page.locator(".core-backlink-row").first().waitFor({ timeout: 3000 }).catch(() => {});
     const backlinkTitles = await page.locator(".core-backlink-row").allTextContents();

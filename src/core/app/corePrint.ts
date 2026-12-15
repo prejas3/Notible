@@ -67,6 +67,9 @@ img.core-md-remote-image, .core-md-remote-download { display: none; }
 .core-md-remote-card { display: inline-flex; gap: 8px; border: 1px solid #ccc; border-radius: 6px; padding: 4px 8px; font-size: .9em; }
 .core-md-remote-host { color: #666; }
 img.core-md-image { ${options.wideImages ? "display: block; width: 100%;" : "max-width: 100%;"} height: auto; page-break-inside: avoid; }
+th, td { white-space: pre-wrap; }
+.core-table-word { white-space: pre; }
+.core-table-long { overflow-wrap: anywhere; }
 table { border-collapse: collapse; width: 100%; page-break-inside: avoid; }
 th, td { border: 1px solid #bbb; padding: 0.3em 0.5em; text-align: left; }
 pre.core-code-block { font: ${(options.fontPt * 0.9).toFixed(1)}pt/1.4 "Cascadia Mono", Consolas, monospace; background: #f4f4f4; padding: 0.6em 0.8em; white-space: pre-wrap; word-break: break-word; page-break-inside: avoid; }

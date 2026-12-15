@@ -13,6 +13,22 @@ const editor = await loadEditorModules({
 
 const { renderCoreMarkdown, markdownFromCoreHtml, documentWithEditorLayout, documentFromText, textFromDocument } = editor;
 
+// NO-347: use the actual MCP conversion, then inspect the editor's DOM.
+{
+  const { documentFromMcpText, tiptapToText } = await import("../mcp-server/lib.js");
+  const source = ["---", "reportit: template", "---", "  ## Trail", "- [[Meadow]]", "  - Child",
+    "    - Leaf", "- [[River]]", "| A | B |", "| --- | --- |", "| C | D |", "```txt", "  - code", "```"].join("\n");
+  const stored = documentFromMcpText(source);
+  const host = document.createElement("div");
+  host.innerHTML = renderCoreMarkdown(textFromDocument(stored));
+  assert.equal(host.querySelector("h2")?.textContent, "Trail");
+  assert.deepEqual([...host.querySelectorAll("li")].map(li => li.dataset.indent), [undefined, "1", "2", undefined]);
+  assert.equal(host.querySelectorAll("li .core-md-wikilink").length, 2);
+  assert.equal(host.querySelector("td")?.textContent, "C");
+  assert.equal(host.querySelector("pre code")?.textContent, "  - code");
+  assert.equal(tiptapToText(documentWithEditorLayout(host, source, true, stored)), source);
+}
+
 function roundTrip(markdown, options = {}) {
   const host = document.createElement("div");
   host.innerHTML = renderCoreMarkdown(markdown, options);

@@ -1,6 +1,6 @@
 {
   "name": "notible-mcp-server",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "MCP server for safe, reviewable access to the Notible app (SQLite)",
   "type": "module",
   "bin": {

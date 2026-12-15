@@ -1,5 +1,43 @@
 # Notible release notes
 
+## 1.2.0
+
+Core 1.2.0 · plugin API 1.31 · MCP server 1.5.2 · official plugins: ReportIt 0.8.2, Sync 0.4.13 and Sync Simple 0.5.14. Other plugins are unchanged.
+
+### Plugin data in your workspace
+
+- **Plugins can keep their own documents and settings in the workspace.** A plugin that asks for the new **plugin data** permission stores its records in the workspace database, next to your notes. Backups include them, restoring a backup brings them back, and Notible Sync and Sync Simple carry them between your computers.
+- **Plugin data never holds up your notes.** When a computer can't take a synced record, for example because a plugin is over its space limit, Sync skips that record and says how many it skipped. Your notes keep syncing.
+- **Removing a plugin keeps its data** until you choose **Remove plugin data** in Settings → Plugins. That removes it on every synced computer, so Notible asks first.
+- Computers still on 1.1 keep syncing notes with computers on 1.2. They pick up plugin data once they update.
+
+### ReportIt: build documents from your notes
+
+- **Document Builder** arranges notes into numbered chapters and prints them as one A4 document, with a cover, contents and change history. Your text stays in your notes, and ReportIt only reads them.
+- **Templates** lay out every note of one kind the same way, for example the owner, schedule and steps of each job. **Profiles** print the same document for different readers, hiding sections, rows or whole notes.
+- **Preview** shows real A4 pages with an outline beside them, and explains in plain sentences what a template could not fill.
+- Documents are saved in the workspace, so they are part of backups and sync. **Start with an example** opens a sample document without creating any notes.
+- ReportIt 0.8.2 needs Notible 1.2. Update ReportIt in Settings → Plugins after updating Notible.
+
+### Tables in notes
+
+- **Short columns keep whole words.** A version, date or author column next to a long comment no longer shrinks to one letter per line.
+- **Dates, versions and hyphenated names stay on one line:** 2026-11-02, V1.0-rc and Holm-Lindqvist no longer break at the hyphen. A table still wraps between words, so wide tables fit the page, and very long IDs wrap instead of pushing the table off the page. Printing and PDF follow the same rules.
+
+### Note links
+
+- **A plain click on a note link opens the note**, also for links added from the link picker or by an AI assistant. The whole link is clickable.
+- **To edit a link, hold Alt and click it.** The cursor goes inside the brackets, so typing changes the link and not the text around it.
+
+### For AI assistants
+
+- Notes an AI assistant writes with indented lists, or with headings indented by up to three spaces, now look the same as pasted text.
+- Links an AI assistant adds or removes now update backlinks straight away.
+
+### For plugin authors
+
+- Plugin API 1.31 adds `context.pluginData` with the `pluginData` permission: versioned JSON records per plugin (`get`, `set`, `list`, `delete`), up to 256 KiB per value and 5 MiB per plugin, included in backups and in Sync snapshots. See docs/plugin-api/REFERENCE.md.
+
 ## 1.1.0
 
 Core 1.1.0 · plugin API 1.30 · MCP server 1.5.1 · official plugins: Graph 0.11.9, Habits 0.9.4, Library 0.3.2, Nib 0.2.5, Notifications 0.1.9, ReportIt 0.1.20, Schemas 0.2.3, Sync 0.4.12, Sync Simple 0.5.13, Tables 0.7.4 and Teams 0.1.6.

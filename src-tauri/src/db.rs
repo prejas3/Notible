@@ -1365,6 +1365,8 @@ const MIGRATIONS: &[Migration] = &[
         field_name TEXT NOT NULL, plugin_id TEXT NOT NULL,
         PRIMARY KEY(type_name, field_name, plugin_id)
     );"),
+    // 040 - independent of the installed plugin registry.
+    Migration::Sql(crate::plugin_data::SCHEMA),
 ];
 
 /// Migration 029, idempotent (see its entry in MIGRATIONS).
@@ -2689,7 +2691,7 @@ fn find_object_id_by_title(conn: &Connection, title: &str) -> Result<Option<Stri
 /// Replace this document's outgoing links_to relations with exactly the set
 /// of targets referenced in its content. links_to is owned by the content;
 /// other relation kinds are untouched.
-fn sync_content_links(conn: &Connection, doc_id: &str, content: &str) -> Result<()> {
+pub(crate) fn sync_content_links(conn: &Connection, doc_id: &str, content: &str) -> Result<()> {
     let mut targets = extract_content_links(content);
     // Core's editor stores plain Markdown, so its links are literal
     // `[[Title]]` - never the `notible://<uuid>` form the Tiptap editor
@@ -7011,6 +7013,7 @@ mod backup_restore_tests {
         let backups = root.join("backups");
 
         let conn = open(live_path.to_str().unwrap()).unwrap();
+        crate::plugin_data::run(&conn,"example.hello","set","doc:a",Some(serde_json::json!(42)),Some(0)).unwrap();
         let original = create_object(&conn, "note", "Before restore", None, None, None).unwrap();
         upsert_plugin_registry(
             &conn,
@@ -7030,6 +7033,7 @@ mod backup_restore_tests {
         let restored = open(restored_path.to_str().unwrap()).unwrap();
         assert!(get_object(&restored, &original.id).unwrap().is_some());
         assert!(get_object(&restored, &mutated.id).unwrap().is_none());
+        assert_eq!(crate::plugin_data::export(&restored).unwrap()[0].value_json.as_deref(),Some("42"));
         let plugins = list_plugin_registry(&restored).unwrap();
         assert_eq!(plugins.len(), 1);
         assert_eq!(plugins[0].plugin_id, "example.hello");

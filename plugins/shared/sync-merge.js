@@ -1424,7 +1424,7 @@ export async function pullPeer(lin, io, peer) {
   // apply transaction) any row whose updated_at moved since -- the user saved
   // in between -- and that row is retried next cycle against the new text.
   const expected = Object.fromEntries(objects.map((o) => [o.id, before.get(o.id)?.updated_at ?? null]));
-  const result = await io.apply({ objects, conflicts, relations: apply.relations, tombstones: apply.tombstones, relation_tombstones: apply.relationTombstones, expected });
+  const result = await io.apply({ objects, conflicts, relations: apply.relations, tombstones: apply.tombstones, relation_tombstones: apply.relationTombstones, ...(validated.pluginData?.length ? { plugin_data: validated.pluginData } : {}), expected });
   const stale = new Set(result.staleObjects ?? []);
 
   // Verify: Core's newest-wins may have kept a newer local row.
@@ -1500,6 +1500,7 @@ export async function pullPeer(lin, io, peer) {
   }
   return {
     applied: result.appliedObjects,
+    pluginDataRejected: result.pluginDataRejected ?? [],
     notes,
     events: events.map((e) => ({ ...e, device: validated.deviceName || "" })),
     conflicts: legacyPlan.conflicts + copies.length,

@@ -1,3 +1,4 @@
+const { seedJournals, scratchNote } = require("./long-notes-fixture.cjs");
 // Scenario for the Codex round 3 findings (01.10): fast typing right after an
 // insertion, menus and the format bar near the bottom edge.
 //
@@ -21,14 +22,6 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
   const editor = page.locator("[contenteditable=true]").first();
   const fast = (text) => page.keyboard.type(text, { delay: 5 });
 
-  async function newNote(title) {
-    await page.getByRole("button", { name: "Create a note, folder or project", exact: true }).click();
-    await page.getByRole("button", { name: "New note" }).first().click();
-    await page.locator(".core-title-input").waitFor();
-    await page.waitForTimeout(300);
-    await fast(title);
-    await page.keyboard.press("Enter");
-  }
   /** The note's Markdown as "Download as Markdown" writes it (see r1b-text-integrity.cjs). */
   async function savedMarkdown() {
     await page.waitForTimeout(1500);
@@ -49,8 +42,12 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
   try {
     await page.getByRole("button", { name: "Create a note, folder or project", exact: true }).waitFor({ timeout: 30000 });
 
+    const targets = ["Alpha notes", "Beta notes", "Gamma notes", "Delta notes", "Epsilon notes", "Zeta notes"];
+    await seedJournals(page, targets);
+    const prepare = scratchNote(page, targets[0]);
+
     // Typing at once after "/Code block": was saved as `tion … }func`.
-    await newNote("R3 code");
+    await prepare("R3 code");
     await fast("/code block");
     await page.keyboard.press("Enter");
     await fast("function greet() {");
@@ -60,9 +57,7 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     check(/^```[a-z]*\nfunction greet\(\) \{\}\n```$/u.test(code), "typing straight after /Code block stays in order", JSON.stringify(code));
 
     // Six [[ picks in one sentence: was `[[Research archive ]informs …]]]]]`.
-    const targets = ["Alpha notes", "Beta notes", "Gamma notes", "Delta notes", "Epsilon notes", "Zeta notes"];
-    for (const title of targets) await newNote(title);
-    await newNote("R3 links");
+    await prepare("R3 links");
     // Codex's exact timings: "[[" 30 ms/key, the whole title 15 ms/key, 180 ms, Enter, then 8 ms/key.
     for (const title of targets) {
       await page.keyboard.type("[[", { delay: 30 });
@@ -75,13 +70,13 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     const expected = targets.map((title) => `[[${title}]] informs this;`).join(" ");
     check(links === expected, "six links picked in a row stay six separate links", JSON.stringify(links));
     // The same six typed in full, closing brackets included, without using the list.
-    await newNote("R3 typed links");
+    await prepare("R3 typed links");
     for (const title of targets) await fast(`[[${title}]] informs this; `);
     const typed = await savedMarkdown();
     check(typed === expected, "six links typed in full, without the list, stay separate", JSON.stringify(typed));
 
     // Format bar near the bottom edge: it was off-screen below the selection.
-    await newNote("R3 toolbar");
+    await prepare("R3 toolbar");
     for (let i = 0; i < 40; i += 1) { await page.keyboard.type(`Line ${i} of a long note`); await page.keyboard.press("Enter"); }
     await page.keyboard.type("last line here");
     await page.keyboard.press("Shift+Home");

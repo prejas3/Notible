@@ -208,6 +208,10 @@ const legacyPolish: Record<string, Translation> = {
   "Zoom out": "Pomniejsz",
   // Plugin Matrix
   "Search plugins": "Szukaj wtyczek",
+  "store plugin data in backups and sync it across devices": "zapisywanie danych wtyczki w kopiach zapasowych i synchronizacja między urządzeniami",
+  "Remove plugin data": "Usuń dane wtyczki",
+  "Remove from all synced devices?": "Usunąć ze wszystkich synchronizowanych urządzeń?",
+  "Could not remove plugin data": "Nie udało się usunąć danych wtyczki",
   "Search plugins…": "Szukaj wtyczek…",
   // Community plugin market (Model A — unsigned install)
   Install: "Zainstaluj",

@@ -265,6 +265,7 @@ fn apply(conn: &Connection, request: Request) -> Result<(Value, WriteEvent), Str
                 parent_id.as_deref(),
             )
             .map_err(crate::err_to_string)?;
+            db::sync_content_links(conn, &id, &content).map_err(crate::err_to_string)?;
             (object, None, None)
         }
         Request::Undo {
@@ -608,8 +609,11 @@ mod tests {
         assert!(updated["historyId"].as_i64().is_some());
         let (note, _) = write(
             &conn,
-            json!({"action":"create", "type":"note", "title":"In folder", "content":"{}", "props":{}, "parentId":folder.id}),
+            json!({"action":"create", "type":"note", "title":"In folder",
+                "content":r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"- [[Weekly]]"}]}]}"#,
+                "props":{}, "parentId":folder.id}),
         );
+        assert_eq!(db::get_backlinks(&conn, &task.id).unwrap().len(), 1);
         assert_eq!(
             db::get_object(&conn, note["id"].as_str().unwrap())
                 .unwrap()

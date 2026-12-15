@@ -1,3 +1,4 @@
+const { seedJournals, openNote, scratchNote } = require("./long-notes-fixture.cjs");
 // Scenario R1a (repair plan 01.10): basic writing works on every line.
 //
 //   NODE_PATH="$TEMP/notible-pw/node_modules" node scripts/cdp/scenarios/r1a-writing.cjs [--keep-open]
@@ -44,6 +45,10 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
   try {
     await page.getByRole("button", { name: "Create a note, folder or project", exact: true }).waitFor({ timeout: 30000 });
 
+    const anchor = "Lantern atlas";
+    await seedJournals(page, [anchor, "Glass harbour"]);
+    const prepare = scratchNote(page, anchor);
+
     // E1
     await newNote();
     await type("Meeting notes");
@@ -63,8 +68,7 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     check(split.title === "Meeting" && split.body === "notes", "E1 Enter mid-title moves the rest into the body", JSON.stringify(split));
 
     // E2: slash menu on line 2
-    await newNote();
-    await type("E2 note");
+    await prepare("E2 note");
     await bodyFromTitle();
     await type("first line");
     await page.keyboard.press("Enter");
@@ -76,21 +80,24 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     // E3: block shortcuts on later lines
     for (const line of [1, 2]) {
       for (const [prefix, tag] of [["# ", "h1"], ["## ", "h2"], ["> ", "blockquote"], ["- [ ] ", "li[data-task=true]"]]) {
-        await newNote();
-        await type(`E3 ${tag} line ${line}`);
+        await prepare(`E3 ${tag} line ${line}`);
         await bodyFromTitle();
         if (line === 2) { await type("first line"); await page.keyboard.press("Enter"); }
         await type(`${prefix}Converted`);
         await page.waitForTimeout(300);
         const converted = await editor.evaluate((el, selector) => [...el.querySelectorAll(selector)].some((node) => node.textContent.includes("Converted")), tag);
         check(converted, `E3 "${prefix.trim()}" converts on line ${line} while typing`, await editorHtml());
+        await openNote(page, anchor);
+        await page.getByRole("button", { name: `E3 ${tag} line ${line}` }).first().click();
+        await page.waitForTimeout(400);
+        const blocks = await editor.evaluate((el, selector) => [...el.querySelectorAll(selector)].map((node) => node.textContent.replace(/​/g, "").trim()), tag);
+        check(JSON.stringify(blocks) === JSON.stringify(["Converted"]), `E3 ${tag} on line ${line} is saved as one "Converted" block`, `${JSON.stringify(blocks)} ${await editorHtml()}`);
       }
     }
 
     // Round 2 (01.10): "- " right after leaving a list (Enter on an empty item)
     // stayed literal text, because that paragraph starts with a zero-width space.
-    await newNote();
-    await type("E3 after list");
+    await prepare("E3 after list");
     await bodyFromTitle();
     await type("- one");
     await page.keyboard.press("Enter");
@@ -101,8 +108,7 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     check(JSON.stringify(afterList) === JSON.stringify(["one", "two"]), '"- " starts a bullet again after leaving a list', JSON.stringify(afterList));
 
     // Round 2 (01.10), decision "a": Enter leaves a quote, Shift+Enter stays in it.
-    await newNote();
-    await type("Quote exit");
+    await prepare("Quote exit");
     await bodyFromTitle();
     await type("> Write decisions down");
     await page.keyboard.press("Shift+Enter");
@@ -132,8 +138,7 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     check(await editor.locator("li").first().getAttribute("data-checked") === "true", "E4 clicking a box ticks it");
 
     // E10: code block Copy label
-    await newNote();
-    await type("E10 code");
+    await prepare("E10 code");
     await bodyFromTitle();
     await type("/code block");
     await page.keyboard.press("Enter");
@@ -142,8 +147,7 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     check(copyLabel === "Copy", `E10 code block button reads "Copy" (got ${JSON.stringify(copyLabel)})`);
 
     // E13: slash menu details
-    await newNote();
-    await type("E13 slash");
+    await prepare("E13 slash");
     await bodyFromTitle();
     await type("text");
     await page.keyboard.press("Enter");
@@ -182,14 +186,6 @@ const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL
     await page.waitForTimeout(400);
     const savedItems = await editor.evaluate((el) => [...el.querySelectorAll("li[data-task=true]")].map((li) => `${li.dataset.checked === "true" ? "x" : " "}:${li.textContent.replace(/​|✓/g, "").trim()}`));
     check(JSON.stringify(savedItems) === JSON.stringify(["x:one", " :two", " :three"]), "E4 the checklist and the tick are saved", JSON.stringify(savedItems));
-    for (const line of [1, 2]) {
-      for (const tag of ["h1", "h2", "blockquote", "li[data-task=true]"]) {
-        await page.getByRole("button", { name: `E3 ${tag} line ${line}` }).first().click();
-        await page.waitForTimeout(400);
-        const blocks = await editor.evaluate((el, selector) => [...el.querySelectorAll(selector)].map((node) => node.textContent.replace(/​/g, "").trim()), tag);
-        check(JSON.stringify(blocks) === JSON.stringify(["Converted"]), `E3 ${tag} on line ${line} is saved as one "Converted" block`, `${JSON.stringify(blocks)} ${await editorHtml()}`);
-      }
-    }
   } catch (error) {
     check(false, `scenario crashed: ${error.message.split("\n")[0]} ${(error.stack.match(/r1a\-writing\.cjs:\d+/g) || []).join(" ")}`);
   } finally {

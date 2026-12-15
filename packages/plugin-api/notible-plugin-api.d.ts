@@ -3,7 +3,7 @@
  * React or SQLite imports, so an external plugin can type-check against it
  * without depending on Core internals.
  */
-export declare const EXTENSION_API_VERSION: "1.30";
+export declare const EXTENSION_API_VERSION: "1.31";
 /**
  * Can a plugin declaring `declared` run on a host offering `host`?
  *
@@ -105,7 +105,7 @@ export interface PluginManifest {
  * declaring the new permission failed to install with "Unknown permission".
  * A type union cannot check a string at runtime; only one list can.
  */
-export declare const PLUGIN_PERMISSIONS: readonly ["data.read", "data.write", "relations.write", "workspace.ui", "editor.extension", "data.sync", "network", "notifications", "media.read", "media.write"];
+export declare const PLUGIN_PERMISSIONS: readonly ["data.read", "data.write", "relations.write", "workspace.ui", "editor.extension", "data.sync", "network", "notifications", "media.read", "media.write", "pluginData"];
 
 export type PluginPermission = (typeof PLUGIN_PERMISSIONS)[number];
 /**
@@ -1046,6 +1046,7 @@ export interface SyncSnapshot {
   relations: SyncRelation[];
   tombstones: SyncTombstone[];
   relationTombstones: SyncRelationTombstone[];
+  pluginData?: PluginDataRecord[];
   outbox: SyncOutboxEntry[];
 }
 
@@ -1059,6 +1060,7 @@ export interface SyncApplyRequest {
   relations: SyncRelation[];
   tombstones: SyncTombstone[];
   relation_tombstones: SyncRelationTombstone[];
+  plugin_data?: PluginDataRecord[];
   acknowledged_operations?: string[];
   /**
    * Object id -> the local `updated_at` you planned against (null: it did not
@@ -1082,6 +1084,8 @@ export interface SyncApplyResult {
   cursor: number;
   /** Ids refused because they changed after the `expected` plan; retry them. */
   staleObjects?: string[];
+  /** Individual peer records skipped without refusing the workspace changes. */
+  pluginDataRejected?: { plugin_id: string; key: string; reason: string }[];
 }
 
 export interface PluginStorage {
@@ -1269,7 +1273,22 @@ export interface PluginNotifications {
   show(options: { title: string; body?: string }): Promise<void>;
 }
 
+export interface PluginDataRecord {
+  plugin_id: string;
+  key: string;
+  value_json: string | null;
+  updated_at: number;
+}
+export interface PluginData {
+  get(key: string): Promise<{value: unknown; version: number; updatedAt: number} | null>;
+  list(prefix?: string): Promise<{key: string; version: number; updatedAt: number; size: number}[]>;
+  set(key: string, value: unknown, options: {expectedVersion: number}): Promise<{version: number}>;
+  delete(key: string, options: {expectedVersion: number}): Promise<void>;
+}
+
 export interface PluginContext {
+  /** API 1.31. Requires pluginData. Use expectedVersion 0 to create. */
+  readonly pluginData: PluginData;
   readonly manifest: PluginManifest;
   readonly permissions: PluginPermissions;
   readonly data: DataApi;

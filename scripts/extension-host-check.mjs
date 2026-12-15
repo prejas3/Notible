@@ -57,6 +57,33 @@ const plugin = {
 const hostChangeSubscription = host.onChange(() => { hostChanges += 1; });
 const hostErrorSubscription = host.onError((error) => runtimeErrors.push(error));
 await host.enable(plugin);
+{
+  const blocked = host.getPluginContext("example.plugin").pluginData;
+  await assert.rejects(blocked.get("a"), /lacks permission pluginData/);
+  const scope = new ExtensionHost();
+  let api;
+  await scope.enable({manifest: {...plugin.manifest, id:"example.storage", apiVersion:"1.31", permissions:["pluginData"]}, onload(ctx){ api = ctx.pluginData; }});
+  await assert.rejects(api.get("invalid.key"), /key/);
+  await assert.rejects(api.list("a".repeat(129)), /key/);
+  await assert.rejects(api.set("a","ą".repeat(131072),{expectedVersion:0}), /oversized/);
+  const original = globalThis.window;
+  const calls = [];
+  globalThis.window = {__TAURI_INTERNALS__: {invoke: async (cmd,args) => {
+    assert.equal(cmd,"plugin_data_request");
+    assert.equal(args.pluginId,"example.storage");
+    calls.push(args.op);
+    if(args.expectedVersion === 9) throw Error("pluginData conflict");
+    return {version:1};
+  }}};
+  try {
+    assert.equal((await api.set("doc:a",{schema:1},{expectedVersion:0})).version,1);
+    await api.get("doc:a");
+    await api.list("doc:");
+    await assert.rejects(api.delete("doc:a",{expectedVersion:9}), /conflict/);
+    await api.delete("doc:a",{expectedVersion:1});
+    assert.deepEqual(calls,["set","get","list","delete","delete"]);
+  } finally { if(original) globalThis.window = original; else delete globalThis.window; }
+}
 assert.equal(loaded, true);
 assert.deepEqual(host.getSnapshot("example.plugin").map((item) => ({
   pluginId: item.pluginId,

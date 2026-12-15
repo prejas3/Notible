@@ -53,6 +53,7 @@ export const PERMISSION_WORDS: Record<string, string> = {
   "data.write": tr("create and change notes and items"),
   "relations.write": tr("link items to each other"),
   "data.sync": tr("copy every change to your other devices"),
+  pluginData: tr("store plugin data in backups and sync it across devices"),
   "media.read": tr("read images pasted into notes"),
   "media.write": tr("add images you choose to Notible's media store"),
   "workspace.ui": tr("show its own screens, buttons and panels"),

@@ -123,6 +123,7 @@ function cleanPropsPatch(patch) {
 }
 
 export function documentFromMcpText(text, previousContent) {
+  text = text.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n');
   if (previousContent !== undefined && text === tiptapToText(previousContent)) return previousContent;
 
   const lines = text.split('\n');
@@ -358,6 +359,32 @@ export function appendToNote(db, { id, markdown, expectedUpdatedAt }) {
 }
 
 /** Apply a previously returned proposal with optimistic locking and history. */
+// Live and queued writes use Rust's sync_content_links. Older databases
+// write directly, so maintain their outgoing links in the same transaction.
+function syncLegacyLinks(db, id, content) {
+  const resolve = db.prepare(`
+    SELECT id, type FROM objects WHERE archived_at IS NULL AND trashed_at IS NULL
+      AND (lower(trim(title)) = ? OR EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(props) THEN props ELSE '{}' END, '$.previousTitles')
+        WHERE lower(trim(value)) = ?))
+    ORDER BY lower(trim(title)) = ? DESC, created_at, id LIMIT 1`);
+  const links = new Set();
+  const byId = db.prepare('SELECT id, type, archived_at, trashed_at FROM objects WHERE id = ?');
+  for (const match of String(content).matchAll(/notible:\/\/([\da-f-]{36})/giu)) {
+    const target = byId.get(match[1]);
+    if (isReadable(db, target) && target.id !== id) links.add(target.id);
+  }
+  for (const match of tiptapToText(content).matchAll(/\[\[([^\[\]|\n]+)(?:\|[^\[\]\n]*)?\]\]/gu)) {
+    const title = match[1].trim().toLowerCase();
+    const find = name => name && resolve.get(name, name, name);
+    const target = find(title) || (title.includes('#') && find(title.split('#')[0].trim()));
+    if (target && target.id !== id && isReadable(db, target)) links.add(target.id);
+  }
+  db.prepare("DELETE FROM relations WHERE from_id = ? AND kind = 'links_to'").run(id);
+  const insert = db.prepare("INSERT INTO relations (from_id,to_id,kind) VALUES (?,?,'links_to')");
+  for (const target of links) insert.run(id, target);
+}
+
 export function applyObjectUpdate(db, proposal) {
   assertEditsAllowed(db);
   const readCurrent = () => {
@@ -389,6 +416,7 @@ export function applyObjectUpdate(db, proposal) {
     const updatedAt = Date.now();
     db.prepare('UPDATE objects SET title = ?, content = ?, props = ?, updated_at = ? WHERE id = ?')
       .run(proposal.after.title, proposal.after.content, keepAppOwnedProps(row.props, JSON.stringify(nextProps)), updatedAt, row.id);
+    if (proposal.after.content !== row.content) syncLegacyLinks(db, row.id, proposal.after.content);
     return { ...getNote(db, row.id), historyId };
   })();
 }
@@ -423,6 +451,7 @@ export function createObjectViaMcp(db, { type, title, content = '', props = {}, 
                 VALUES (?,?,?,?,?,?,?,NULL,NULL)`)
       .run(id, type, cleanTitle, storedContent, JSON.stringify(nextProps), now, now);
     if (parentId) db.prepare('INSERT INTO relations (from_id,to_id,kind) VALUES (?,?,?)').run(id, parentId, 'in');
+    syncLegacyLinks(db, id, storedContent);
     return getNote(db, id);
   })();
 }
@@ -453,6 +482,7 @@ export function restoreMcpChange(db, { objectId, historyId, expectedUpdatedAt })
       .run(objectId, Date.now(), JSON.stringify(snapshot(row)));
     db.prepare('UPDATE objects SET title=?, content=?, props=?, updated_at=? WHERE id=?')
       .run(previous.title, previous.content, keepAppOwnedProps(row.props, previous.props), Date.now(), objectId);
+    if (previous.content !== row.content) syncLegacyLinks(db, objectId, previous.content);
     return getNote(db, objectId);
   })();
 }

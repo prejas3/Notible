@@ -42,7 +42,7 @@ const INSTRUCTIONS = [
   'What the server may do is set by the user in Notible, Settings → AI assistants; no tool changes it. If the apply, create, undo or append tools are missing, edits are turned off there.',
 ].join('\n');
 
-const server = new McpServer({ name: 'notible', title: 'Notible', version: '1.5.1' }, { instructions: INSTRUCTIONS });
+const server = new McpServer({ name: 'notible', title: 'Notible', version: '1.5.2' }, { instructions: INSTRUCTIONS });
 const proposals = new Map();
 // MCP-SETTINGS (Hive #29): the write tools are listed only when edits are on
 // at start; lib.js checks again on every call, so turning edits off in the

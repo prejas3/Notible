@@ -1,3 +1,4 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useActionMenu } from "../core/ui/index.ts";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -363,6 +364,7 @@ export function CoreMatrixPanel({ tab = "all", entries = [], detailContainer, em
           </div>
         </div>
 
+        <StoredPluginData />
         {visibleRows.length === 0 && <p className="core-muted">{t("No plugin matches “{query}”.", { query })}</p>}
         {groups.map(({ name, rows: groupRows }) => {
           const Icon = CATEGORY_ICON[name] ?? Puzzle;
@@ -716,4 +718,31 @@ function MarketDetail({ entry, busy, onInstall, onBack }: { entry: MarketEntry; 
       </div>
     </div>
   );
+}
+
+function StoredPluginData() {
+  const { t } = useCoreI18n();
+  const [owners, setOwners] = useState<string[]>([]);
+  const [confirm, setConfirm] = useState("");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (isTauri()) void invoke<string[]>("plugin_data_request", { op: "owners", pluginId: "", key: "" }).then(setOwners).catch(console.error);
+  }, []);
+  async function clear(pluginId: string) {
+    setFailed(false);
+    try {
+      await invoke("plugin_data_request", { op: "clear", pluginId, key: "" });
+      setOwners(ids => ids.filter(id => id !== pluginId));
+      setConfirm("");
+    } catch { setFailed(true); }
+  }
+  return owners.length ? <details>
+    <summary>{t("Remove plugin data")}</summary>
+    {owners.map(id => <p key={id}>{id} {confirm === id ? <>
+      {t("Remove from all synced devices?")}
+      <button type="button" className="core-button" onClick={() => setConfirm("")}>{t("Cancel")}</button>
+      <button type="button" className="core-button" onClick={() => void clear(id)}>{t("Remove plugin data")}</button>
+    </> : <button type="button" className="core-button" onClick={() => setConfirm(id)}>{t("Remove plugin data")}</button>}</p>)}
+    {failed && <p role="alert">{t("Could not remove plugin data")}</p>}
+  </details> : null;
 }

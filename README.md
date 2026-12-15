@@ -69,6 +69,7 @@ Notible is useful before any optional domain plugin is loaded. Core provides:
 - sync plumbing (outbox, tombstones) and a view for reviewing and resolving sync conflicts;
 - English and Polish UI, installable language packs, and light/dark themes;
 - the extension host: manifests, permissions, loading, lifecycle, and registered commands, views, settings, editor extensions, and UI slots;
+- plugin data: each plugin can keep its own versioned records in the workspace database, included in backups and carried by Notible Sync and Sync Simple;
 - single note / project export and import, also in the minimal Core-only build.
 
 See the [Core/plugin boundary](docs/CORE_PLUGIN_BOUNDARY.md).

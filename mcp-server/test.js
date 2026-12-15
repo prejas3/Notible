@@ -231,6 +231,25 @@ for (const [index, original] of [
   rw.prepare("DELETE FROM objects WHERE id IN ('appendEmpty', 'appendText', 'appendGuarded', 'appendTask')").run();
 }
 
+{
+  const target = createObjectViaMcp(rw, { type: 'note', title: 'Meadow' });
+  const body = ['---', 'reportit: template', '---', '# Trail', '- [[Meadow]]', '  - Child',
+    '| A | B |', '| --- | --- |', '| C | D |', '```txt', '  - code', '```'].join('\n');
+  const note = createObjectViaMcp(rw, { type: 'note', title: 'Route', content: '\uFEFF' + body.replaceAll('\n', '\r\n') });
+  const check = (expected, linked) => {
+    assert.equal(getNote(rw, note.id).text, expected);
+    assert.deepEqual(getNote(rw, note.id, { format: 'json' }).content, JSON.parse(coreDocumentFromText(expected)));
+    assert.equal(getNote(rw, target.id).relations.incoming.some(r => r.kind === 'links_to' && r.id === note.id), linked);
+  };
+  check(body, true);
+  applyObjectUpdate(rw, proposeObjectUpdate(rw, { id: note.id, content: '## Start' }));
+  check('## Start', false);
+  applyObjectUpdate(rw, lib.appendToNote(rw, { id: note.id, markdown: body }));
+  check('## Start\n\n' + body, true);
+  rw.prepare('DELETE FROM relations WHERE from_id = ?').run(note.id);
+  rw.prepare('DELETE FROM objects WHERE id IN (?, ?)').run(note.id, target.id);
+}
+
 const createdLiteral = createObjectViaMcp(rw, {
   type: 'note', title: 'Escaped text', content: '\\*\\*raw\\*\\*\n```\n\\*\\*code\\*\\*\n```',
 });

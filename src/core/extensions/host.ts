@@ -26,6 +26,7 @@ import type {
 } from "./types";
 import { buildHelpTopics, type KnowledgePage, type KnowledgePlugin } from "./help-topics.ts";
 import { validatePluginManifest } from "./manifest.ts";
+import { pluginDataRequest } from "../data/core-data-api.ts";
 import { createPluginStore } from "./plugin-store.ts";
 import { pluginGoogleAccessToken, pluginGoogleLogin, pluginGoogleRevoke, pluginShowNotification } from "../data/core-data-api.ts";
 import { OBJECT_TAB_TYPES, UI_SLOTS } from "../../../packages/plugin-api/src/index.ts";
@@ -679,9 +680,26 @@ export class ExtensionHost {
     this.storage.set(manifest.id, storage);
     const store = this.stores.get(manifest.id) ?? createPluginStore(manifest.id);
     this.stores.set(manifest.id, store);
+    const pluginId = manifest.id;
+    const request = async <T>(op: string, key: string, expectedVersion?: number, value?: unknown): Promise<T> => {
+      permissions.require("pluginData");
+      if (typeof key !== "string" || key.length > 128 || /[^a-z0-9:_-]/.test(key) || (!key && op !== "list")) throw new Error("Invalid pluginData key");
+      if (op === "set") {
+        const json = JSON.stringify(value);
+        if (json === undefined || new TextEncoder().encode(json).length > 262144) throw new Error("Invalid or oversized pluginData value");
+        value = JSON.parse(json);
+      }
+      return pluginDataRequest<T>({ pluginId, op, key, expectedVersion, value });
+    };
     return {
       manifest,
       permissions,
+      pluginData: {
+        get: key => request("get", key),
+        list: (prefix = "") => request("list", prefix),
+        set: (key, value, options) => request("set", key, options.expectedVersion, value),
+        delete: async (key, options) => { await request("delete", key, options.expectedVersion); },
+      },
       data: scopedDataApi(this.dataApi, manifest, (name) => {
         const owned = hostRef.pluginTypes.get(manifest.id) ?? new Set<string>();
         if (owned.has(name)) return;

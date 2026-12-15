@@ -1,6 +1,6 @@
 # Notible Plugin API — full documentation
 
-Applies to `apiVersion` **1.30** — the contract is frozen on 1.x. Source
+Applies to `apiVersion` **1.31** — the contract is frozen on 1.x. Source
 contract: `packages/plugin-api/src/index.ts`.
 
 Everything below is public and **stable within 1.x**: adding things is a minor
@@ -104,6 +104,7 @@ type PluginPermission =
   | "data.sync"        // change journal: workspace replication (new in 1.2)
   | "network"          // OAuth sign-in (1.7); image import from declared hosts (1.28)
   | "notifications"    // native system notifications (new in 1.10)
+  | "pluginData"       // workspace JSON, backup and sync (1.31)
   | "media.read"       // bytes of a pasted image referenced in a note (new in 1.14)
   | "media.write";     // choose and add an image to managed media (new in 1.27)
 ```
@@ -1439,3 +1440,14 @@ Direction of travel: `2026-08-16-plugin-api-design.md` (internal, not published)
 `context.ui.openSyncConflicts(copyId?)` opens Core's Resolve conflict view for one copy, or its pending list when omitted. It requires `workspace.ui` and a real user gesture, with the same navigation rate limit as `openHelp`. It never saves, trashes or approves a resolution; Core owns those user choices.
 
 `SyncConflictDescriptor` contains `originalId`, `copyId` and `fields` (content, title, props, parent_id, type, archived_at, trashed_at). SyncSnapshot exports optional `conflicts`; SyncApplyRequest may pass these alongside copy objects. Core ignores malformed descriptors, missing copies and stale pairs, never restores a note from metadata, never changes an existing pairing, and only widens the unresolved field set. Transport these with encrypted snapshots, including unchanged copies on retry/relay. Descriptors survive database backups and do not live in the plugin cache.
+
+## context.pluginData (1.31)
+
+Declare the pluginData permission. Each plugin gets its own JSON records in the workspace database. Backups and supported sync snapshots include them. Uninstall keeps them until Settings → Plugins → Remove plugin data. Keep secrets elsewhere.
+
+- await context.pluginData.get(key) returns {value, version, updatedAt} or null.
+- await context.pluginData.set(key, value, {expectedVersion: 0}) creates and returns {version}. For edits pass the version read on this device. On a pluginData conflict reload and reconcile before retrying.
+- await context.pluginData.list(prefix) returns {key, version, updatedAt, size} entries in key order. Omit prefix for all live keys. Times are milliseconds since epoch, sizes are UTF-8 bytes.
+- await context.pluginData.delete(key, {expectedVersion}) writes a tombstone. Sync takes the newest timestamp and prefers deletion on ties.
+
+Use 1–128 lowercase ASCII letters, digits, colons, underscores or hyphens. JSON limits are 256 KiB per value and 5 MiB per plugin. Include your schema version in the value.

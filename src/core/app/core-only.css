@@ -434,14 +434,20 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .core-editor-content pre.core-code-block:has(> .core-code-render.nq-ready):not(.is-editing) > .core-code-toolbar { cursor: pointer; }
 .core-editor-content pre.core-code-block:has(> .core-code-render.nq-ready):not(.is-editing) > .core-code-toolbar .core-code-lang::after { content: " · " attr(data-edit-label); opacity: .6; }
 .core-editor-content pre.core-code-block > .core-code-render { border-top: 1px solid var(--core-border-subtle); }
-.core-editor-content table { width: 100%; margin: 0 0 12px; border-collapse: collapse; }
+/* Auto layout needs whole words for column minima. The editor's anywhere
+   wrapping would let a long prose column squeeze its neighbours to one glyph. */
+.core-editor-content table { width: 100%; margin: 0 0 12px; border-collapse: collapse; overflow-wrap: normal; word-break: normal; }
 .core-editor-content th, .core-editor-content td { border-bottom: 1px solid var(--core-border-subtle); padding: 8px 10px; text-align: left; }
+/* Preserve typed spaces across word boundaries so WebView2 doesn't insert NBSP. */
+.core-editor-content th, .core-editor-content td { white-space: pre-wrap; }
+.core-editor-content .core-table-word { white-space: pre; }
+.core-editor-content .core-table-long { overflow-wrap: anywhere; }
 .core-editor-content th { color: var(--core-text); font-weight: 700; }
 .core-editor-content .core-md-wikilink { color: var(--core-accent); font-weight: 650; cursor: pointer; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
 .core-editor-content .core-md-wikilink:hover { color: var(--core-ink); text-decoration-style: solid; }
 /* Outside the caret a [[link]] shows its target's current title, without
    brackets (E8, E22); the raw text is still there, only sized to nothing. */
-.core-editor-content .core-md-wikilink[data-current-title]:not(.is-editing) { font-size: 0; }
+.core-editor-content .core-md-wikilink[data-current-title]:not(.is-editing) { display: inline-block; max-width: 100%; font-size: 0; }
 .core-editor-content .core-md-wikilink[data-current-title]:not(.is-editing)::before { content: attr(data-current-title); font-size: var(--core-wl-size, 1rem); }
 .core-editor-content .core-md-wikilink.is-missing { color: var(--core-muted); text-decoration-style: dashed; }
 .core-editor-content .core-md-wikilink:focus-visible { outline: 2px solid var(--core-accent); outline-offset: 2px; }

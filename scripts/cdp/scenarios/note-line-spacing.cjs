@@ -1,3 +1,4 @@
+const { seedJournals, openNote, scratchNote } = require("./long-notes-fixture.cjs");
 // Run against a fresh sandbox build with playwright-core on NODE_PATH.
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
@@ -65,21 +66,31 @@ async function run() {
     }
 
     const results = [];
-    await newNote("Typed IDs");
+    const anchor = "Lantern atlas";
+    await seedJournals(page, [anchor, "Glass harbour", "Violet quay"]);
+    const prepare = scratchNote(page, anchor);
+    async function measureReopened(value) {
+      await openNote(page, anchor);
+      await openNote(page, value);
+      results.push([`reopened ${value}`, await lines()]);
+    }
+    await prepare("Typed IDs");
     for (const [index, id] of ids.entries()) {
       if (index) await page.keyboard.press("Enter");
       await page.keyboard.type(id);
     }
     results.push(["typed", await lines()]);
 
-    await newNote("Shift Enter IDs");
+    await measureReopened("Typed IDs");
+    await prepare("Shift Enter IDs");
     for (const [index, id] of ids.entries()) {
       if (index) await page.keyboard.press("Shift+Enter");
       await page.keyboard.type(id);
     }
     results.push(["Shift Enter", await lines()]);
 
-    await newNote("Shift Enter Across Paragraphs");
+    await measureReopened("Shift Enter IDs");
+    await prepare("Shift Enter Across Paragraphs");
     await paste(`${ids[0]}A\nB${ids[1]}\n${ids[2]}`);
     await editor.evaluate((root) => {
       const [first, second] = root.children;
@@ -88,7 +99,8 @@ async function run() {
     await page.keyboard.press("Shift+Enter");
     results.push(["Shift Enter across paragraphs", await lines()]);
 
-    await newNote("Composition IDs");
+    await measureReopened("Shift Enter Across Paragraphs");
+    await prepare("Composition IDs");
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Input.imeSetComposition", { text: ids[0].slice(0, -1), selectionStart: 5, selectionEnd: 5 });
     await cdp.send("Input.insertText", { text: ids[0] });
@@ -107,18 +119,21 @@ async function run() {
     }
     results.push(["composition", await lines()]);
 
-    await newNote("Individual IDs");
+    await measureReopened("Composition IDs");
+    await prepare("Individual IDs");
     for (const [index, id] of ids.entries()) {
       if (index) await page.keyboard.press("Enter");
       await paste(id);
     }
     results.push(["individual pastes", await lines()]);
 
-    await newNote("Plain IDs");
+    await measureReopened("Individual IDs");
+    await prepare("Plain IDs");
     await paste(plain);
     results.push(["plain", await lines()]);
 
-    await newNote("HTML IDs");
+    await measureReopened("Plain IDs");
+    await prepare("HTML IDs");
     const html = `<p><strong>${ids[0]}</strong></p><p>${ids[1]}</p><p>${ids[2]}</p>`;
     await paste(plain, html);
     results.push(["HTML", await lines()]);
@@ -126,23 +141,22 @@ async function run() {
     await paste(plain);
     results.push(["mixed", await lines()]);
 
-    for (const value of ["Typed IDs", "Shift Enter IDs", "Shift Enter Across Paragraphs", "Composition IDs", "Individual IDs", "Plain IDs", "HTML IDs"]) {
-      await row(value).click();
-      await waitForNote(value);
-      results.push([`reopened ${value}`, await lines()]);
-    }
+    await measureReopened("HTML IDs");
 
     const devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
     console.log(JSON.stringify({ results, compositionCaret, devicePixelRatio }));
+    const empty = "Empty destination";
+    await newNote(empty);
     for (const [label, leave] of [
-      ["Alt Left", async () => { await page.keyboard.press("Alt+ArrowLeft"); await waitForNote("Empty Alt Left"); await title.click(); }],
-      ["Switch by Click", async () => { await row("Empty Switch by Click").click(); }],
-      ["Click Title", async () => { await title.click(); await row("Empty Click Title").click(); }],
+      ["Alt Left", async () => { await page.keyboard.press("Alt+ArrowLeft"); await waitForNote(empty); await title.click(); }],
+      ["Switch by Click", async () => { await row(empty).click(); }],
+      ["Click Title", async () => { await title.click(); await row(empty).click(); }],
     ]) {
-      const empty = `Empty ${label}`;
       const source = `Source ${label}`;
-      await newNote(empty);
-      await newNote(source);
+      await prepare(source);
+      await openNote(page, empty);
+      await openNote(page, source);
+      await editor.click();
       await cdp.send("Input.imeSetComposition", { text: ids[0], selectionStart: 6, selectionEnd: 6 });
       await leave();
       await waitForNote(empty);

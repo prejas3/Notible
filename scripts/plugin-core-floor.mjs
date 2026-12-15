@@ -23,6 +23,7 @@ export const API_CORE_FLOOR = {
   "1.28": "0.96.0",
   "1.29": "0.99.0",
   "1.30": "1.0.0",
+  "1.31": "1.2.0",
 };
 
 const parts = (value) => String(value).trim().split(".").map(Number);

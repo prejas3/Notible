@@ -3,9 +3,7 @@
 Assemble chosen notes, issues and tasks — any types, any order — into one
 uniform report with a title you set, and print it to PDF.
 
-It never changes your notes. It reads their titles and bodies and lays them
-out as a coherent document: a cover, a table of contents, one section per
-object, consistent typography. For a client or a manager, not a raw export.
+ReportIt reads notes without changing them. Document Builder saves its configuration and sample content in plugin data.
 
 ## Using it
 
@@ -47,15 +45,18 @@ The plugin reformats presentation, never substance:
   network access).
 - Bold, italic, inline `code`, fenced code blocks, blockquotes, ordered and
   unordered lists, `==highlight==` and `---` rules all render.
-- Markdown tables are not rendered (they degrade to text — no note uses them).
+- Markdown tables repeat column headers on subsequent pages. A row taller
+  than a sheet continues across as many sheets as needed.
 
 ## The document
 
 - A4, ~18 mm margins (as `.rp-doc` padding), always light (black on white)
   regardless of the app theme.
 - Serif body (Georgia), sans headings.
-- Cover: title, date, optional description — on its own page. Contents on its
-  own page. Sections then flow, a thin rule between each.
+- The cover and contents start on separate pages. Contents can span several
+  pages. **Each note on a new page** is the default. Choose **Continuous flow**
+  below the selected notes to let the next heading follow the previous note
+  on the same sheet. ReportIt remembers this choice for the current session.
 - Section header: the note's title, and its type in small grey letters.
 - No `props` — no status, dates or assignee. Title and body only.
 - `@page` margin is `0`, so Chromium prints no header or footer of its own
@@ -69,8 +70,9 @@ The plugin reformats presentation, never substance:
 | `data.read` | list objects and read their `content` |
 | `media.read` | the bytes of a pasted image referenced in a note, to embed it (new in API 1.14; gated on the user's "Let plugins read pasted images" switch) |
 | `workspace.ui` | the ReportIt screen |
+| `pluginData` | versioned documents in the workspace database |
 
-No `network`, no `data.write`. Nothing leaves the machine.
+ReportIt requests no network permission. Compatible sync plugins can transfer saved documents.
 
 ## How it works
 
@@ -96,7 +98,76 @@ media-reference collection (svg / non-uuid / remote excluded), the MIME map,
 and the report model — plus source assertions for the DOM layer and the
 print flow.
 
+For the full-size synthetic PDF check, make `playwright-core` available to
+Node and run `node plugins/notible-reportit/layout-check.mjs` with Edge installed.
+The history PDF check uses `pdftotext` from Git for Windows or PATH on other systems. Set `PDFTOTEXT` to override its location.
+Set `CHANNEL=chrome` to use Chrome. Pass a saved copy of the previous release's
+`main.js` as the first argument to compare the default model, DOM and geometry
+against that release. Without it the check compares explicit and implicit
+defaults. The fixture supplies column widths and paragraph whitespace via CSS.
+The Windows memory figure is the largest individual renderer peak working set.
+
 ## Install
 
 In Notible: **Settings -> Plugins -> Market**, then install "ReportIt".
 This repo is the source; the market pulls `plugin.json` + `notible.reportit.zip` from the latest GitHub Release.
+
+## Quick report
+
+Choose notes, tasks or issues, set a title, then choose Generate report and check the pages before printing to PDF.
+
+## Document Builder v2
+
+1. Open ReportIt → Document. Choose **Start with an example** to open Weather journal with two built-in observations. Preview it and print to PDF without creating notes. For your own document, enter a title and choose **+ Empty chapter**.
+2. Find notes by title or narrow the list by workspace, project and folder. Drag a note before a row or use + to append it. Use the arrows to reorder or indent. Moving a chapter moves its children. Each repeat prints in full and follows the original note even if you rename it.
+3. Switch Numbered off for a preface. Its children inherit that choice until you opt in. Chain diagram uses the order of child notes with kind job or zadanie. Use Description note to give a chapter its own text.
+4. Open **Templates**, choose job and create a template. Add a row, name it Observation and choose body as its source. Check the sample. Each note kind has one template per document. Without one you get the note text.
+5. Under **Profiles**, add a profile and use Add hiding rule. Hide a row, a heading with its content, or notes matching a property. A count of zero appears in orange. Full includes everything. Check the preview after switching profiles. Lines mentioning a hidden note title can also disappear.
+6. In **Cover, contents and history**, click a part to omit or restore it. Use the arrows to change the order. Contents depth limits the headings listed. Choose an ordinary history note with a Markdown table. Use four columns in this order.
+
+| Version | Date | Author | Comment |
+| --- | --- | --- | --- |
+| R1 | 2029-03-16 | Iris | First observations |
+
+The last row supplies the cover version unless you set Version override. Check the profile and click Preview document. A missing note blocks export until restored or removed from the tree.
+
+**Insert typical rows** adds properties and headings from placed notes of the selected kind. Remove unwanted rows and mark occasional ones Optional. Body includes all sections. **Copy templates from…** imports missing kinds and keeps existing templates. Click a heading in the preview outline to jump to its page, or choose **Full width** to hide the outline.
+
+Documents, templates and profiles autosave together in the workspace database. Backups and compatible sync plugins include them. On an edit conflict, save a copy to keep your changes or reload the other version. Deleting a document leaves the source notes intact.
+
+### Document notes · Experimental
+
+For a 0.2 or 0.3 document, expand Document notes and choose Import beside its name. Links become note IDs. Template rows, audience profiles and nesting carry over. References become full repeats. Resolve reported errors in the originals and retry. ReportIt lists the original configuration notes after import. You can delete unused ones yourself. Keep shared templates.
+
+## Szybki raport
+
+Wybierz notatki, zadania lub zgłoszenia, podaj tytuł i wygeneruj raport. Sprawdź strony przed wydrukiem do PDF.
+
+## Kreator dokumentów v2
+
+1. Otwórz ReportIt → Dokument. **Zacznij od przykładu** otwiera Dziennik pogody z dwiema obserwacjami. Możesz wyświetlić podgląd i wydrukować dokument do PDF bez tworzenia notatek. Aby zacząć samodzielnie, wpisz tytuł i kliknij **+ Pusty rozdział**.
+2. Szukaj po tytule lub filtruj według obszaru roboczego, projektu i folderu. Przeciągnij notatkę przed wybrany wiersz albo dodaj ją na końcu przyciskiem +. Strzałkami zmienisz kolejność i wcięcie. Rozdział przenosi się razem z zawartością. Powtórzenie drukuje się w całości. Zmiana tytułu nie zrywa połączenia.
+3. Wybierz Bez numeru dla wstępu. Pozycje podrzędne dziedziczą ten wybór, ale możesz włączyć numerację osobno. Diagram łańcucha pokazuje kolejność zadań z właściwością kind równą job lub zadanie. Notatka z opisem dodaje tekst do rozdziału.
+4. W sekcji **Szablony** wybierz job, utwórz szablon i dodaj wiersz Obserwacja ze źródłem body. Sprawdź przykład. Jeden szablon dotyczy wszystkich notatek danego rodzaju w dokumencie. Bez szablonu drukuje się tekst.
+5. W sekcji **Profile** utwórz profil. Dodaj regułę ukrywania wiersza, nagłówka z treścią albo notatki według wartości właściwości. Pomarańczowe zero oznacza brak dopasowań. Profil Pełny pokazuje wszystko. Sprawdź podgląd po zmianie profilu. Mogą zniknąć także wiersze z tytułem ukrytej notatki.
+6. W sekcji **Okładka, spis treści i historia** klikaj nazwy części, aby je ukryć lub przywrócić. Strzałki zmieniają kolejność. Głębokość spisu ogranicza liczbę poziomów. Wybierz notatkę z tabelą Markdown o czterech kolumnach w kolejności wersja, data, autor, komentarz. Okładka pobiera wersję z ostatniego wiersza, chyba że podasz własną. Sprawdź profil i podgląd. Brakującą notatkę przywróć lub usuń ze struktury przed eksportem.
+
+**Wstaw typowe wiersze** dodaje właściwości i nagłówki z notatek wybranego rodzaju umieszczonych w dokumencie. Usuń zbędne wiersze i oznacz jako opcjonalne te, które czasem są puste. Źródło body zawiera wszystkie sekcje. **Kopiuj szablony z…** dodaje brakujące rodzaje i zachowuje istniejące szablony. W podglądzie kliknij nagłówek w strukturze, aby przejść do strony, albo wybierz **Pełna szerokość**, aby ukryć strukturę.
+
+Dokument, szablony i profile zapisują się automatycznie w bazie, razem trafiają do kopii zapasowej i synchronizacji w zgodnych wersjach wtyczek. W razie konfliktu zapisz własną kopię albo wczytaj nowszą wersję. Usunięcie dokumentu pozostawia notatki bez zmian.
+
+### Notatki dokumentów · Eksperymentalne
+
+Rozwiń tę sekcję i wybierz Importuj przy dokumencie z wersji 0.2 lub 0.3. Import zachowuje poziomy, szablony i profile. Odnośniki zmieniają się w identyfikatory, odsyłacze w pełne powtórzenia. Popraw zgłoszone błędy w oryginałach i spróbuj ponownie. Po imporcie ReportIt wyświetli listę oryginalnych notatek konfiguracyjnych. Nieużywane notatki możesz usunąć samodzielnie. Zachowaj współdzielone szablony.
+
+## Release notes / Informacje o wydaniu
+
+**0.8.2** · Examples and imports leave notes unchanged. / Przykłady i import pozostawiają notatki bez zmian.
+
+**0.8.1** · Warnings appear above the document preview so pages can fill the available width. / Ostrzeżenia pojawiają się nad podglądem dokumentu, dzięki czemu strony mogą zajmować całą dostępną szerokość.
+
+**0.8.0** · Preview outline, template reuse, clearer profile warnings and support for structured tables. / Struktura w podglądzie, kopiowanie szablonów, czytelniejsze ostrzeżenia profili i obsługa tabel zapisanych jako węzły.
+
+**0.7.0** · Document Builder v2 adds guided setup, a weather example and one-time import. Requires API 1.31. Back up the workspace before migration.
+
+**0.7.0** · Kreator dokumentów v2 zawiera instrukcję, przykład pogodowy i jednorazowy import. Wymaga API 1.31. Przed migracją wykonaj kopię zapasową.

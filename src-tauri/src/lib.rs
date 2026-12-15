@@ -5,6 +5,7 @@ mod files;
 mod locales;
 mod notifications;
 mod plugin_oauth;
+mod plugin_data;
 mod plugin_store;
 mod plugins;
 mod cloud_auth;
@@ -140,6 +141,7 @@ struct SyncSnapshot {
     relations: Vec<SyncRelation>,
     tombstones: Vec<SyncTombstone>,
     relation_tombstones: Vec<SyncRelationTombstone>,
+    plugin_data: Vec<plugin_data::Record>,
     outbox: Vec<SyncOutboxEntry>,
     conflicts: Vec<sync_conflicts::Descriptor>,
 }
@@ -154,6 +156,8 @@ struct SyncApplyRequest {
     relations: Vec<SyncRelation>,
     tombstones: Vec<SyncTombstone>,
     relation_tombstones: Vec<SyncRelationTombstone>,
+    #[serde(default)]
+    plugin_data: serde_json::Value,
     #[serde(default)]
     acknowledged_operations: Vec<String>,
     /// SYNC-NO-LOSS (Hive #14, F2): object id -> the local `updated_at` the
@@ -176,6 +180,7 @@ struct SyncApplyResult {
     acknowledged_operations: usize,
     cursor: i64,
     stale_objects: Vec<String>,
+    plugin_data_rejected: Vec<plugin_data::Rejection>,
 }
 
 /// The installed app's MCP server paths (MCP-CLIENT-SETUP, NO-189: shared
@@ -422,7 +427,7 @@ fn upsert_plugin_registry(
 /// fails the build if the two drift. Until 0.46.0 this side said "0.1" long
 /// after the TypeScript side had moved on, so every scaffolded plugin and the
 /// developer pack's own header advertised a version that no longer existed.
-const PLUGIN_API_VERSION: &str = "1.30";
+const PLUGIN_API_VERSION: &str = "1.31";
 
 /// The developer pack, compiled into the binary so it always matches the
 /// build the user is running. Documentation that ships separately from the
@@ -2488,6 +2493,7 @@ fn sync_export(state: tauri::State<AppState>) -> Result<SyncSnapshot, String> {
         relations: db::list_sync_relations(&conn).map_err(err_to_string)?,
         tombstones: db::list_sync_tombstones(&conn).map_err(err_to_string)?,
         relation_tombstones: db::list_sync_relation_tombstones(&conn).map_err(err_to_string)?,
+        plugin_data: plugin_data::export(&conn).map_err(err_to_string)?,
         outbox: db::list_sync_outbox(&conn, 500).map_err(err_to_string)?,
         conflicts: sync_conflicts::descriptors(&conn).map_err(err_to_string)?,
     })
@@ -2578,6 +2584,7 @@ fn apply_sync_request(conn: &rusqlite::Connection, request: &SyncApplyRequest) -
         // a conflict copy), so it is written through the `in` relation, and
         // the peer's own `in` relations for them are superseded.
         let mut placed = std::collections::HashSet::new();
+        let plugin_data_rejected = plugin_data::apply_batch(conn, &request.plugin_data);
         let acknowledged_operations = db::acknowledge_sync_outbox(&conn, &request.acknowledged_operations)
             .map_err(err_to_string)?;
         // MCP-CLEANUP (Hive #22): a peer's purge of a note inside an AI-cleanup
@@ -2650,7 +2657,7 @@ fn apply_sync_request(conn: &rusqlite::Connection, request: &SyncApplyRequest) -
         }
         db::enforce_history_budget(&conn, db::HISTORY_BUDGET).map_err(err_to_string)?;
         let stale_objects = stale.into_iter().map(String::from).collect();
-        Ok(SyncApplyResult { applied_objects, added_relations, deleted_relations, deleted_objects, acknowledged_operations, cursor: request.cursor, stale_objects })
+        Ok(SyncApplyResult { applied_objects, added_relations, deleted_relations, deleted_objects, acknowledged_operations, cursor: request.cursor, stale_objects, plugin_data_rejected })
     }
 }
 
@@ -3698,6 +3705,7 @@ pub fn run() {
             pick_media_image,
             plugin_media_import_url,
             download_note_image,
+            plugin_data::plugin_data_request,
             plugin_media_read,
             sync_media_missing,
             sync_media_read,
@@ -3917,6 +3925,48 @@ mod sync_apply_tests {
             request[key] = value.clone();
         }
         apply_sync_request(conn, &serde_json::from_value(request).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn plugin_data_rejections_do_not_block_peer_notes() {
+        let conn = db::open_in_memory().unwrap();
+        let id = "30000000-0000-4000-8000-000000000003";
+        apply(&conn, json!({"objects":[obj(id,10,None)]}));
+        for i in 0..19 {
+            plugin_data::run(&conn, "example.probe", "set", &format!("local:{i}"),
+                Some(json!("x".repeat(262000))), Some(0)).unwrap();
+        }
+        let record = |key: &str, value: String| json!({
+            "plugin_id":"example.probe","key":key,"value_json":value,"updated_at":100
+        });
+        let mut note = obj(id,60010,None);
+        note["title"] = json!("New title");
+        let result = apply(&conn, json!({"objects":[note],"plugin_data":[
+            record("peer:0",json!("a".repeat(150000)).to_string()),
+            record("peer:1",json!("b".repeat(150000)).to_string()),
+            record("BAD","1".into()), record("bad","{".into()),
+            record("big",json!("c".repeat(262144)).to_string()),
+            {"plugin_id":"example.probe","key":"peer:0","updated_at":101},
+            {"updated_at":"oops"}, record("small","42".into())
+        ]}));
+        assert_eq!(db::get_object(&conn,id).unwrap().unwrap().title,"New title");
+        assert_eq!(result.applied_objects,1);
+        let wire = serde_json::to_value(result).unwrap();
+        let rejected = wire["pluginDataRejected"].as_array().unwrap();
+        assert_eq!(rejected.len(),6);
+        assert!(rejected.iter().any(|r| r["key"]=="peer:1" && r["reason"]=="quota"));
+        assert!(rejected.iter().any(|r| r["key"]=="big" && r["reason"]=="value_limit"));
+        let get = |key| plugin_data::run(&conn,"example.probe","get",key,None,None).unwrap();
+        assert_eq!(get("small")["value"],42);
+        assert!(get("peer:0")["value"].is_string());
+        assert!(get("peer:1").is_null());
+        let again = apply(&conn,json!({"plugin_data":[
+            record("peer:1",json!("b".repeat(150000)).to_string()),
+            {"plugin_id":"example.probe","key":"peer:0","value_json":null,"updated_at":102}
+        ]}));
+        assert!(again.plugin_data_rejected.is_empty());
+        assert!(get("peer:0").is_null());
+        assert!(get("peer:1")["value"].is_string());
     }
 
     fn parent(conn: &rusqlite::Connection, id: &str) -> Option<String> {
