@@ -2,15 +2,15 @@
 
 Use HTTPS and send `X-Notible-Protocol: 1` and `User-Agent: Notible/<version>`. The major version is in the path. An omitted protocol header defaults to 1. An incompatible header returns 426 with an upgrade instruction. Metadata is UTF-8 JSON. Blobs are binary. Responses are marked no-store. All timestamps are Unix milliseconds.
 
-After onboarding the following routes are available. Paths beginning with `/v1/vaults/{vault}` are abbreviated below as `V`. Use the exact vault ID in the authenticated device record. Every device request needs `Authorization: Bearer <token>`. Wrong vault paths return 404.
+Health and info are available during setup. The remaining routes require onboarding. See [accounts](accounts.md) for management endpoints. Paths beginning with `/v1/vaults/{vault}` are abbreviated below as `V`. Use the exact vault ID in the authenticated device record. Every device request needs `Authorization: Bearer <token>`. Wrong vault paths return 404.
 
 | Method | Path | Authorization and result |
 |---|---|---|
 | GET | /health | Public. 200 with `{"ready":true}` if a SQLite write succeeds and the disk floor is met, otherwise 503 |
 | GET | /v1/info | Public. name, version, protocol with min and max, SHA-256 fingerprint or null, onboarded |
-| POST | /v1/pair | `{"code":"…"}`, delegated to the pairing adapter, ten attempts per socket IP per minute |
+| POST | /v1/pair | `{"code":"…"}`, optional name, one-time code, ten attempts per IP per ten minutes |
 | GET | /v1/devices/me | Device. `{"id":"A","vault":"demo"}` |
-| POST | /v1/devices/me/rotate | Device. Delegated to the rotation adapter |
+| POST | /v1/devices/me/rotate | Device. Returns a replacement token with five minutes of overlap |
 | GET | V/blobs | Paged metadata for live names |
 | GET | V/blobs/{name} | Download a current encrypted object |
 | PUT | V/blobs/{name} | Conditional create or replace |
@@ -49,18 +49,16 @@ POST `{"name":"sync","ttl":30}` to obtain 201 with `{id,expires}`. TTL is 1–60
 
 ### Example
 
-With the disposable adapter in [installation](install.md), supply a file already encrypted on the client. Never pass a source note to this command.
+With a paired device, set BASE to the verified HTTPS vault URL ending in `/v1/vaults/VAULT_ID`, DEVICE to the returned device ID, and TOKEN to its bearer credential. Use an already encrypted file. The example assumes a trusted certificate.
 
 ```sh
-base=http://127.0.0.1:7443/v1/vaults/demo
-auth="Authorization: Bearer $LOCAL_TOKEN"
-curl -f -H "$auth" -H 'If-None-Match: *' -H 'Idempotency-Key: demo-1' \
-  -T encrypted.bin "$base/blobs/device-A.json"
-curl -f -H "$auth" "$base/changes?since=0"
-curl -f -H "$auth" "$base/blobs/device-A.json" -o received.bin
+auth="Authorization: Bearer $TOKEN"
+curl -f -H "$auth" -H 'If-None-Match: *' -T encrypted.bin "$BASE/blobs/device-$DEVICE.json"
+curl -f -H "$auth" "$BASE/changes?since=0"
+curl -f -H "$auth" "$BASE/blobs/device-$DEVICE.json" -o received.bin
 cmp encrypted.bin received.bin
 ```
 
 ### Errors
 
-Most failures return `{"error":"…"}`. Invalid requests use 400, invalid tokens 401, denied operations 403, missing resources 404, unsupported blob methods 405, lease or retry conflicts 409, expired feed 410, missing length 411, precondition failure 412, oversized upload 413, unsatisfiable range 416, digest mismatch 422, version mismatch 426, missing precondition 428, rate or poll limit 429, adapter feature unavailable 501, unavailable service 503 and quota or free-space refusal 507. On an interrupted response retry with the original idempotency key. Back off after 429 or transient server errors. Do not retry a rejected write unconditionally.
+Most failures return `{"error":"…"}`. Invalid requests use 400, invalid tokens 401, denied operations 403, missing resources 404, unsupported blob methods 405, lease or retry conflicts 409, expired feed 410, missing length 411, precondition failure 412, oversized upload 413, unsatisfiable range 416, digest mismatch 422, version mismatch 426, missing precondition 428, rate or poll limit 429, unavailable service 503 and quota or free-space refusal 507. On an interrupted response retry with the original idempotency key. Back off after 429 or transient server errors. Do not retry a rejected write unconditionally.

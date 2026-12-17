@@ -9,10 +9,15 @@ import { Store, authorize, validName, type Device } from "./store.ts";
 import { location, readRange, stage } from "./files.ts";
 import { listen, material } from "./tls.ts";
 
+import { Accounts } from "./accounts.ts";
+import { addresses, local } from "./network.ts";
+import { adminHandler } from "./admin.ts";
+import { passwordSource, random } from "./password.ts";
+
 export type Auth = {
   onboarded: () => boolean;
   authenticate: (token: string) => Device | undefined;
-  pair?: (code: string) => Promise<unknown>;
+  pair?: (code: string, name?: string, ip?: string) => Promise<unknown>;
   rotate?: (device: Device) => Promise<unknown>;
 };
 function integer(
@@ -73,14 +78,51 @@ function principal(auth: Auth, req: http.IncomingMessage) {
   return d;
 }
 
-export async function start(c: Settings, auth: Auth) {
+export async function start(
+  c: Settings,
+  adapter?: Auth,
+  env: NodeJS.ProcessEnv = process.env,
+) {
   validate(c);
-  requireThat(
-    typeof auth.authenticate === "function" && auth.onboarded() === true,
-    503,
-    "Onboarding required",
-  );
+  const address = addresses(c);
+  if (adapter)
+    requireThat(
+      typeof adapter.authenticate === "function" &&
+        adapter.onboarded() === true,
+      503,
+      "Onboarding required",
+    );
   const store = new Store(c);
+  const accounts = adapter ? undefined : new Accounts(store);
+  const auth: Auth = adapter ?? accounts!;
+  if (accounts) {
+    try {
+      await accounts.passwords.tune();
+      if (!accounts.onboarded()) {
+        const password = passwordSource(env);
+        if (password !== undefined)
+          await accounts.create(
+            env.NOTIBLE_ADMIN_USERNAME ?? "owner",
+            password,
+            "bootstrap",
+            true,
+          );
+        else {
+          requireThat(
+            local(c.host) || c.behindProxy,
+            503,
+            "Onboarding required on a LAN interface",
+          );
+          accounts.setupCode = random();
+        }
+      }
+      accounts.settings();
+      accounts.prune();
+    } catch (e) {
+      store.close();
+      throw e;
+    }
+  }
   const pending = new Map<string, Set<() => void>>();
   const counts = new Map<string, number>();
   const rates = new Map<string, { until: number; count: number }>();
@@ -136,7 +178,7 @@ export async function start(c: Settings, auth: Auth) {
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(data));
     };
-    requireThat(!stopping && auth.onboarded() === true, 503, "Unavailable");
+    requireThat(!stopping, 503, "Unavailable");
     const [path, query] = (req.url ?? "").split("?");
     const params = new URLSearchParams(query);
     if (method === "GET" && path === "/health") {
@@ -148,6 +190,7 @@ export async function start(c: Settings, auth: Auth) {
       }
       return send({ ready }, ready ? 200 : 503);
     }
+    const ip = address(req);
     const protocol = req.headers["x-notible-protocol"];
     if (protocol !== undefined && protocol !== "1")
       throw new Problem(
@@ -160,17 +203,31 @@ export async function start(c: Settings, auth: Auth) {
         version: "0.1.0",
         protocol: { min: 1, max: 1 },
         fingerprint,
-        onboarded: true,
+        onboarded: auth.onboarded(),
       });
+    requireThat(auth.onboarded() === true, 503, "Onboarding required");
     if (path === "/v1/pair" && method === "POST") {
-      limit("pair/" + req.socket.remoteAddress, 10);
+      if (accounts) accounts.throttle("pair", ip);
+      else limit("pair/" + ip, 10);
       requireThat(auth.pair, 501, "Pairing unavailable");
-      const { code } = await json(req);
+      const input = await json(req);
+      const { code, name } = input;
+      requireThat(
+        Object.keys(input).every((k) => k === "code" || k === "name"),
+        400,
+        "Only code and name are accepted",
+      );
       requireThat(typeof code === "string", 400, "Missing code");
-      return send(await auth.pair(code));
+      return send(await auth.pair(code, name, ip));
     }
     const device = principal(auth, req);
     const { vault, id } = device;
+    if (device.readOnly)
+      requireThat(
+        method === "GET" && path.startsWith("/v1/vaults/" + vault + "/"),
+        403,
+        "Read-only vault access",
+      );
     const check = () => {
       const fresh = principal(auth, req);
       requireThat(
@@ -374,22 +431,50 @@ export async function start(c: Settings, auth: Auth) {
     throw e;
   }
   let server: http.Server | https.Server;
+  let admin: http.Server | https.Server | undefined;
   try {
     server = pair
       ? https.createServer({ ...pair, minVersion: "TLSv1.2" }, handler)
       : http.createServer(handler);
     if (pair) fingerprint = new X509Certificate(pair.cert).fingerprint256;
+    if (accounts) {
+      const handle = adminHandler(accounts, address, json);
+      const dispatch = (
+        req: http.IncomingMessage,
+        res: http.ServerResponse,
+      ) => {
+        if (stopping) {
+          res.writeHead(503).end();
+          return;
+        }
+        active++;
+        void handle(req, res).finally(() => {
+          active--;
+        });
+      };
+      admin = pair
+        ? https.createServer({ ...pair, minVersion: "TLSv1.2" }, dispatch)
+        : http.createServer(dispatch);
+      await listen(admin, c.adminHost, c.adminPort);
+    }
     await listen(server, c.host, c.port);
   } catch (e) {
+    admin?.close();
+    admin?.closeAllConnections();
     store.close();
     throw e;
   }
+  if (accounts?.setupCode)
+    console.log(
+      JSON.stringify({ event: "setup_code", code: accounts.setupCode }),
+    );
   const addr = server.address() as import("node:net").AddressInfo;
   log("listening", { port: addr.port, fingerprint });
   let renewal: Promise<void> | undefined;
   const maintenance = setInterval(() => {
     try {
       store.prune();
+      accounts?.prune();
     } catch {
       log("prune_failed", {}, true);
     }
@@ -400,6 +485,7 @@ export async function start(c: Settings, auth: Auth) {
         .then((next) => {
           if (server instanceof https.Server) {
             server.setSecureContext(next);
+            if (admin instanceof https.Server) admin.setSecureContext(next);
             fingerprint = new X509Certificate(next.cert).fingerprint256;
           }
         })
@@ -411,13 +497,23 @@ export async function start(c: Settings, auth: Auth) {
   return {
     store,
     port: addr.port,
+    adminPort: admin
+      ? (admin.address() as import("node:net").AddressInfo).port
+      : undefined,
     fingerprint,
     async stop() {
       stopping = true;
       clearInterval(maintenance);
       for (const vault of pending.keys()) wake(vault);
-      const timer = setTimeout(() => server.closeAllConnections(), 10000);
-      await new Promise<void>((ok) => server.close(() => ok()));
+      const timer = setTimeout(() => {
+        server.closeAllConnections();
+        admin?.closeAllConnections();
+      }, 10000);
+      await Promise.all(
+        [server, admin].map(
+          (s) => new Promise<void>((ok) => (s ? s.close(() => ok()) : ok())),
+        ),
+      );
       clearTimeout(timer);
       while (active) await new Promise((r) => setTimeout(r, 10));
       await renewal;

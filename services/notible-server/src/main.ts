@@ -1,14 +1,8 @@
 import { config } from "./config.ts";
-import { start, type Auth } from "./server.ts";
-import { pathToFileURL } from "node:url";
-import { resolve } from "node:path";
+import { start } from "./server.ts";
 
-// NO-380 provides this trusted local module. No default credentials or URL imports.
 try {
-  const file = process.env.NOTIBLE_AUTH_MODULE;
-  if (!file) throw Error("Onboarding required: set NOTIBLE_AUTH_MODULE");
-  const auth: Auth = (await import(pathToFileURL(resolve(file)).href)).default;
-  const server = await start(config(), auth);
+  const server = await start(config());
   let stopping = false;
   function stop() {
     if (!stopping) {
@@ -34,7 +28,14 @@ try {
         error.message.startsWith("Onboarding required")
           ? "Onboarding required"
           : "Check configuration, storage and TLS",
-      detail: code ?? (error instanceof Error ? error.message : undefined),
+      detail:
+        code ??
+        (error instanceof Error &&
+        /^(HTTP requires loopback behind a TLS proxy|Onboarding required on a LAN interface|Invalid listener|Storage mode or key mismatch)$/.test(
+          error.message,
+        )
+          ? error.message
+          : undefined),
     }),
   );
   process.exitCode = 1;

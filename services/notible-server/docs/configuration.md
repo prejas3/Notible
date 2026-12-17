@@ -6,7 +6,7 @@ The process reads defaults, then the flat TOML file `config.toml` in the data di
 
 Use the environment name in lowercase for a secret filename. For example, `/run/secrets/notible_port` containing `8443` overrides `NOTIBLE_PORT` and the TOML setting `port`. Secret file values are trimmed. A setting ending in File holds a **path**. To supply key material from a Docker secret mount the key as `/run/secrets/storage_key` and set `NOTIBLE_AT_REST_KEY_FILE=/run/secrets/storage_key`. The configuration object exposes `locked`, a map from overridden setting to `environment` or `secret`. The future settings panel must disable edits for these entries. It should never show secret contents.
 
-Two process-only paths are resolved before settings. `NOTIBLE_DATA` defaults to `/data`. `NOTIBLE_AUTH_MODULE` has no default and must identify an onboarded authentication adapter. Relative paths resolve against the service working directory.
+`NOTIBLE_DATA` defaults to `/data`. Relative paths resolve against the service working directory. Bootstrap-only variables are `NOTIBLE_ADMIN_USERNAME` (owner by default), `NOTIBLE_ADMIN_PASSWORD` and `NOTIBLE_ADMIN_PASSWORD_FILE` (takes precedence). See [accounts](accounts.md).
 
 ## Settings
 
@@ -15,6 +15,10 @@ Two process-only paths are resolved before settings. `NOTIBLE_DATA` defaults to 
 | name | NOTIBLE_NAME | Notible | Public name in info |
 | host | NOTIBLE_HOST | 127.0.0.1 | Literal IPv4 or IPv6 bind address |
 | port | NOTIBLE_PORT | 7443 | Sync port, 0 selects a free port |
+| adminHost | NOTIBLE_ADMIN_HOST | 127.0.0.1 | Management bind address, LAN or loopback only |
+| adminPort | NOTIBLE_ADMIN_PORT | 7444 | Management port, 0 selects a free port |
+| behindProxy | NOTIBLE_BEHIND_PROXY | false | Enable proxy checks on both ports. Accepts true or 1 |
+| trustedProxies | NOTIBLE_TRUSTED_PROXIES | empty | Comma-separated literal IP addresses or CIDRs of proxy hops |
 | tls | NOTIBLE_TLS | self-signed | self-signed, own, acme or off |
 | domain | NOTIBLE_DOMAIN | localhost | Certificate name or IP, DNS name required for ACME |
 | certFile | NOTIBLE_CERT_FILE | empty | PEM certificate followed by intermediates for own mode |
@@ -51,7 +55,9 @@ tls = "self-signed"
 
 Self-signed material is generated under `tls/` and reused across restarts. It is valid for 20 years, because devices pin its fingerprint and an expiry would only break pairing. It changes when `domain` changes or the `tls/` directory is lost. Compare the SHA-256 fingerprint with the one from the server console over a trusted channel. Re-pair after a certificate change. For an existing certificate set `tls = "own"`, `certFile` and `keyFile`. Restart to pick up replacements.
 
-Behind a reverse proxy on the same host, use `tls = "off"`, `host = "127.0.0.1"` or `"::1"`. The proxy must terminate HTTPS. Forward Authorization, Range, conditional headers and Content-Length unchanged. Set its upload limit at least as high as maxBytes and its read timeout above 30 seconds. Forwarded IP headers are ignored. Pairing requests share the proxy's source-IP budget. There is no CORS, cookie, admin or discovery listener.
+Behind a reverse proxy on the same host, use `tls = "off"`, `host = "127.0.0.1"` or `"::1"`. The proxy must terminate HTTPS. Forward Authorization, Range, conditional headers and Content-Length unchanged. Set its upload limit at least as high as maxBytes and its read timeout above 30 seconds. Forwarded IP headers are ignored by default.
+
+To preserve separate client rate limits set `NOTIBLE_BEHIND_PROXY=1` and `NOTIBLE_TRUSTED_PROXIES=127.0.0.1,::1` or use the exact addresses of your own proxies. Configure each proxy to replace untrusted headers at the edge, append each subsequent hop, preserve Host, and send `X-Forwarded-Proto: https` plus `X-Forwarded-For`. The server requires a trusted immediate peer and walks the address chain from the right until it reaches an untrusted client. Only health bypasses this check. Management also requires a LAN client address. Never include ordinary clients in the trust list. Do not expose the upstream ports directly. Non-loopback HTTP or a wildcard bind during setup requires this explicit proxy configuration. Use a private network between proxy and service.
 
 ## ACME
 

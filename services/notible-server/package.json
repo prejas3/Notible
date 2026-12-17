@@ -12,10 +12,13 @@
     "check": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "load": "node test/load.ts",
-    "demo": "node test/client.ts"
+    "demo": "node test/client.ts",
+    "cli": "node src/cli.ts"
   },
   "dependencies": {
     "acme-client": "5.4.0",
+    "ipaddr.js": "2.5.0",
+    "otpauth": "9.6.0",
     "selfsigned": "5.5.0",
     "smol-toml": "1.9.1"
   },
@@ -23,5 +26,8 @@
     "@types/node": "24.19.5",
     "prettier": "3.10.3",
     "typescript": "5.9.3"
+  },
+  "bin": {
+    "notible-server": "src/cli.ts"
   }
 }

@@ -6,7 +6,7 @@ The device encrypts and authenticates a workspace snapshot or media **before upl
 
 The server sees vault and device IDs, object names, sizes, SHA-256 digests, revision history, usage timing, network peers and bearer tokens in transit at the TLS endpoint. Deduplication reveals identical payloads within one installation. Do not put titles, user filenames or secret material in IDs, lease names, idempotency keys or server names. The normal request logger records time, event, method and status. It omits paths, headers, IP addresses, bodies and credentials. Check proxy logging separately.
 
-The authentication adapter is trusted. A stolen token can read the entire vault's ciphertext, replace or delete its own snapshot and create new media. It cannot mutate another device's snapshot or replace existing media. A stolen device with the workspace key is a different threat. Revoking a token cannot retract copies already downloaded. Rate limits are in-process and reset on restart. A reverse proxy should limit concurrent connections, body times and unauthenticated traffic. Never expose a development adapter.
+A stolen token can read the entire vault's ciphertext, replace or delete its own snapshot and create new media. It cannot mutate another device's snapshot or replace existing media. A stolen device with the workspace key is a different threat. Revoking a token cannot retract copies already downloaded. Device budgets reset on restart. Login, pairing and lockout state persist in SQLite. A reverse proxy should limit concurrent connections, body times and unauthenticated traffic. See [accounts](accounts.md) for session and token policies.
 
 ## Durable writes
 
@@ -33,23 +33,6 @@ The volume records the mode and a key check value. A mismatch prevents startup. 
 
 Replaced and deleted snapshots remain available for the configured number of days **from replacement or deletion**, subject to the per-name revision cap. The default is 30 days and 50 previous versions. Feed retention is time-based. Pruning runs on startup and hourly. Physical cleanup can lag logical retirement. Shared files survive until the last reference disappears.
 
-Rollback is a trusted storage operation. There is deliberately no device HTTP endpoint for browsing or restoring history. Stop the service and use the same configuration and OS account. After independently verifying the vault, snapshot name and desired revision, an operator can use a local script like this from the package root.
+Use `notible-server history VAULT NAME` to select a retained revision, then `notible-server restore VAULT NAME REVISION` with access to the data directory. Historical reads and restores are not device operations. Both commands work with a running instance.
 
-```js
-import { config } from "./src/config.ts"
-import { Store } from "./src/store.ts"
-const store = new Store(config())
-try {
-  const vault = "demo", name = "device-A.json"
-  console.table(store.all(
-    "SELECT revision,mtime,retired,size FROM history WHERE vault=? AND name=? ORDER BY seq DESC",
-    vault, name
-  ))
-  // Only after selecting and verifying a revision, run the following call.
-  // console.log(store.restore(vault, name, "chosen-revision-uuid"))
-} finally {
-  store.close()
-}
-```
-
-The restore creates a fresh revision and change event pointing to the selected ciphertext. Devices decrypt it normally after reconnecting. Coordinate the original writer to prevent an immediate replacement. Rapid repeated writes can exhaust the history cap. Retention does not protect against loss of the data directory. Backups and an authenticated administrative UI are separate components.
+The restore creates a fresh revision and change event pointing to the selected ciphertext. Devices decrypt it normally after reconnecting. Coordinate the original writer to prevent an immediate replacement. Rapid repeated writes can exhaust the history cap. Retention does not protect against loss of the data directory. The CLI supports manual backups. Scheduling and the full administration panel are separate components.

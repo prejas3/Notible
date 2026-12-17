@@ -7,6 +7,10 @@ export const defaults = {
   name: "Notible",
   host: "127.0.0.1",
   port: 7443,
+  adminHost: "127.0.0.1",
+  adminPort: 7444,
+  behindProxy: false,
+  trustedProxies: "",
   tls: "self-signed",
   domain: "localhost",
   certFile: "",
@@ -59,6 +63,10 @@ export function config(
           parsed = /^\d+$/.test(value) ? Number(value) : NaN;
           break;
         case "boolean":
+          if (name === "behindProxy" && value === "1") {
+            parsed = true;
+            break;
+          }
           if (!["true", "false"].includes(value))
             throw Error("Invalid " + variable);
           parsed = value === "true";
@@ -83,7 +91,11 @@ export function validate(c: Settings) {
     throw Error("Invalid listener");
   if (!["off", "own", "acme", "self-signed"].includes(c.tls))
     throw Error("Invalid TLS mode");
-  if (c.tls === "off" && !["127.0.0.1", "::1"].includes(c.host))
+  if (
+    c.tls === "off" &&
+    !c.behindProxy &&
+    !["127.0.0.1", "::1"].includes(c.host)
+  )
     throw Error("HTTP requires loopback behind a TLS proxy");
   if (c.tls === "own" && (!c.keyFile || !c.certFile))
     throw Error("Certificate and key required");

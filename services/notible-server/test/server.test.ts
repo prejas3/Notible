@@ -399,11 +399,6 @@ test("self-signed pin outlives the install and startup failures say why", async 
   );
   // A setting error is named in `detail`; no value or path is logged.
   const { spawnSync } = await import("node:child_process");
-  const adapter = join(data, "auth.mjs");
-  writeFileSync(
-    adapter,
-    "export default { onboarded: () => true, authenticate: () => undefined };\n",
-  );
   const run = spawnSync(
     process.execPath,
     [join(import.meta.dirname, "../src/main.ts")],
@@ -411,7 +406,6 @@ test("self-signed pin outlives the install and startup failures say why", async 
       env: {
         ...process.env,
         NOTIBLE_DATA: data,
-        NOTIBLE_AUTH_MODULE: adapter,
         NOTIBLE_TLS: "off",
         NOTIBLE_HOST: "0.0.0.0",
       },

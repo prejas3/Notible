@@ -2,7 +2,7 @@
 
 A standalone Node.js and TypeScript service for synchronizing **client-encrypted** Notible workspaces. Devices send encrypted snapshots and media over HTTPS. The server indexes opaque bytes, enforces one writer per snapshot, and tells other devices what changed. A rollback copies an older reference without using the workspace key.
 
-This package implements protocol v1. It is the storage and transport component. Account setup, pairing policy and token storage belong to the separate authentication component. **Without completed onboarding and a trusted authentication adapter the normal entry point refuses to listen.** There is no default login, admin panel or backup service here.
+This package implements protocol v1 and built-in accounts. The default HTTPS listeners use loopback ports 7443 for sync and 7444 for management. Before setup only health and server information are public on the sync port. See [accounts, pairing and recovery](docs/accounts.md) for credential handling and the local CLI.
 
 ## Try it locally
 
@@ -18,7 +18,7 @@ npm run load
 
 The demo creates a temporary profile, starts an HTTPS listener on an automatically selected loopback port and pins its certificate. A fictional device encrypts a document locally, uploads and downloads it, checks the decrypted result and inspects the data directory for plaintext and key leakage. The load test uploads 3,000 unique 1 KiB objects with ten concurrent writers, walks the paged listing and drains the feed. Both stop their listener and remove their own temporary directory. They need no account, public port or remote test service.
 
-Run `npm start` with an authentication adapter for a persistent instance. See [installation](docs/install.md) for a local exercise and the adapter contract. Node runs the TypeScript directly. The package has its own lockfile and MIT license and can be copied without the monorepo or its dependencies.
+Follow [installation](docs/install.md) to start and provision a persistent instance. Node runs the TypeScript directly. The package has its own lockfile and MIT license and can be copied without the monorepo or its dependencies.
 
 ## Operator and client guides
 

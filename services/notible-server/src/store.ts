@@ -14,7 +14,12 @@ import {
 import { location, type FileRef } from "./files.ts";
 import { requireThat, type Settings, volumeKey } from "./config.ts";
 
-export type Device = { vault: string; id: string };
+export type Device = {
+  vault: string;
+  id: string;
+  readOnly?: boolean;
+  credential?: string;
+};
 export type Change = {
   seq: number;
   name: string;
@@ -49,6 +54,21 @@ CREATE TABLE retries(vault TEXT,device TEXT,key TEXT,signature TEXT,result TEXT,
 CREATE INDEX retry_time ON retries(expires);
 CREATE TABLE leases(vault TEXT,name TEXT,device TEXT,id TEXT UNIQUE,expires INTEGER,PRIMARY KEY(vault,name));
 `,
+  `
+CREATE TABLE accounts(id TEXT PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE, owner INTEGER NOT NULL, password TEXT NOT NULL, disabled INTEGER DEFAULT 0, quota INTEGER DEFAULT 0, totp TEXT, lastStep INTEGER DEFAULT -1, failures INTEGER DEFAULT 0, locked INTEGER DEFAULT 0);
+CREATE UNIQUE INDEX one_owner ON accounts(owner) WHERE owner=1;
+CREATE TABLE ownership(vault TEXT PRIMARY KEY, user TEXT REFERENCES accounts);
+CREATE TABLE recovery(hash TEXT PRIMARY KEY,user TEXT REFERENCES accounts);
+CREATE TABLE sessions(hash TEXT PRIMARY KEY,user TEXT REFERENCES accounts,created INTEGER,seen INTEGER,recovered INTEGER DEFAULT 0);
+CREATE TABLE pairing(hash TEXT PRIMARY KEY,user TEXT REFERENCES accounts,vault TEXT,expires INTEGER);
+CREATE TABLE devices(id TEXT PRIMARY KEY,user TEXT REFERENCES accounts,vault TEXT,name TEXT,paired INTEGER,seen INTEGER,ip TEXT,revoked INTEGER);
+CREATE TABLE credentials(hash TEXT PRIMARY KEY,id TEXT UNIQUE,device TEXT REFERENCES devices,scope TEXT,expires INTEGER,grace INTEGER,revoked INTEGER);
+CREATE INDEX credential_device ON credentials(device);
+CREATE TABLE throttles(bucket TEXT PRIMARY KEY, attempts INTEGER,until INTEGER,level INTEGER);
+CREATE TABLE audit(seq INTEGER PRIMARY KEY,at INTEGER,actor TEXT,event TEXT,detail TEXT);
+CREATE INDEX audit_time ON audit(at);
+CREATE TABLE applied(name TEXT PRIMARY KEY,value TEXT);
+`,
 ];
 
 export function validName(name: string) {
@@ -79,18 +99,18 @@ export class Store {
   lock: DatabaseSync;
   key?: Buffer;
   now = Date.now;
-  constructor(c: Settings) {
+  constructor(c: Settings, management = false) {
     this.c = c;
     this.key = volumeKey(c);
     this.root = join(c.data, "blobs");
     mkdirSync(this.root, { recursive: true, mode: 0o700 });
     this.lock = new DatabaseSync(join(c.data, "writer.lock"));
     try {
-      this.lock.exec("BEGIN EXCLUSIVE");
+      if (!management) this.lock.exec("BEGIN EXCLUSIVE");
       this.db = new DatabaseSync(join(c.data, "notible-server.db"));
       try {
         this.db.exec(
-          "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON",
+          "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON",
         );
         const version = Number(this.one("PRAGMA user_version").user_version);
         if (version > migrations.length) throw Error("Newer schema");
@@ -110,8 +130,10 @@ export class Store {
           marker
         )
           throw Error("Storage mode or key mismatch");
-        this.sweep();
-        this.prune();
+        if (!management) {
+          this.sweep();
+          this.prune();
+        }
       } catch (e) {
         this.db.close();
         throw e;
@@ -298,27 +320,40 @@ export class Store {
 
   // Trusted, in-process rollback only. Never expose historical revisions to a device.
   restore(vault: string, name: string, revision: string) {
-    const row = this.one(
-      "SELECT hash,size FROM history WHERE vault=? AND name=? AND revision=? AND retired>?",
-      vault,
-      name,
-      revision,
-      this.now() - this.c.days * day,
-    );
-    requireThat(row, 404, "Expired revision");
     return this.commit(
       { device: { vault, id: "" }, name, key: "", match: "", signature: "" },
-      row,
-      true,
+      undefined,
+      revision,
     );
   }
-  commit(w: Write, file?: FileRef & { temp: string }, admin = false): Change {
+  commit(
+    w: Write,
+    file?: FileRef & { temp: string },
+    restoreRevision?: string,
+  ): Change {
     return this.transaction(() => {
       const {
         device: { vault, id },
         name,
       } = w;
-      if (!admin) authorize(w, !file);
+      const admin = restoreRevision !== undefined;
+      if (admin) {
+        file = this.one(
+          "SELECT h.hash,h.size,f.salt FROM history h JOIN files f USING(hash) WHERE h.vault=? AND h.name=? AND h.revision=? AND h.retired>?",
+          vault,
+          name,
+          restoreRevision,
+          this.now() - this.c.days * day,
+        );
+        requireThat(file, 404, "Expired revision");
+        this.run(
+          "INSERT INTO audit(at,actor,event,detail) VALUES(?,?,?,?)",
+          this.now(),
+          "cli",
+          "revision.restored",
+          JSON.stringify({ vault, revision: restoreRevision }),
+        );
+      } else authorize(w, !file);
       const replay = this.replay(w);
       if (replay) return replay;
       const old = this.head(vault, name);
@@ -348,6 +383,21 @@ export class Store {
         revision = randomUUID(),
         mtime = this.now(),
         deleted = file ? 0 : 1;
+      const account = this.one(
+        "SELECT a.id,a.quota FROM accounts a JOIN ownership o ON a.id=o.user WHERE o.vault=?",
+        vault,
+      );
+      if (account?.quota && size > (old?.size ?? 0)) {
+        const used = this.one(
+          "SELECT coalesce(sum(v.bytes),0) AS bytes FROM vaults v JOIN ownership o USING(vault) WHERE o.user=?",
+          account.id,
+        );
+        requireThat(
+          used.bytes + size - (old?.size ?? 0) <= account.quota,
+          507,
+          "Account quota exceeded",
+        );
+      }
       const bytes = state.bytes + size - (old?.size ?? 0),
         total = state.total + Number(!!file) - Number(!!live);
       requireThat(
