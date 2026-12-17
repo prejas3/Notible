@@ -338,6 +338,16 @@ export function renderMarkdown(md) {
       continue;
     }
 
+    // NO-388 COLUMNS: Core's `::: columns` block, one cell per line, instead of raw markers.
+    if (/^:::\s+columns\s*$/u.test(line)) {
+      const cells = [];
+      i += 1;
+      while (i < lines.length && lines[i].trim() !== ":::") { if (lines[i].trim()) cells.push(parseInline(lines[i].trim())); i += 1; }
+      i += 1;
+      if (cells.length) blocks.push({ kind: "columns", cells });
+      continue;
+    }
+
     // horizontal rule
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { blocks.push({ kind: "hr" }); i += 1; continue; }
 
@@ -409,7 +419,7 @@ export function renderMarkdown(md) {
     // blank line around it, and we want it as its own block, not swallowed
     // into the paragraph and reduced to alt text).
     const standaloneImage = (s) => /^!\[[^\]]*\]\([^)\s]+(?:\s+"[^"]*")?\)$/.test(s.trim());
-    const startsBlock = (s) => isBlank(s) || /^(#{1,6}\s|\s*>|\s*(`{3,}|~{3,}))/.test(s) || !!listMatch(s) || /^\s*([-*_])(\s*\1){2,}\s*$/.test(s) || standaloneImage(s);
+    const startsBlock = (s) => isBlank(s) || /^(#{1,6}\s|\s*>|\s*(`{3,}|~{3,})|:::\s+columns\s*$)/.test(s) || !!listMatch(s) || /^\s*([-*_])(\s*\1){2,}\s*$/.test(s) || standaloneImage(s);
     const para = [];
     while (i < lines.length && !startsBlock(lines[i]) && !tableStart(i)) {
       para.push(lines[i].trim());
@@ -632,6 +642,8 @@ function renderBlocks(blocks, dataUris) {
         el("thead", {}, [row(block.head ?? [], "th")]),
         el("tbody", {}, (block.rows ?? []).map((cells) => row(cells, "td"))),
       ]));
+    } else if (block.kind === "columns") {
+      frag.append(el("div", { className: "rp-columns" }, (block.cells ?? []).map((inline) => el("p", {}, [renderInline(inline)]))));
     } else if (block.kind === "hr") {
       frag.append(document.createElement("hr"));
     } else if (block.kind === "image") {
@@ -1888,6 +1900,8 @@ const styles = `
 .ri-docs [data-missing=yes], .ri-docs [data-missing=yes] .rp-note { color: var(--notible-danger); border-color: currentColor; }
 .ri-docs details summary { cursor: pointer; font-size: 12px; }
 .ri-docs .reportit-chip { white-space: normal; overflow-wrap: anywhere; }
+.ri-docs .ri-rule-menu > .reportit-typechips { margin: 2px 0 8px; }
+.ri-docs .ri-rule-group { margin: 8px 0 4px; font-size: 11px; font-weight: 600; color: var(--notible-muted); }
 @media (max-width: 1050px) { .ri-docs.reportit-builder { grid-template-columns: minmax(0,1fr) minmax(0,1fr); } }
 @media (max-width: 680px) { .ri-docs.reportit-builder { grid-template-columns: minmax(0,1fr); } }
 .reportit-builder { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; min-height: 0; }
@@ -2013,6 +2027,8 @@ const styles = `
 .rp-body code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; background: #f2f2f2; padding: 0 3px; border-radius: 3px; }
 .rp-body pre { background: #f5f5f5; border: 1px solid #e2e2e2; border-radius: 4px; padding: 10px 12px; font: 9pt/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 12px; }
 .rp-body blockquote { margin: 0 0 12px; padding-left: 12px; border-left: 3px solid #ccc; color: #444; }
+.rp-body .rp-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; margin: 0 0 12px; }
+.rp-body .rp-columns > p { margin: 0 0 4px; overflow-wrap: anywhere; }
 .rp-hl { background: #fff2a8; padding: 0 2px; }
 .rp-fields { table-layout: fixed; }
 .rp-fields td:first-child { font-weight: 600; }
@@ -3075,8 +3091,9 @@ export function documentPanel(context, pool) {
       }
       if ([...filters.values()].some(id => !ancestors.has(id))) continue;
       const fields = documentSource(note).fields;
-      const props = Object.entries(fields).filter(([k,v]) => k !== "kind" && !internalField(k) && ["string","number"].includes(typeof v))
-        .slice(0, 3).map(([k,v]) => k + ": " + v).join(" · ");
+      // NO-388: custom properties by their label, never the internal custom_* key.
+      const props = Object.entries(fields).filter(([k,v]) => k !== "kind" && !structuralField(k) && ["string","number"].includes(typeof v))
+        .slice(0, 3).map(([k,v]) => propertyLabel(fields, k) + ": " + v).join(" · ");
       const info = col(el("strong", { textContent: note.title }), hint([fields.kind ?? note.type, props].filter(Boolean).join(" · ")));
       if (numbers.has(note.id)) info.append(hint(t("In document: {numbers}", {numbers: numbers.get(note.id).join(", ")})));
       const entry = row(info, button("+", () => add(note), t("Add note") + " · " + note.title));
@@ -3279,9 +3296,12 @@ export function documentPanel(context, pool) {
     const blockNames = {code:t("Code blocks"),mermaid:t("Mermaid diagrams"),compare:t("Code comparison"),query:t("Live lists"),
       image:t("Images"),quote:t("Quotes"),divider:t("Dividers"),table:t("Markdown tables"),task:t("Task lists"),columns:t("Columns")};
     const fieldNames = documentPropertyKeys(targets);
+    // A custom property's own label; plain props keep their saved name.
+    const customLabel = name => targets.flatMap(n => Array.isArray(n.fields._customFields) ? n.fields._customFields : [])
+      .find(f => f?.key === name && typeof f.label === "string" && f.label.trim())?.label ?? name;
     const labelOf = r => {
       if (r.type==="heading") return t("Hide heading") + " · " + r.name;
-      if (r.type==="property") return t("Hide note") + " · " + r.name + " = " + r.value;
+      if (r.type==="property") return t("Hide note") + " · " + customLabel(r.name) + " = " + r.value;
       if (r.type==="block") return t("Hide blocks") + " · " + (blockNames[r.block] ?? r.block) + (r.lang ? " · " + r.lang : "");
       if (r.type==="field") return t("Hide property") + " · " + (fieldNames.get(r.name) ?? propLabelOf(r.name));
       return t("Hide row") + " · " + r.kind + " · " + (doc.layouts?.[r.kind]?.rows.find(f=>f.id===r.id)?.label ?? r.label);
@@ -3321,7 +3341,23 @@ export function documentPanel(context, pool) {
     for (const source of sources) for (const [name,raw] of Object.entries(source.fields)) if (!internalField(name))
       for (const value of Array.isArray(raw)?raw:[raw]) if (["number","boolean","string"].includes(typeof value))
         offer({type:"property",name,value:String(value)});
-    box.append(picker(t("Add hiding rule"),[...choices.values()].map(rule=>[rule,labelOf(rule)]),rule=>{rules.push(rule);changed();}),
+    // NO-388 RULE-GROUPS: one menu, three labelled groups. Block choices show
+    // their short name; the accessible name keeps the full rule label.
+    const adder = el("details",{className:"ri-rule-menu"},[el("summary",{textContent:t("Add hiding rule")})]);
+    const groups = [["block",t("Blocks")],["prop",t("Properties")],["rows",t("Rows and headings")]];
+    const groupOf = rule => rule.type === "block" ? "block" : ["field","property"].includes(rule.type) ? "prop" : "rows";
+    for (const [id,name] of groups) {
+      const members = [...choices.values()].filter(rule => groupOf(rule) === id);
+      if (!members.length) continue;
+      const chips = el("div",{className:"reportit-typechips"});
+      for (const rule of members) {
+        const full = labelOf(rule);
+        const shown = rule.type === "block" ? (blockNames[rule.block] ?? rule.block) + (rule.lang ? " · " + rule.lang : "") : full;
+        chips.append(button(shown,()=>{adder.open=false;rules.push(rule);changed();},full));
+      }
+      adder.append(el("h4",{className:"ri-rule-group",textContent:name}),chips);
+    }
+    box.append(adder,
       hint(t("Orange means no matches. Click a rule to remove it.")),
       button(t("Remove profile"),()=>{delete doc.profiles[doc.profile];doc.profile="";changed();}));
   }

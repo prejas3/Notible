@@ -254,6 +254,8 @@ try {
     "Hide blocks · Mermaid diagrams","Hide blocks · Images","Hide blocks · Quotes","Hide blocks · Dividers","Hide blocks · Markdown tables",
     "Hide blocks · Task lists","Hide blocks · Columns","Hide blocks · Code comparison","Hide blocks · Live lists","Hide property · Scheduled"])
     assert.equal(await page.getByRole("button",{name,exact:true}).count(),1,name);
+  assert.deepEqual(await page.locator(".ri-rule-menu .ri-rule-group").allInnerTexts(),["Blocks","Properties","Rows and headings"]);
+  assert.equal(await page.locator(".ri-rule-menu .reportit-chip",{hasText:/^Code blocks · sql$/}).count(),1,"short label inside the Blocks group");
   await click("Hide blocks · Code blocks");
   await page.getByRole("button",{name:"Hide blocks · Code blocks · 1 ×"}).waitFor();
   await page.getByText("Add hiding rule",{exact:true}).click();

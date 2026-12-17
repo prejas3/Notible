@@ -283,6 +283,9 @@
     "Dividers": "Separatory",
     "Markdown tables": "Tabele Markdown",
     "Task lists": "Listy zadań",
-    "Columns": "Kolumny"
+    "Columns": "Kolumny",
+    "Blocks": "Bloki",
+    "Properties": "Właściwości",
+    "Rows and headings": "Wiersze i nagłówki"
   }
 }

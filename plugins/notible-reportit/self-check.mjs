@@ -973,5 +973,10 @@ import { blocksIn, hideBlocks, documentPropertyKeys, BLOCK_KINDS } from "./main.
   delete old.properties;
   assert.deepEqual(section(old).properties, []);
   assert.match(text(section(old)), /SELECT/);
+  // Core's columns block prints as two cells, not as raw ::: markers.
+  const cols = renderMarkdown("before\n::: columns\nLeft *cell*\n\nRight cell\n:::\nafter");
+  assert.deepEqual(cols.map(b => b.kind), ["para", "columns", "para"]);
+  assert.equal(cols[1].cells.length, 2);
+  assert.ok(!JSON.stringify(cols).includes(":::"));
   console.log("NO-388 block hiding, document properties and the job-note case passed");
 }
