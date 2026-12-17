@@ -162,6 +162,8 @@ Rozwiń tę sekcję i wybierz Importuj przy dokumencie z wersji 0.2 lub 0.3. Imp
 
 ## Release notes / Informacje o wydaniu
 
+**0.12.0** In either preview choose Export → Word (.docx). Allow field updates when opening to refresh the contents and page numbers. Diagrams are embedded as pictures. / W podglądzie wybierz Eksportuj → Word (.docx). Zezwól na aktualizację pól, aby odświeżyć spis treści i numery stron.
+
 In Outline → Notes, use the filter beside search to combine type, workspace, project and folder. Search long lists, remove a chip or clear all. Tasks, issues and custom types with content can join notes in the outline.
 
 **0.11.0** In preview, use the ReportIt arrow to return, switch modes in the header, or choose Export beside Print. Show outline and Full width sit beside zoom. Ctrl+0 restores the default view. Folded diagrams keep connector labels together at the top of the second column. Quick report and Document Builder preserve adjacent note paragraphs in preview, PDF and Markdown. Use two trailing spaces or a backslash for a line break within a paragraph.

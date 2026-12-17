@@ -61,6 +61,26 @@ try {
     };
     await mount();
   },readFileSync(new URL("./main.js",import.meta.url),"utf8"));
+  if(process.env.REPORTIT_SHOTS){
+    const {surveyNotes,surveyDocument,IMAGE}=await import("./export-check.mjs");
+    const notes=surveyNotes();
+    await page.addScriptTag({path:join(process.cwd(),"../../node_modules/mermaid/dist/mermaid.min.js")});
+    const result=await page.evaluate(async ({notes,doc,IMAGE})=>{
+      const {model}=mod.builderModel(doc,notes,[]);
+      mermaid.initialize({startOnLoad:false,htmlLabels:false});
+      const uris=new Map();
+      for(const section of model.sections) for(const source of mod.diagramSourcesIn(section.blocks)){
+        const {svg}=await mermaid.render("diagram"+uris.size,source);
+        uris.set("diagram:"+source,mod.asXml(svg));
+      }
+      const canvas=document.createElement("canvas"), ctx=canvas.getContext("2d");
+      ctx.fillStyle="#174678";ctx.fillRect(0,0,300,150);
+      ctx.fillStyle="white";ctx.font="24px system-ui";ctx.fillText("Coastal gauge · 12.3",30,85);
+      uris.set(IMAGE,canvas.toDataURL());
+      return mod.wordExportFile(model,uris);
+    },{notes,doc:surveyDocument(notes),IMAGE});
+    writeFileSync(join(process.env.REPORTIT_SHOTS,"Survey.docx"),Buffer.from(result.base64,"base64"));
+  }
   const click = name => page.getByRole("button",{name,exact:true}).first().click();
   const entries = page.locator(".ri-entry");
   const notes = page.locator(".ri-note");
@@ -240,6 +260,12 @@ try {
         await page.evaluate(n=>document.documentElement.classList.toggle("core-night",n),night);
         assert.ok(await bar.evaluate(n=>n.scrollWidth<=n.clientWidth));
         assert.equal(await wrap.locator(".rp-page").first().evaluate(n=>getComputedStyle(n).backgroundColor),"rgb(255, 255, 255)");
+        if(process.env.REPORTIT_SHOTS){
+          await bar.locator(".ri-export").click();
+          await page.locator(".ri-export-menu [data-format=word]").waitFor();
+          await page.screenshot({path:join(process.env.REPORTIT_SHOTS,"Word-"+mode+"-"+width+(night?"-Night":"-Paper")+".png")});
+          await page.keyboard.press("Escape");
+        }
         if (process.env.REPORTIT_SHOTS) await page.screenshot({path:join(process.env.REPORTIT_SHOTS,mode+"-"+width+(night?"-Night":"-Paper")+".png")});
       }
     }
@@ -289,6 +315,7 @@ try {
   await checkPreview("Document");
   assert.deepEqual(await page.locator(".ri-outline button").first().locator("span").allTextContents(),["1","Observations"]);
   await click("Export");
+  await page.locator(".ri-export-menu [data-format=word]").waitFor();
   await page.locator(".ri-export-menu [data-format=markdown]").waitFor();
   await page.keyboard.press("Escape");
   await page.evaluate(()=>{window.print = () => {window.printRequested = true;};});

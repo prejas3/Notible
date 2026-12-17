@@ -1,7 +1,7 @@
 {
   "id": "notible.reportit",
   "name": "ReportIt",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "apiVersion": "1.31",
   "minCoreVersion": "1.2.0",
   "description": "Create a quick PDF report or build a reusable document from notes, templates and reader profiles.",

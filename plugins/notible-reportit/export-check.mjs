@@ -128,7 +128,8 @@ async function run() {
   assert.equal(Buffer.from(plain.base64, "base64").toString("utf8"), plain.markdown);
   const packed = plugin.markdownExportFile(model, new Map([[IMAGE, png]]), "Weather station handbook");
   assert.equal(packed.filename, "Weather station handbook.zip");
-  const zip = Buffer.from(packed.base64, "base64");
+  function unpack(base64) {
+  const zip = Buffer.from(base64, "base64");
   const entries = [];
   for (let at = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02])); at >= 0; at = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]), at + 4)) {
     const size = zip.readUInt32LE(at + 20), nameLength = zip.readUInt16LE(at + 28), local = zip.readUInt32LE(at + 42);
@@ -138,6 +139,35 @@ async function run() {
     assert.equal(zip.readUInt32LE(at + 16), crc32(data), "crc of " + name);
     entries.push([name, data]);
   }
+  return entries;
+  }
+  const mixed=["task","issue","typewriter.scene","custom.visit"].map((type,i)=>({
+    id:"mixed"+i,type,title:"Station "+i,content:"Reading "+i+"\n\n1. Outer\n   - Inner",
+    props:{status:"Ready",due:"2029-03-16"},
+  }));
+  const mixedDoc={...surveyDocument(mixed),properties:["status","due"]};
+  const mixedModel=plugin.builderModel(mixedDoc,mixed,[]).model;
+  const mixedMd=plugin.markdownFromModel(mixedModel).markdown;
+  const mixedXml=new Map(unpack((await plugin.wordExportFile(mixedModel)).base64)).get("word/document.xml").toString();
+  for(const text of ["Ready","2029-03-16",...mixed.map(n=>n.title),...mixed.map((_,i)=>"Reading "+i)]){
+    assert.ok(mixedMd.includes(text),text);
+    assert.ok(mixedXml.includes(text),text);
+  }
+  assert.match(mixedXml,/w:numPr/);
+  const word = await plugin.wordExportFile(model,new Map([[IMAGE,png]]));
+  const parts = new Map(unpack(word.base64));
+  const {JSDOM} = await import("jsdom");
+  for(const [path,data] of parts) if(!path.endsWith(".png")) {
+    const dom=new JSDOM(data.toString(),{contentType:"application/xml"});
+    dom.window.close();
+  }
+  for(const path of ["[Content_Types].xml","_rels/.rels","word/_rels/document.xml.rels","word/media/image1.png","word/numbering.xml"]) assert.ok(parts.has(path),path);
+  const docXml=parts.get("word/document.xml").toString();
+  assert.doesNotMatch(docXml,/SELECT 129/);
+  for(const token of ["TOC","Heading1","Heading2","w:tbl","w:drawing","w:hyperlink","☑","Source","w:footerReference"]) assert.ok(docXml.includes(token),token);
+  assert.match(parts.get("word/settings.xml").toString(),/updateFields/);
+  assert.match(parts.get("word/footer.xml").toString(),/PAGE/);
+  const entries = unpack(packed.base64);
   assert.deepEqual(entries.map(([name]) => name), ["Weather station handbook.md", "assets/0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e.png"]);
   assert.equal(entries[0][1].toString("utf8"), packed.markdown);
   assert.equal(entries[1][1].toString("base64"), png.split(",")[1]);
