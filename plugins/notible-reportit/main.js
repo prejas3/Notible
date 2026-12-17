@@ -1102,6 +1102,38 @@ function formatDate(date) {
   }
 }
 
+function navigation(names, active, choose) {
+  const search = el("input",{className:"reportit-search",placeholder:t("Find a setting")+"   Ctrl K",ariaLabel:t("Find a setting")});
+  const nav = el("nav",{className:"ri-nav"},[search]);
+  const paths = [
+    "M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1",
+    "M4 21v-3q0-5 8-5t8 5v3M16 6a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+    "M3 3h9l10 10-9 9L3 12zM8 8h1",
+    "M3 4h18v16H3zM3 10h18M10 10v10",
+    "M2 4l10 2 10-2v15l-10 2-10-2zM12 6v15",
+    "M3 12a9 9 0 1 0 3-7L3 8M3 3v5h5M12 7v6l4 2"
+  ];
+  names.forEach((name,i)=>{
+    const button = el("button",{type:"button",className:"reportit-chip",onclick:()=>choose(i)});
+    const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 24 24");
+    const path = document.createElementNS(svg.namespaceURI,"path");
+    path.setAttribute("d",paths[names.length===3?[0,3,4][i]:i]);
+    svg.append(path);
+    button.append(svg,name);
+    button.setAttribute("aria-current",String(active===i));
+    nav.append(button);
+  });
+  search.oninput=()=>{
+    for(const b of nav.querySelectorAll("button")) b.hidden=!b.textContent.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase());
+  };
+  search.onkeydown=e=>{
+    if(e.key==="Enter") nav.querySelector("button:not([hidden])")?.click();
+    if(e.key==="Escape"){search.value="";search.oninput();}
+  };
+  return nav;
+}
+
 function mountSurface(context, { container }) {
   const root = el("div", { className: "reportit" });
   root.append(el("style", { textContent: styles }));
@@ -1469,6 +1501,7 @@ function mountSurface(context, { container }) {
 
     titleInput.addEventListener("input", () => { updateGenerateEnabled(); saveMemory(); });
     function updateGenerateEnabled() {
+      required.hidden = !!titleInput.value.trim();
       generateBtn.disabled = selectedIds.length === 0 || titleInput.value.trim() === "";
     }
     const movePick = (from, to) => {
@@ -1623,7 +1656,9 @@ function mountSurface(context, { container }) {
           renderPicks();
           renderPool();
         });
-        row.append(upBtn, downBtn, grip, el("span", { className: "reportit-pickrow-title", textContent: o.title }), el("span", { className: "reportit-pickrow-type", textContent: typeLabel(o.type) }), remove);
+        const actions=el("details",{className:"ri-actions"},[el("summary",{textContent:"⋯",ariaLabel:t("Actions")}),upBtn,downBtn,remove]);
+        for(const b of [upBtn,downBtn,remove]) b.textContent=b.title;
+        row.append(grip, el("span", { className: "reportit-pickrow-title", textContent: o.title, title:o.title }), el("span", { className: "reportit-pickrow-type", textContent: typeLabel(o.type) }), actions);
         pickList.append(row);
       });
       if (!selectedIds.length) pickList.append(el("p", { className: "rp-note", textContent: t("Choose objects on the left, or select all filtered results.") }));
@@ -1675,7 +1710,10 @@ function mountSurface(context, { container }) {
       expand.setAttribute("aria-expanded", String(visible));
     }
     expand.onclick = () => showOutline(outline.hidden);
+    const scale=el("strong");
+    expand.after(scale);
     const fit = new ResizeObserver(() => {
+      if (preview.clientWidth) scale.textContent = (documentMode ? Math.round((preview.clientWidth-26)*25.4/210/96*100) : 100)+"% · A4";
       if (preview.clientWidth && documentMode) {
         preview.style.setProperty("--ri-zoom", String((preview.clientWidth - 26) / (210 * 96 / 25.4)));
       }
@@ -1688,7 +1726,46 @@ function mountSurface(context, { container }) {
     mountedControls.push(documents.settings);
     const quick = el("button", { type: "button", className: "reportit-chip", textContent: t("Quick report") });
     const mode = el("button", { type: "button", className: "reportit-chip", textContent: t("Document") });
-    const tabs = el("div", { className: "reportit-bulkrow" }, [quick, mode]);
+    const required = el("span",{className:"ri-required",textContent:t("Enter a report title.")});
+    titleInput.required = true;
+    required.id="ri-required-title";
+    titleInput.setAttribute("aria-describedby",required.id);
+    const selection = el("div",{className:"reportit-col"},[
+      el("h3",{className:"reportit-col-head"},[textNode(t("Selected notes")),pickCount]),pickList,clearBtn,
+      pickCol.firstChild,el("label",{className:"ri-field"},[textNode(t("Report title (required)")),titleInput]),required,descInput,flowMount,pageNumbers.parentElement
+    ]);
+    const layout = el("div",{className:"reportit-col"},[propertiesDetails]);
+    const logos = el("div",{className:"reportit-col"},[coverFields,footerFields]);
+    const quickNames=[t("Selection"),t("Page layout"),t("Logos & footer")];
+
+    function quickView(i){
+
+      const heading=el("div",{className:"ri-heading"},[
+        el("strong",{textContent:t("Quick report")}),containerMount
+      ]);
+      builder.replaceChildren(heading,navigation(quickNames,i,quickView));
+      if(!i) builder.append(poolCol,selection);
+      else {
+        const pane=i===1?layout:logos;
+        pane.classList.add("ri-wide");
+        builder.append(pane);
+        if(i===1){propertiesDetails.open=true;pane.prepend(flowMount,pageNumbers.parentElement);}
+        else coverFields.open=true;
+      }
+      if(!i) selection.append(flowMount,pageNumbers.parentElement);
+      builder.append(genNote);
+    }
+    quickView(0);
+    const back=el("button",{type:"button",className:"reportit-chip",textContent:"←  ReportIt"});
+    const tabs = el("div", { className: "reportit-bulkrow ri-bar" }, [back,el("div",{className:"ri-segment"},[quick,mode]),generateBtn,documents.status,documents.generate]);
+    const shortcut=e=>{
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k" && !tabs.hidden && root.isConnected){
+        const field=root.querySelector(".reportit-builder:not([hidden]) .ri-nav input");
+        if(field){e.preventDefault();e.stopPropagation();field.select();field.focus();}
+      }
+    };
+    window.addEventListener("keydown",shortcut,true);
+    mountedControls.push({dispose:()=>window.removeEventListener("keydown",shortcut,true)});
     builder.before(tabs, documents.panel);
     let documentMode = false, printTitle;
     const switchMode = active => {
@@ -1699,8 +1776,17 @@ function mountSurface(context, { container }) {
       mode.setAttribute("aria-pressed", String(active));
       documents.panel.hidden = !active;
       builder.hidden = active;
-      if (active) { documents.showList(); documents.generate.before(coverFields); }
+      generateBtn.hidden=active;
+      documents.status.hidden=!active;
+      documents.generate.hidden=!active || !documents.hasDocument();
+      if (active) { documents.showList(); documents.cover.append(coverFields); }
       else footerFields.before(coverFields);
+    };
+    const hostBack=container.closest(".core-plugin-view-pane")?.parentElement.querySelector(".core-back-button");
+    back.onclick=()=>{
+      if(hostBack) hostBack.click();
+      else if(documentMode && documents.hasDocument()) documents.back();
+      else {switchMode(false);quickView(0);}
     };
     quick.onclick = () => switchMode(false);
     mode.onclick = () => switchMode(true);
@@ -1709,7 +1795,7 @@ function mountSurface(context, { container }) {
       previewWrap.hidden = true;
       tabs.hidden = false;
       switchMode(documentMode);
-      documents.generate.before(documents.diagnostics);
+      documents.panel.append(documents.diagnostics);
     };
     editBtn.addEventListener("click", exitPreview);
     // Core's global Back button unwinds *section* history, which never
@@ -1977,7 +2063,108 @@ const styles = `
 .ri-pages .rp-doc { zoom: var(--ri-zoom, 1); }
 .ri-outline { flex: 0 0 min(28%, 300px); max-height: 72vh; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 .ri-outline .reportit-chip { text-align: left; white-space: normal; overflow-wrap: anywhere; flex-shrink: 0; }
-.ri-docs:has(.reportit-generate[hidden]) .reportit-document-options { display: none; }
+
+.reportit-shell { container-type:inline-size; gap:22px; }
+.reportit-shell .reportit-builder, .ri-docs.reportit-builder {
+  grid-template-columns:minmax(150px,20fr) minmax(0,34fr) minmax(0,42fr); gap:24px;
+}
+.ri-docs.ri-library { grid-template-columns:minmax(0,3fr) minmax(0,2fr); }
+.ri-library > .reportit-col:first-child button { text-align:left; font-size:15px; min-height:46px; color:inherit; }
+.ri-bar { border-bottom:1px solid var(--notible-border); padding-bottom:16px; flex-wrap:wrap; }
+.ri-segment { display:flex; background:var(--notible-surface); padding:4px; border-radius:9px; margin-right:auto; }
+.ri-bar .reportit-chip,.ri-nav .reportit-chip { border-color:transparent; min-height:34px; font-weight:550; color:inherit; }
+.ri-segment .reportit-chip[aria-pressed=true] { border-color:var(--notible-border); color:inherit; background:var(--notible-bg); box-shadow:0 1px 3px #0002; }
+.ri-heading { display:grid; grid-column:1/-1; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:2px 12px; margin-bottom:12px; }
+.ri-heading::before { content:"▤"; grid-row:1/3; font-size:22px; color:var(--notible-accent); padding:12px; border:1px solid var(--notible-border); border-radius:10px; }
+.ri-heading > :first-child { font-size:23px; font-weight:700; margin:0; border:0; padding:0; background:transparent; min-width:0; color:inherit; }
+.ri-heading > :nth-child(2) { grid-column:3; grid-row:1/3; }
+.ri-heading .rp-note,.ri-entry strong,.ri-note strong,.ri-note .rp-note { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.ri-nav { display:grid; gap:5px; }
+.ri-nav input { min-width:0; width:100%; margin-bottom:10px; }
+.ri-nav .reportit-chip { display:flex; gap:10px; align-items:center; text-align:left; padding:10px; }
+.ri-nav svg { width:16px; flex:none; stroke:var(--notible-muted); stroke-width:1.6; fill:none; }
+.ri-nav button[aria-current=true] { border-color:var(--notible-border); }
+.ri-nav button[aria-current=true] svg { stroke:var(--notible-accent); }
+.ri-wide { grid-column:2/-1; }
+.ri-pane,.ri-output,.ri-docs .ri-scroll { border:1px solid var(--notible-border); border-radius:10px; padding:0; min-width:0; gap:0; }
+.ri-pane { padding:14px; overflow-wrap:anywhere; }
+.ri-pane > * { margin-block:6px; }
+.ri-pane > .reportit-bulkrow,.ri-pane > .reportit-col,.ri-output > * { display:flex; flex-direction:row; align-items:center; justify-content:space-between; min-height:44px; border-bottom:1px solid var(--notible-border); gap:10px; }
+.ri-pane > .reportit-col > .rp-note { min-width:26%; }
+.ri-docs .ri-entry,.ri-docs .ri-note,.reportit-shell .reportit-poolrow,.reportit-shell .reportit-pickrow { border:0; border-radius:0; border-bottom:1px solid var(--notible-border); min-height:44px; padding:6px 12px; box-sizing:border-box; flex-shrink:0; }
+.ri-note .reportit-col { gap:1px; }
+.ri-note strong,.ri-entry strong { font-weight:500; }
+.ri-note.ri-used strong,.ri-used button,.ri-scroll + button { color:var(--notible-accent); }
+.ri-docs .ri-note button,.ri-entry input,.ri-output > button { border:0; background:transparent; color:inherit; }
+.ri-docs .ri-entry > .reportit-bulkrow { flex-wrap:nowrap; }
+.ri-entry .ri-actions { margin-left:auto; }
+.ri-actions button.reportit-move,.ri-actions button.reportit-remove { font-size:12px; padding:6px; color:inherit; opacity:1; }
+.ri-actions button:disabled { opacity:.4; }
+.reportit-pickrow:has(details[open]) { flex-wrap:wrap; }
+.ri-actions summary { list-style:none; padding:7px; }
+.ri-entry:has(.ri-actions[open]) > .reportit-bulkrow { flex-wrap:wrap; }
+.ri-actions[open] { flex-basis:100%; }
+.ri-actions[open] summary { text-align:right; }
+.ri-output > * { padding:6px 12px; margin:0; }
+.ri-output > button[aria-pressed]::after,.ri-choice::after { content:""; width:32px; height:18px; border-radius:14px; background:radial-gradient(circle at 9px,#fff 6px,transparent 7px) var(--notible-muted); }
+.ri-output > button[aria-pressed=true]::after { background:radial-gradient(circle at 23px,#fff 6px,transparent 7px) var(--notible-accent); }
+.ri-docs .ri-rule-menu .reportit-typechips { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); }
+.ri-choice { padding:6px; border-bottom:1px solid var(--notible-border); position:relative; }
+.ri-choice button { flex:1; text-align:left; border:none; color:inherit; }
+.ri-choice button::after { content:""; position:absolute; inset:0; }
+.ri-docs .ri-active-rule { padding:10px; border-color:var(--notible-accent); color:var(--notible-accent); background:var(--notible-surface); }
+.ri-docs [data-empty=yes] { color:#dc7714; }
+.ri-field { display:grid; gap:6px; }
+.ri-required { color:var(--notible-danger); }
+.reportit-builder > .rp-note,.reportit-builder > .reportit-diagnostics { grid-column:1/-1; }
+.ri-outline .reportit-chip { min-height:36px; padding:8px; }
+.ri-nav button:hover,.ri-choice:hover { background:var(--notible-hover); }
+@container (max-width:900px) {
+  .reportit-shell .reportit-builder { gap:12px; grid-template-columns:150px minmax(0,1fr) minmax(0,1.25fr); }
+  .reportit-shell .ri-library { grid-template-columns:1fr 1fr; }
+  .ri-heading > :nth-child(2) { grid-column:2; grid-row:3; }
+}
+/* The host supplies a heading and Back outside the mount. Keep its sidebar toggle. */
+.core-topbar:has(~ [data-plugin-view^="notible.reportit:"] .reportit) { margin:0; }
+.core-topbar:has(~ [data-plugin-view^="notible.reportit:"] .reportit) > div:has(h1),
+.core-topbar:has(~ [data-plugin-view^="notible.reportit:"] .ri-bar:not([hidden])) > .core-top-actions { display:none; }
+.ri-bar { align-items:center; }
+.ri-heading > .rp-note { grid-column:2; grid-row:2; }
+.ri-manage summary { list-style:none; padding:6px; }
+.ri-manage[open] { display:flex; flex-wrap:wrap; }
+.ri-pane > .rp-note { display:block; }
+.ri-pane > .reportit-bulkrow > :first-child { margin-right:auto; }
+.ri-docs .ri-profile input { flex:none; width:100%; }
+.ri-profile { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:22px; }
+.ri-profile > .reportit-col { display:flex; flex-direction:column; align-items:stretch; justify-content:start; border:none; }
+.ri-profile .ri-rule-menu .reportit-typechips { grid-template-columns:1fr; }
+.ri-profile .ri-rule-group { font-size:14px; color:inherit; }
+.ri-profile .reportit-bulkrow { align-items:center; justify-content:space-between; }
+.ri-docs .ri-choice button { font-size:13px; }
+.ri-docs .ri-nav button[aria-current=true] { border:1px solid var(--notible-border); }
+.ri-docs .ri-note .rp-note { font-size:11px; }
+.ri-docs .ri-note > .reportit-col { overflow:hidden; }
+.ri-docs .ri-entry > div > .rp-note { max-width:32%; }
+.ri-docs .ri-entry > div > strong { min-width:0; }
+.ri-nav input { box-sizing:border-box; }
+.ri-output .reportit-select-mount { min-width:95px; max-width:55%; }
+.ri-heading > .reportit-bulkrow { align-items:center; }
+@container (max-width:740px) {
+  .reportit-shell .reportit-builder:not(.ri-library) { grid-template-columns:128px minmax(0,1fr) minmax(0,1.15fr); gap:10px; }
+  .ri-nav button.reportit-chip { padding:7px; gap:5px; }
+  .ri-profile { grid-template-columns:minmax(0,1fr); }
+  .ri-profile > .reportit-col { grid-row:1; }
+  .ri-heading > :nth-child(2) { grid-column:3; grid-row:1/3; }
+  .ri-docs .ri-note,.ri-docs .ri-entry { padding:5px; }
+  .ri-output > * { flex-wrap:wrap; padding:5px; }
+  .ri-bar { gap:7px; }
+  .ri-bar button { padding:6px; }
+}
+@container (max-width:575px) {
+  .reportit-shell .reportit-builder:not(.ri-library),.reportit-shell .ri-library { grid-template-columns:minmax(0,1fr); }
+  .ri-nav { display:flex; flex-wrap:wrap; }
+  .ri-wide { grid-column:1; }
+}
 /* No card here — the report sheet floats on the workspace background like the
    rest of the plugin chrome. Padding is just breathing room around the sheet. */
 .reportit-preview { padding: 12px; background: var(--notible-hover); overflow: auto; max-height: 72vh; }
@@ -2073,7 +2260,7 @@ export default {
   manifest: {
     id: "notible.reportit",
     name: "ReportIt",
-    version: "0.9.0",
+    version: "0.10.0",
     apiVersion: "1.31",
     description: "Create a quick PDF report or build a reusable document from notes, templates and reader profiles.",
     author: "Notible",
@@ -2959,10 +3146,26 @@ export function documentPanel(context, pool) {
   const status = el("p", { className: "rp-note", role: "status" });
   const generate = button(t("Preview document"));
   generate.className = "reportit-generate";
-  const diagnostics = col(), library = col(), editor = col(), options = col(), summary = col();
+  const diagnostics = col(), library = col(), editor = col(), options = col();
   diagnostics.classList.add("reportit-diagnostics");
-  const panel = el("div", { className: "reportit-builder ri-docs", hidden: true },
-    [library, editor, col(summary, options, diagnostics, generate, status)]);
+  const cover=col(), historyPane=col();
+  const panel = el("div", { className: "reportit-builder ri-docs", hidden: true },[generate,status]);
+  const views=[t("Outline"),t("Profiles"),t("Properties"),t("Templates"),t("Cover & contents"),t("Change history")];
+  let view=0, profileControl;
+  const profileRow=row();
+  function mountProfile(){
+    profileControl?.dispose();
+    const host=el("div",{className:"reportit-select-mount"});
+    profileRow.replaceChildren(hint(t("Reader profile")),host);
+    const options=[{value:"",label:t("Full")},...Object.entries(doc.profiles).map(([value,p])=>({value,label:p.name||value}))];
+    const onChange=id=>{doc.profile=id;changed();};
+    if(context.ui?.mountSelect){
+      profileControl=context.ui.mountSelect(host,{value:doc.profile||"",ariaLabel:t("Reader profile"),options,onChange});
+    }else{
+      for(const {value,label} of options) host.append(button(label,()=>onChange(value)));
+    }
+  }
+  function navigate(i){view=i;describe=null;render();}
   const search = input(t("Search titles…"));
   const filters = new Map(), list = col(), tree = col();
   list.classList.add("ri-scroll");
@@ -2986,6 +3189,7 @@ export function documentPanel(context, pool) {
       failed = true;
       status.textContent = String(error).includes("conflict") ? t("Changed on another device. Reload or save a copy.") : String(error);
       generate.disabled = true;
+      panel.inert = !panel.contains(status);
       editor.inert = library.inert = options.inert = true;
       status.append(row(button(t("Reload"), () => open(key)), button(t("Save a copy"), () => create(structuredClone(doc)))));
     });
@@ -3005,6 +3209,7 @@ export function documentPanel(context, pool) {
       await pending;
       const record = id && !initial ? await data.get(id) : null;
       if (id && !initial && record?.value?.schema !== 1) throw Error(t("Document unavailable"));
+      view=0;
       doc = initial ?? record?.value.doc;
       updateNotes(pool);
       version = record?.version ?? 0;
@@ -3096,8 +3301,10 @@ export function documentPanel(context, pool) {
         .slice(0, 3).map(([k,v]) => propertyLabel(fields, k) + ": " + v).join(" · ");
       const info = col(el("strong", { textContent: note.title }), hint([fields.kind ?? note.type, props].filter(Boolean).join(" · ")));
       if (numbers.has(note.id)) info.append(hint(t("In document: {numbers}", {numbers: numbers.get(note.id).join(", ")})));
-      const entry = row(info, button("+", () => add(note), t("Add note") + " · " + note.title));
+      const entry = row(info, button(numbers.has(note.id) && !describe ? "✓" : "+", () => add(note), t("Add note") + " · " + note.title));
       entry.classList.add("ri-note");
+      entry.title=note.title+" · "+info.lastChild.textContent;
+      entry.classList.toggle("ri-used",numbers.has(note.id));
       dragFrom(entry, { note });
       list.append(entry);
     }
@@ -3114,7 +3321,9 @@ export function documentPanel(context, pool) {
       for (const o of lookup.values()) if (o.type === type) menu.append(button(o.title, () => choose(o.id)));
       filterRow.append(menu);
     }
-    library.replaceChildren(label(t("Notes")), hint(describe === "history" ? t("Choose the history note") : describe ? t("Choose a description note") : t("Drag a note into the tree or click +.")), search, filterRow, list);
+    const filter=el("details",{open:!!filters.size},[el("summary",{textContent:t("Filter")}),filterRow]);
+    library.replaceChildren(label(t("Notes")+"   "+notes.length),row(search,filter),list);
+    if(describe) library.prepend(hint(describe==="history"?t("Choose the history note"):t("Choose a description note")));
     drawList();
   }
   function changed() { render(); void save(); }
@@ -3132,10 +3341,8 @@ export function documentPanel(context, pool) {
     for (const [value,title] of choices) box.append(button(title,()=>{box.open=false; choose(value);}));
     return box;
   }
-  function drawTemplates(catalog, sources) {
-    const box = group(t("Templates"));
+  function drawTemplates(box, catalog, sources) {
     box.append(hint(t("Map headings and properties to rows for each note kind.")));
-    options.append(box);
     doc.layouts ??= {};
     const others = [...records].filter(([id,title]) => id !== key && title);
     if (others.length) {
@@ -3221,8 +3428,7 @@ export function documentPanel(context, pool) {
     refresh();
   }
   // NO-388 DOC-PROPS: one document-wide choice, printed under each note's heading.
-  function drawProperties(sources) {
-    const box = group(t("Properties to show"));
+  function drawProperties(box, sources) {
     box.append(hint(t("Chosen properties print under the heading of every note that has them.")));
     const found = documentPropertyKeys(sources);
     const chosen = Array.isArray(doc.properties) ? doc.properties : [];
@@ -3240,22 +3446,9 @@ export function documentPanel(context, pool) {
     }
     if (!found.size) chips.append(hint(t("None of the notes in this document have a property.")));
     box.append(chips);
-    options.append(box);
   }
-  function drawProfiles(catalog, sources) {
-    doc.profiles ??= {};
-    const switcher = row();
-    const select = (id,name) => {
-      const toggle = button(name,()=>{doc.profile=id;changed();});
-      toggle.dataset.on = (doc.profile || "")===id ? "yes":"no";
-      switcher.append(toggle);
-    };
-    select("",t("Full"));
-    for (const [id,p] of Object.entries(doc.profiles)) select(id,p.name || id);
-    summary.append(switcher);
-    const box = group(t("Profiles"));
+  function drawProfiles(box, catalog, sources) {
     box.append(hint(t("Hide rows, headings, notes, properties or block types for selected readers.")));
-    options.append(box);
     const add = button(t("New profile"),()=>{
       const id = uid();
       doc.profiles[id]={name:t("New profile"),allow:[],rules:[]};
@@ -3265,11 +3458,8 @@ export function documentPanel(context, pool) {
     const active = doc.profile && doc.profiles[doc.profile];
     if (!active) {box.append(hint(t("Full shows everything.")));return;}
     const name = input(t("Profile name"),active.name);
-    name.oninput = () => {
-      active.name=name.value;
-      switcher.querySelector('[data-on="yes"]').textContent = name.value;
-    };
-    name.onchange = () => void save();
+    name.oninput = () => { active.name=name.value; };
+    name.onchange = () => { void save(); mountProfile(); };
     box.append(name);
     if (active.legacy) {
       const labels = new Set([...catalog.labels,...active.allow]);
@@ -3306,8 +3496,9 @@ export function documentPanel(context, pool) {
       if (r.type==="field") return t("Hide property") + " · " + (fieldNames.get(r.name) ?? propLabelOf(r.name));
       return t("Hide row") + " · " + r.kind + " · " + (doc.layouts?.[r.kind]?.rows.find(f=>f.id===r.id)?.label ?? r.label);
     };
+    const blocksByNote = new Map(sources.map(n=>[n.id,blocksIn(n.body)]));
     const counts = r => targets.filter(n=>{
-      if (r.type==="block") return blocksIn(n.body).some(block => blockRuleHides([r],block));
+      if (r.type==="block") return blocksByNote.get(n.id).some(block => blockRuleHides([r],block));
       if (r.type==="field") return Boolean(propertyText(n.fields[r.name]));
       if (r.type==="property") return matchesProperty(n,r);
       if (r.type==="heading") return [...audienceLines(n.body)].some(({heading,content})=>heading && headingKey(content.slice(heading[0].length)) === headingKey(r.name));
@@ -3317,6 +3508,7 @@ export function documentPanel(context, pool) {
       const count = counts(rule);
       const chip = button(labelOf(rule) + " · " + count + " ×",()=>{rules.splice(i,1);changed();});
       if (!count) chip.dataset.empty="yes";
+      chip.classList.add("ri-active-rule");
       box.append(chip);
     });
     const choices = new Map();
@@ -3331,7 +3523,7 @@ export function documentPanel(context, pool) {
     }
     // NO-388 BLOCK-HIDE: one rule per "/" menu block type, code also per language found.
     for (const block of BLOCK_KINDS) offer({type:"block",block});
-    const languages = new Set(targets.flatMap(n => blocksIn(n.body).filter(b => b.kind === "code" && b.lang).map(b => b.lang)));
+    const languages = new Set(targets.flatMap(n => blocksByNote.get(n.id).filter(b => b.kind === "code" && b.lang).map(b => b.lang)));
     for (const lang of [...languages].sort()) offer({type:"block",block:"code",lang});
     for (const name of Array.isArray(doc.properties) ? doc.properties : []) offer({type:"field",name});
     for (const [kind,layout] of Object.entries(doc.layouts ?? {}))
@@ -3343,7 +3535,7 @@ export function documentPanel(context, pool) {
         offer({type:"property",name,value:String(value)});
     // NO-388 RULE-GROUPS: one menu, three labelled groups. Block choices show
     // their short name; the accessible name keeps the full rule label.
-    const adder = el("details",{className:"ri-rule-menu"},[el("summary",{textContent:t("Add hiding rule")})]);
+    const adder = el("details",{className:"ri-rule-menu",open:true},[el("summary",{textContent:t("Add hiding rule")})]);
     const groups = [["block",t("Blocks")],["prop",t("Properties")],["rows",t("Rows and headings")]];
     const groupOf = rule => rule.type === "block" ? "block" : ["field","property"].includes(rule.type) ? "prop" : "rows";
     for (const [id,name] of groups) {
@@ -3353,7 +3545,12 @@ export function documentPanel(context, pool) {
       for (const rule of members) {
         const full = labelOf(rule);
         const shown = rule.type === "block" ? (blockNames[rule.block] ?? rule.block) + (rule.lang ? " · " + rule.lang : "") : full;
-        chips.append(button(shown,()=>{adder.open=false;rules.push(rule);changed();},full));
+        const count=counts(rule);
+        const choice=button(shown,()=>{rules.push(rule);changed();},full);
+        const line=row(choice,hint(String(count)));
+        if(!count) line.lastChild.dataset.empty="yes";
+        line.classList.add("ri-choice");
+        chips.append(line);
       }
       adder.append(el("h4",{className:"ri-rule-group",textContent:name}),chips);
     }
@@ -3361,9 +3558,7 @@ export function documentPanel(context, pool) {
       hint(t("Orange means no matches. Click a rule to remove it.")),
       button(t("Remove profile"),()=>{delete doc.profiles[doc.profile];doc.profile="";changed();}));
   }
-  function drawParts() {
-    const group = el("details", {open: expanded.has("parts")}, [el("summary", {textContent:t("Cover, contents and history")})]);
-    group.ontoggle = () => { if (group.isConnected) group.open ? expanded.add("parts") : expanded.delete("parts"); };
+  function drawParts(group) {
     for (const [k,name] of [["subtitle",t("Subtitle")],["version",t("Version override")],["date",t("Date")]]) {
       const field = input(name, doc[k] ?? "");
       field.onchange = () => { doc[k] = field.value.trim(); void save(); };
@@ -3389,7 +3584,7 @@ export function documentPanel(context, pool) {
       };
       group.append(row(toggle,button("↑",()=>move(i-1),t("Move up")),button("↓",()=>move(i+1),t("Move down"))));
     });
-    group.append(hint(t("Version, date, author, comment. The last row supplies the cover version.")),
+    historyPane.replaceChildren(label(t("Change history")),hint(t("Version, date, author, comment. The last row supplies the cover version.")),
       button(describe === "history" ? t("Cancel") : t("Choose the history note"), () => {
         describe = describe === "history" ? null : "history"; render();
       }));
@@ -3397,9 +3592,9 @@ export function documentPanel(context, pool) {
       const chosen = lookup.get(doc.historyId);
       const history = row(hint(chosen?.title ?? t("Missing note")),button(t("Detach"),()=>{delete doc.historyId; changed();}));
       if (!chosen) history.dataset.missing = "yes";
-      group.append(history);
+      historyPane.append(history);
     }
-    options.append(group);
+
   }
   function drawTree(items, depth = 1) {
     items.forEach((item, index) => {
@@ -3437,7 +3632,11 @@ export function documentPanel(context, pool) {
       }));
       if (item.chapter && item.noteId) controls.append(button(t("Detach"), () => { delete item.noteId; changed(); }));
       controls.append(button("×", () => { items.splice(index,1,...item.children); describe = null; changed(); }, t("Remove placement")));
-      entry.append(controls);
+      for(const b of controls.children) if(b.textContent.length===1) b.textContent=b.title;
+      const menu=el("details",{className:"ri-actions"},[el("summary",{textContent:"⋯",ariaLabel:t("Actions")}),controls]);
+      menu.onkeydown=e=>{if(e.key==="Escape"){menu.open=false;menu.firstChild.focus();}};
+      entry.firstChild.prepend(el("span",{textContent:"⠿",title:t("Drag to reorder")}));
+      entry.firstChild.append(menu);
       dragFrom(entry, {uid:item.uid});
       dropAt(entry,item.uid);
       tree.append(entry);
@@ -3498,10 +3697,16 @@ export function documentPanel(context, pool) {
   }
   function render() {
     if (disposed) return;
-    generate.hidden = !doc;
+    const standalone=panel.contains(status);
+    profileControl?.dispose();
+    profileControl=undefined;
+    generate.hidden = !doc || panel.hidden;
+    panel.replaceChildren();
+    if(standalone) panel.append(status,generate);
+    panel.classList.toggle("ri-library",!doc);
     generate.disabled = !doc?.items.length || failed;
     options.replaceChildren();
-    summary.replaceChildren();
+
     const storage = el("details",{},[el("summary",{textContent:t("Where is this saved?")}),
       hint(t("Documents are stored in plugin data, included in backups and synced when sync is enabled."))]);
     options.append(storage);
@@ -3510,14 +3715,18 @@ export function documentPanel(context, pool) {
       if (!records.size) library.append(hint(t("No documents yet")));
       const name = input(t("Document title"));
       welcome(name);
+      panel.append(library,editor,options,diagnostics);
       for (const [id,title] of records) library.append(button(title || t("Document unavailable"), () => open(id)));
       return;
     }
     const name = input(t("Document title"), doc.title || t("Untitled"));
     name.onchange = () => { doc.title = name.value.trim() || t("Untitled"); name.value = doc.title; void save(); };
-    const tools = row(button(t("Documents"), async () => { await pending; if (!failed) void open(null); }),
+    const documentsButton=button(t("Documents"), async () => { await pending; if (!failed) void open(null); });
+    const tools = row(documentsButton,
       button(t("Duplicate"), () => create({...structuredClone(doc), importId:undefined, title: doc.title + " · " + t("Copy")})),
       button(t("Delete"), () => { confirming = true; render(); }));
+    const manage=el("details",{className:"ri-manage"},[el("summary",{textContent:"⋯",ariaLabel:t("Actions")}),...Array.from(tools.children).slice(1)]);
+    tools.append(manage);
     if (confirming) tools.replaceChildren(hint(t("Delete this document? Notes stay unchanged.")),
       button(t("Cancel"), () => { confirming = false; render(); }),
       button(t("Delete document"), async () => {
@@ -3526,25 +3735,58 @@ export function documentPanel(context, pool) {
         panel.inert = false;
         if (!failed) await open(null);
       }));
-    const chapter = button(t("+ Chapter"), () => { doc.items.push({uid:uid(),chapter:true,label:t("Chapter"),children:[]}); changed(); });
+    const chapter = button(t("+ Add chapter"), () => { doc.items.push({uid:uid(),chapter:true,label:t("Chapter"),children:[]}); changed(); });
     tree.replaceChildren();
     numbers.clear();
     numbering.clear();
     builderModel(doc, [...lookup.values()], [], numbering);
     drawTree(doc.items);
-    drawParts();
-    const placedSources = notes.filter(note => numbers.has(note.id)).map(documentSource);
-    drawProperties(placedSources);
     const end = hint(t("Drop here to append"));
     dropAt(end);
     tree.append(end);
-    editor.replaceChildren(tools, name, hint(t("Move a chapter with its children. Indent for a sublevel.")), chapter, tree);
-    drawLibrary();
-    summary.append(label(t("Preview document")), hint(t("Choose a profile, then check the pages before printing.")));
-    const placed = notes.filter(note => numbers.has(note.id));
-    const catalog = settingsCatalog(placed), sources = placed.map(documentSource);
-    drawProfiles(catalog,sources);
-    drawTemplates(catalog,sources);
+    doc.profiles ??= {};
+    doc.omit ??= [];
+    const heading=el("div",{className:"ri-heading"},[view?label(views[view]):name,tools]);
+    heading.append(hint(t("Documents")+" / "+doc.title+"  ·  "+numbers.size+" "+t("Notes")));
+    panel.append(heading,navigation(views,view,navigate));
+    if(!view || view===1) mountProfile();
+    if(!view){
+      const contents=toggleButton(t("Table of contents"),!doc.omit.includes("contents"),()=>{
+        doc.omit=doc.omit.includes("contents")?doc.omit.filter(p=>p!=="contents"):[...doc.omit,"contents"];changed();
+      });
+      contents.textContent=t("Table of contents");
+      const output=col(profileRow,button(t("Properties")+"   ·   "+(doc.properties?.length??0)+"   ›",()=>navigate(2)),contents);
+      output.classList.add("ri-output");
+      editor.replaceChildren(label(t("Document outline")),tree,chapter,label(t("Output")),output);
+      drawLibrary();
+      panel.append(library,editor);
+    }else{
+      const pane=view===5 ? historyPane : el("section");
+      if(view===4 || view===5) drawParts(pane);
+      if(view===4) pane.append(cover);
+      if(view<=3){
+        const placed=notes.filter(note=>numbers.has(note.id));
+        const sources=placed.map(documentSource);
+        if(view===1){
+          const manage=col(label(t("Reader profile")),profileRow);
+          drawProfiles(manage,settingsCatalog(placed),sources);
+          const choices=manage.querySelector(".ri-rule-menu");
+          if(choices){
+            pane.classList.add("ri-profile");
+            pane.append(choices);
+          }
+          pane.append(manage);
+        }
+        if(view===2) drawProperties(pane,sources);
+        if(view===3) drawTemplates(pane,settingsCatalog(placed),sources);
+      }
+      if(describe==="history") drawLibrary();
+      if(describe==="history") panel.append(library);
+      else pane.classList.add("ri-wide");
+      pane.classList.add("ri-pane");
+      panel.append(pane);
+    }
+    panel.append(diagnostics);
   }
   async function build(rows, logos) {
     await pending;
@@ -3558,7 +3800,7 @@ export function documentPanel(context, pool) {
       diagnostics.append(hint(t("Some lines were hidden because they mention a hidden note.")));
     return result;
   }
-  return { panel, generate, diagnostics, status, build, showList, settings: { dispose() { disposed = true; } } };
+  return { panel, generate, cover, hasDocument:()=>!!doc,back:async()=>{await pending;if(!failed)open(null);}, diagnostics, status, build, showList, settings: { dispose() { profileControl?.dispose(); disposed = true; } } };
 }
 
 // Read-only settings forms. Keep entries in arrays so a duplicate name

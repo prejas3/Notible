@@ -44,7 +44,10 @@ try {
     window.surface = () => {
       document.body.replaceChildren();
       return mod.mountSurface({pluginData,data:{objects,types:{list:async()=>[]}},
-        ui:{mountSelect:()=>({dispose(){}})}},{container:document.body});
+        ui:{mountSelect:(host,opts)=>{
+          for(const {label,value} of opts.options) host.append(Object.assign(document.createElement("button"),{textContent:label,onclick:()=>opts.onChange(value)}));
+          return {dispose(){}};
+        }}},{container:document.body});
     };
     window.mount = async () => {
       const ui = window.ui = mod.documentPanel({pluginData,data:{objects}},rows);
@@ -63,6 +66,7 @@ try {
   await page.getByPlaceholder("Document title").fill("Garden");
   await click("Create");
   for (const [filter,name] of [["Project","Dawn"],["Workspace","Orbit"],["Folder","Amber"]]) {
+    await page.locator("summary",{hasText:"Filter"}).click();
     await page.getByText(filter,{exact:true}).click();
     await click(name);
     assert.equal(await notes.count(),1);
@@ -72,18 +76,25 @@ try {
   await page.getByPlaceholder("Search titles…").fill("fer");
   assert.equal(await notes.count(),1);
   await page.getByPlaceholder("Search titles…").fill("");
-  await click("+ Chapter");
+  await click("+ Add chapter");
   await click("Add note · Rose");
+  await entries.last().locator("summary").click();
   await entries.last().getByLabel("Indent",{exact:true}).click();
-  await click("+ Chapter");
+  await click("+ Add chapter");
   await notes.first().dragTo(page.getByText("Drop here to append"));
   assert.equal(await entries.count(),4);
+  await entries.last().locator("summary").click();
   await entries.last().getByLabel("Indent",{exact:true}).click();
   assert.match(await notes.first().innerText(),/1\.1, 2\.1/);
+  await entries.first().locator("summary").focus();
+  await page.keyboard.press("Enter");
   await click("Numbered");
   assert.equal(await entries.nth(1).getByLabel("Unnumbered").count(),1);
+  await entries.first().locator("summary").focus();
+  await page.keyboard.press("Enter");
   await click("Unnumbered");
   assert.match(await notes.first().innerText(),/1\.1, 2\.1/);
+  await entries.nth(2).locator("summary").click();
   await entries.nth(2).getByLabel("Move up").click();
   await entries.nth(3).dragTo(entries.first());
   assert.match(await entries.first().innerText(),/Rose/);
@@ -108,10 +119,12 @@ try {
   assert.ok(await page.evaluate(async()=>{rows[3].trashed=true;return (await ui.build(rows)).blocked;}));
   assert.equal(await page.locator("[data-missing=yes]").count(),2);
   await page.evaluate(()=>{db.values().next().value.version++;});
-  await click("+ Chapter");
+  await click("+ Add chapter");
   await click("Reload");
   assert.equal(await entries.count(),4);
+  await page.locator(".ri-manage summary").click();
   await click("Duplicate");
+  await page.locator(".ri-manage summary").click();
   await click("Delete");
   await click("Delete document");
   await page.getByRole("button",{name:"Garden",exact:true}).waitFor();
@@ -136,9 +149,10 @@ try {
   assert.equal(await page.getByRole("button",{name:"Optional",exact:true}).first().getAttribute("aria-pressed"),"true");
   await page.getByText("Profiles",{exact:true}).click();
   await click("New profile");
-  await page.getByText("Add hiding rule",{exact:true}).click();
+
   assert.equal(await page.getByRole("button",{name:"Hide heading · Not placed"}).count(),0);
   await click("Hide row · note · Plant name");
+  await click("Templates");
   assert.doesNotMatch(await page.locator(".ri-sample").innerText(),/Plant name/);
   await page.evaluate(async () => {
     rows[3].trashed = false;
@@ -146,20 +160,30 @@ try {
     rows[4].content = "##   INTERNAL:  \nCANARYB";
     await ui.build(rows);
   });
+  await click("Outline");
   await click("Add note · Fern");
-  await page.getByText("Add hiding rule",{exact:true}).click();
+  await click("Profiles");
+
   const headingChoice = page.getByRole("button",{name:/^Hide heading · internal/i});
   assert.equal(await headingChoice.count(),1,"one heading choice across spelling variants");
   await headingChoice.click();
   // Two Bloom placements plus Fern.
   await page.getByRole("button",{name:/Hide heading · Internal · 3 ×/i}).waitFor();
-  await page.getByText("Add hiding rule",{exact:true}).click();
+
   assert.equal(await headingChoice.count(),1,"no duplicate choice after adding the chip");
   await page.evaluate(()=>mount());
   await click("Start with an example");
   await entries.nth(2).waitFor();
   assert.deepEqual(await page.evaluate(()=>[rows.length,db.size]),[5,2]);
   await page.evaluate(()=>{window.app=surface();});
+  await page.locator(".ri-required").waitFor();
+  await page.locator(".ri-field input").fill("Garden notes");
+  assert.equal(await page.locator(".ri-required").isVisible(),false);
+  await page.keyboard.press("Control+k");
+  assert.equal(await page.evaluate(()=>document.activeElement.placeholder),"Find a setting   Ctrl K");
+  await page.keyboard.type("layout");
+  await page.keyboard.press("Enter");
+  await page.locator(".ri-nav [aria-current=true]",{hasText:"Page layout"}).waitFor();
   await click("Document");
   await click("Weather journal");
   await click("Preview document");
@@ -215,12 +239,13 @@ try {
   assert.equal(await page.locator(".ri-outline").isVisible(),false);
   await checkWidth(0.85);
   await click("Edit selection");
+  await click("Outline");
   await click("Add note · Bloom");
   await page.getByText("Profiles",{exact:true}).click();
   await click("New profile");
   await page.getByPlaceholder("Profile name").fill("Visitor");
-  await page.getByText("Add hiding rule",{exact:true}).click();
   await click("Hide note · season = spring");
+  await click("Outline");
   assert.match(await entries.last().innerText(),/Hidden in profile Visitor/);
   await page.evaluate(()=>{rows[4].content += "\nRemember Bloom.";});
   await page.setViewportSize({width:720,height:960});
@@ -242,14 +267,14 @@ try {
   await page.getByPlaceholder("Document title").fill("Jobs");
   await click("Create");
   await click("Add note · Ledger export");
-  await page.getByText("Properties to show",{exact:true}).click();
+  await click("Properties");
   await click("Scheduled");
   assert.equal(await page.getByRole("button",{name:"Scheduled",exact:true}).getAttribute("aria-pressed"),"true");
   await page.getByText("Profiles",{exact:true}).click();
   await click("New profile");
   await page.getByPlaceholder("Profile name").fill("Klient");
   await page.getByPlaceholder("Profile name").blur();
-  await page.getByText("Add hiding rule",{exact:true}).click();
+
   for (const name of ["Hide blocks · Code blocks","Hide blocks · Code blocks · sql","Hide blocks · Code blocks · xml",
     "Hide blocks · Mermaid diagrams","Hide blocks · Images","Hide blocks · Quotes","Hide blocks · Dividers","Hide blocks · Markdown tables",
     "Hide blocks · Task lists","Hide blocks · Columns","Hide blocks · Code comparison","Hide blocks · Live lists","Hide property · Scheduled"])
@@ -258,7 +283,6 @@ try {
   assert.equal(await page.locator(".ri-rule-menu .reportit-chip",{hasText:/^Code blocks · sql$/}).count(),1,"short label inside the Blocks group");
   await click("Hide blocks · Code blocks");
   await page.getByRole("button",{name:"Hide blocks · Code blocks · 1 ×"}).waitFor();
-  await page.getByText("Add hiding rule",{exact:true}).click();
   await click("Hide blocks · Columns");
   assert.equal(await page.getByRole("button",{name:"Hide blocks · Columns · 0 ×"}).getAttribute("data-empty"),"yes");
   await click("Preview document");
