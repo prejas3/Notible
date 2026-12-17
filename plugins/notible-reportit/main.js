@@ -1545,7 +1545,7 @@ function mountSurface(context, { container }) {
     }
     let quickLinks = mem.quickLinks !== false, quickCover = mem.quickCover !== false;
     const linkSwitch = printSwitch(t("Clickable contents in PDF"),quickLinks,on=>{ quickLinks=on; });
-    const coverSwitch = printSwitch(t("Cover"),quickCover,on=>{ quickCover=on; });
+    const coverSwitch = printSwitch(t("Cover"),quickCover,on=>{ quickCover=on; numberLabel(); });
     const flowSwitch = printSwitch(t("Each note on a new page"), pageFlow === "separate",
       on => { pageFlow = on ? "separate" : "continuous"; });
     flowSwitch.title = t("Turn off to let notes flow continuously.");
@@ -1558,8 +1558,10 @@ function mountSurface(context, { container }) {
       onChange: (value) => { footerAlignValue = value; saveMemory(); },
     }));
     let numberPages = mem.pageNumbers === true;
-    const numberSwitch = printSwitch(t("Number pages (including cover)"), numberPages,
+    const numberSwitch = printSwitch("", numberPages,
       on => { numberPages = on; });
+    const numberLabel = () => { numberSwitch.textContent = quickCover ? t("Number pages (including cover)") : t("Number pages"); };
+    numberLabel();
     const logoInput = el("input", { className: "reportit-logo-input-native", type: "file", accept: "image/png,image/jpeg,image/webp,image/gif", hidden: true });
     const logoChoose = el("button", { type: "button", className: "ri-pill", textContent: t("Choose image"), ariaLabel: t("Choose footer logo") });
     const logoStatus = el("span", { className: "reportit-logo-status", textContent: t("No logo chosen") });
@@ -1879,29 +1881,39 @@ function mountSurface(context, { container }) {
     const zoomKey = "notible.reportit.previewZoom";
     const presets = [["width",t("Fit width")],["page",t("Fit page")],
       ...[50,75,100,125,150,175,200].map(n=>[String(n),n+"%"])];
-    let modeZoom = "width", percent = 100;
-    try {
-      const saved = localStorage.getItem(zoomKey);
-      if (saved==="page" || (+saved>=50 && +saved<=200)) modeZoom=saved;
+    // Each mode keeps its own choice: Quick report opens at 100% as before
+    // 0.10.1, Document at Fit width.
+    const zoomDefaults = {quick:"100",document:"width"}, zoomChoice = {...zoomDefaults};
+    let percent = 100;
+    const zoomMode = () => documentMode ? "document" : "quick";
+    for (const mode of Object.keys(zoomChoice)) try {
+      const saved = localStorage.getItem(zoomKey+"."+mode);
+      if (saved==="width" || saved==="page" || (+saved>=50 && +saved<=200)) zoomChoice[mode]=saved;
     } catch { /* Storage is optional in embedded viewers. */ }
     const control = (label,textContent,onclick)=>el("button",{type:"button",className:"reportit-chip",ariaLabel:label,title:label,textContent,onclick});
     function updateZoom() {
       if (!preview.clientWidth) return;
       const width = (preview.clientWidth-26)*25.4/210/96;
       const height = (parseFloat(getComputedStyle(preview).maxHeight)-26)*25.4/297/96;
-      const zoom = modeZoom==="width" ? width : modeZoom==="page" ? Math.min(width,height) : +modeZoom/100;
+      const choice = zoomChoice[zoomMode()];
+      const zoom = choice==="width" ? width : choice==="page" ? Math.min(width,height) : +choice/100;
       percent = Math.round(100*zoom);
       scale.textContent = percent+"% · A4 ▾";
       preview.style.setProperty("--ri-zoom",String(zoom));
+      for (const item of menu.children) item.setAttribute("aria-current",String(item.dataset.zoom===choice));
     }
     function chooseZoom(value) {
-      modeZoom=value;
-      try { localStorage.setItem(zoomKey,value); } catch { /* session only */ }
+      const mode = zoomMode();
+      zoomChoice[mode]=value;
+      try { localStorage.setItem(zoomKey+"."+mode,value); } catch { /* session only */ }
       updateZoom();
     }
     const step = delta=>chooseZoom(String(Math.max(50,Math.min(200,percent+delta))));
-    const menu = el("div",{className:"ri-document-menu",popover:"auto"},presets.map(([value,label])=>
-      control(label,label,()=>{menu.hidePopover();chooseZoom(value);scale.focus();})));
+    const menu = el("div",{className:"ri-document-menu ri-zoom-menu",popover:"auto"},presets.map(([value,label])=>{
+      const item = control(label,label,()=>{menu.hidePopover();chooseZoom(value);scale.focus();});
+      item.dataset.zoom = value;
+      return item;
+    }));
     const scale = control(t("Preview zoom"),"",()=>{});
     keepPlaced(menu,()=>{
       const rect = scale.getBoundingClientRect();
@@ -1916,7 +1928,7 @@ function mountSurface(context, { container }) {
       if (!e.ctrlKey || !["+","=","-","0"].includes(e.key)) return;
       e.preventDefault();
       e.stopPropagation();
-      if (e.key==="0") chooseZoom("width");
+      if (e.key==="0") chooseZoom(zoomDefaults[zoomMode()]);
       else step(e.key==="-"?-10:10);
     });
     previewWrap.addEventListener("wheel",e=>{
@@ -2304,6 +2316,9 @@ const styles = `
 .ri-zoom { display:flex; gap:4px; align-items:center; }
 .ri-zoom .ri-document-menu { width:150px; max-height:50vh; overflow:auto; }
 .ri-zoom .ri-document-menu button.reportit-chip:last-child { color:inherit; }
+.ri-zoom-menu button.reportit-chip[aria-current=true] { color:var(--notible-accent); font-weight:600; }
+.ri-zoom-menu button.reportit-chip[aria-current=true]::after { content:"✓"; margin-left:auto; }
+.ri-zoom-menu button.reportit-chip { display:flex; }
 .reportit-preview-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .ri-pages { display: flex; min-width: 0; gap: 14px; }
 .ri-pages .reportit-preview { flex: 1; min-width: 0; }

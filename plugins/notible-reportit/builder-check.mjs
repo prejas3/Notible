@@ -214,6 +214,11 @@ try {
   await page.keyboard.press("Enter");
   await page.locator(".ri-nav [aria-current=true]",{hasText:"Page layout"}).waitFor();
   assert.deepEqual(await switches.evaluateAll(nodes => nodes.map(n=>n.getAttribute("aria-pressed"))),["false","true","true","true"]);
+  // The page-number label only mentions the cover while there is one.
+  await click("Cover");
+  await page.getByRole("button",{name:"Number pages",exact:true}).waitFor();
+  await click("Cover");
+  await page.getByRole("button",{name:"Number pages (including cover)",exact:true}).waitFor();
   await click("Logos & footer");
   const logos = page.locator(".ri-cover-logos");
   assert.equal(await logos.locator("input").count(),2);
@@ -287,7 +292,11 @@ try {
   await page.keyboard.press("Control+-");
   assert.match(await zoom.innerText(),/^100%/);
   await zoom.click();
+  assert.deepEqual(await page.locator(".ri-zoom-menu [aria-current=true]").allInnerTexts(),["100%"]);
   await click("Fit page");
+  await zoom.click();
+  assert.deepEqual(await page.locator(".ri-zoom-menu [aria-current=true]").allInnerTexts(),["Fit page"]);
+  await page.keyboard.press("Escape");
   assert.ok(await page.locator(".reportit-preview").evaluate(n=>n.querySelector(".rp-page").getBoundingClientRect().height <= n.clientHeight));
   await page.keyboard.press("Control+0");
   await checkWidth(0.85);
