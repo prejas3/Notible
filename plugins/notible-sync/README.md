@@ -1,5 +1,22 @@
 # Notible Sync
 
+## Choose a destination
+
+Google Drive remains the default. On Windows with folder support, open
+**Settings → Sync → Choose sync folder** and select the same parent folder
+on each computer. It can be a NAS share, USB disk or a folder replicated
+by Syncthing or Nextcloud. Notible creates a **Notible Sync** subfolder.
+Create a pairing key once and enter it on your other devices. The key stays
+on the devices. Only encrypted snapshots and media go into the exchange.
+
+The database stays local. If a drive goes offline, reconnect it and choose
+**Synchronise now**. Network notifications and exclusive creation depend
+on the filesystem. Sync also polls and ignores provider conflict copies.
+The exchange supports 64 MiB per file, 20,000 files and 1 GiB total.
+**Use Google Drive** switches back and leaves the folder contents in place.
+
+## Google Drive
+
 > **Two sync plugins, two purposes.** This one (`notible.sync`) is the version
 > **with pairing**: the key never leaves your devices, and adding another
 > machine takes a deliberate step. The version **without pairing**

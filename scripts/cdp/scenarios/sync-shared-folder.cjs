@@ -21,13 +21,18 @@ const { document099, legacyMarkdown } = require("./compat-099-fixture.cjs");
 const { openObject } = require("../../demo/lib.cjs");
 
 const repo = path.resolve(__dirname, "../../..");
-const pluginDir = path.join(repo, "plugins/notible-sync-simple");
+const paired = process.env.SYNC_PAIRED === "1";
+const pluginDir = path.join(repo, paired ? "plugins/notible-sync" : "plugins/notible-sync-simple");
 const ROOT = process.env.NOTIBLE_SANDBOX_ROOT || path.join(os.tmpdir(), "notible-sandboxes");
 // Hive #17: names unique to this run, so a run never stops, deletes or shares
 // with a sandbox someone else started; `owned` is what cleanup may touch.
 const RUN = `${process.pid.toString(36)}-${randomBytes(3).toString("hex")}`;
 const SHARED = `claude-sync-${RUN}`;
 const sharedPath = path.join(ROOT, ".shared", SHARED);
+// SYNC_PICK=1 exercises the shipping picker. NOTIBLE_12_EXE runs A on the
+// previous Core over the original sandbox transport for wire compatibility.
+const pick = paired || process.env.SYNC_PICK === "1";
+const exchange = pick ? path.join(sharedPath, paired ? "Notible Sync" : "Notible Sync Simple") : sharedPath;
 const owned = new Map(); // sandbox name -> pid, once start reported it
 const SIZE = process.env.SYNC_SIZE || "1024x700";
 const SHOTS = process.env.SYNC_SHOTS;
@@ -42,7 +47,7 @@ async function open(name, exe) {
   if (existsSync(path.join(ROOT, name))) throw new Error(`sandbox ${name} already exists; not this run's, left alone`);
   owned.set(name, null); // claimed before start, so a half-started instance is cleaned up too
   const env = exe ? { ...process.env, NOTIBLE_SANDBOX_EXE: exe } : process.env;
-  const info = JSON.parse(sandboxCommand(env, "start", name, "--size", SIZE, "--shared", SHARED));
+  const info = JSON.parse(sandboxCommand(env, "start", name, "--size", SIZE, ...(pick ? [] : ["--shared", SHARED])));
   owned.set(name, info.pid);
   const browser = await chromium.connectOverCDP(info.cdp);
   const page = browser.contexts()[0].pages()[0];
@@ -50,9 +55,9 @@ async function open(name, exe) {
   return { name, browser, page };
 }
 
-async function install({ name, page }) {
-  sandboxCli("pick", name, pluginDir.split(path.sep).join("/"));
-  const manifest = readFileSync(path.join(pluginDir, "plugin.json"), "utf8");
+async function install({ name, page }, source = pluginDir) {
+  sandboxCli("pick", name, source.split(path.sep).join("/"));
+  const manifest = readFileSync(path.join(source, "plugin.json"), "utf8");
   await page.evaluate(async (manifest) => {
     const invoke = window.__TAURI_INTERNALS__.invoke;
     const picked = await invoke("pick_folder");
@@ -70,15 +75,16 @@ const invoke = (page, command, args) => page.evaluate(([c, a]) => window.__TAURI
 /** Settings → Sync, then "Synchronise now"; returns the status. */
 async function syncNow({ page }) {
   const now = page.getByRole("button", { name: "Synchronise now" });
+  if (paired && !await now.isVisible()) await page.getByText("Synchronise", { exact: true }).click({ timeout: 5000 });
   if (!await now.isVisible()) {
     await page.getByRole("button", { name: "Settings", exact: true }).last().click();
     await page.locator(".core-settings-nav button", { hasText: /^Sync$/ }).click();
   }
   await now.waitFor({ timeout: 15000 });
   await now.click();
-  const status = page.locator(".nsync-now p.status");
+  const status = page.locator(".nsync-now p.status, .nsync-status .status");
   await page.waitForFunction(() => {
-    const el = document.querySelector(".nsync-now p.status");
+    const el = document.querySelector(".nsync-now p.status, .nsync-status .status");
     return el && ["ok", "error"].includes(el.dataset.state);
   }, null, { timeout: 30000 });
   return { state: await status.getAttribute("data-state"), text: await status.innerText() };
@@ -100,21 +106,43 @@ async function shoot(page, file) {
     if (existsSync(sharedPath)) throw new Error(`${sharedPath} already exists; not this run's`);
     mkdirSync(sharedPath, { recursive: true });
     ownShared = true;
-    a = await open(`sync-a-${RUN}`, process.env.NOTIBLE_099_EXE);
+    a = await open(`sync-a-${RUN}`, process.env.NOTIBLE_12_EXE || process.env.NOTIBLE_099_EXE);
     b = await open(`sync-b-${RUN}`);
-    check(await invoke(a.page, "sandbox_shared_available", {}), "the shared folder is offered in a sandbox started with --shared");
-    await install(a);
+    check(await invoke(a.page, "sandbox_shared_available", {}) === !pick, "only --shared enables the test transport");
+    await install(a, process.env.NOTIBLE_12_PLUGIN);
     await install(b);
+    if (process.env.SYNC_TLS === "1") await require("./sync-pinned.cjs")(b.page, invoke);
+
+    if (pick) {
+      for (const { page, name } of [a, b]) {
+        sandboxCli("pick", name, sharedPath);
+        await page.getByRole("button", { name: "Settings", exact: true }).last().click();
+        await page.locator(".core-settings-nav button", { hasText: /^Sync$/ }).click();
+        await page.getByRole("button", { name: "Choose sync folder" }).click({ timeout: 10000 });
+        await page.getByRole("button", { name: "Use Google Drive" }).waitFor({ timeout: 5000 });
+      }
+    }
+    if (paired) {
+      await a.page.getByRole("button", { name: "Create a new key" }).click();
+      const key = await a.page.locator(".nsync-key code").textContent();
+      await b.page.locator("#nsync-pairing-key").fill(key);
+      await b.page.getByRole("button", { name: "Use this key" }).click();
+    }
+    const record = { pluginId: "example.probe", key: "shared:test" };
+    await invoke(a.page, "plugin_data_request", { ...record, op: "set", expectedVersion: 0, value: "from A" });
 
     // 1. A → B.
     const source = document099(legacyMarkdown);
     const note = await invoke(a.page, "create_object", { type: "note", title: "Made on A", content: source, props: "{}", parentId: null });
     const ranA = await syncNow(a);
     check(ranA.state === "ok", `A synchronises through the folder (${ranA.text})`);
-    const files = readdirSync(sharedPath);
-    check(files.some((f) => /^device-.+\.json$/.test(f)) && files.includes("workspace-key.txt"), `A's snapshot and the key are in the folder (${files.join(", ")})`);
+    const files = readdirSync(exchange);
+    const snapshot = files.find((f) => /^device-.+\.json$/.test(f));
+    check(snapshot && files.includes("workspace-key.txt") === !paired, "folder contents match the selected key policy");
+    check(snapshot && !readFileSync(path.join(exchange, snapshot)).includes("Made on A"), "snapshot hides the note title");
     const ranB = await syncNow(b);
     check(ranB.state === "ok", `B synchronises (${ranB.text})`);
+    check((await invoke(b.page, "plugin_data_request", { ...record, op: "get" }))?.value === "from A", "plugin_data arrived on B");
     const onB = await invoke(b.page, "get_object", { id: note.id });
     check(onB?.title === "Made on A" && onB.content === source, "A's 0.99 fixture arrived on B byte for byte");
 
@@ -123,6 +151,20 @@ async function shoot(page, file) {
     await syncNow(b);
     await syncNow(a);
     check((await invoke(a.page, "get_object", { id: note.id }))?.content === edited, "B's updated fixture arrived on A byte for byte");
+
+    if (pick) {
+      const { renameSync } = require("node:fs");
+      const offline = path.join(sharedPath, "unplugged");
+      renameSync(exchange, offline);
+      try {
+        await invoke(a.page, "update_object", { id: note.id, title: "Offline edit" });
+        check((await syncNow(a)).state === "error", "missing exchange reports offline");
+        check(!existsSync(exchange), "offline sync did not create an empty exchange");
+      } finally { renameSync(offline, exchange); }
+      check((await syncNow(a)).state === "ok", "reconnected after remount");
+      await syncNow(b);
+      check((await invoke(b.page, "get_object", { id: note.id }))?.title === "Offline edit", "offline change arrived on B");
+    }
 
     // 2. B → A.
     const back = await invoke(b.page, "create_object", { type: "note", title: "Made on B", content: doc("hello from B"), props: "{}", parentId: null });
@@ -169,6 +211,12 @@ async function shoot(page, file) {
     check(noticeText.length > 0, `B shows a merge notice ("${noticeText.replace(/\s+/g, " ").trim()}")`);
     check(await b.page.locator(".core-plugin-notice-action").count() === 1, "the notice has its Open/Details button");
     check(/A's edit/.test(await body(b.page, note.id)) || /A's edit/.test(JSON.stringify(await invoke(b.page, "list_objects", {}).catch(() => []))), "A's edit is on B (in the note or a copy)");
+
+    if (pick) {
+      await a.page.getByRole("button", { name: "Use Google Drive" }).click();
+      await a.page.getByRole("button", { name: "Sign in with Google" }).waitFor({ timeout: 5000 });
+      check(existsSync(path.join(exchange, snapshot)), "switching back to Drive leaves the folder intact");
+    }
 
     if (SHOTS) {
       for (const theme of ["day", "night"]) {

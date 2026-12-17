@@ -504,6 +504,33 @@ nothing is checked. For rows it does take, it also writes the row's
 `parent_id` through the `in` relation, which supersedes the peer's own `in`
 relations for that object. Rows not in `expected` behave as before.
 
+### Sync destinations
+
+`context.data.sync.folder?` requires `data.sync`. Check for the capability
+before offering folder selection. On Windows, `pick(simple)` opens the Core
+picker and returns null on cancellation or a local `{id, path}` grant.
+Display the path and pass only the opaque ID to subsequent calls. Core
+selects a dedicated child directory for paired or Simple sync.
+
+- `list(id)` returns flat names and SHA-256 revisions. Ignore and warn
+  about entries marked `modified: "conflicted-copy"`.
+- `read(id, name)` and `write(id, name, data, absent?)` exchange base64.
+  A create-only collision returns false. Media and the Simple key are
+  always create-only. `remove(id, name)` cannot remove the key.
+- `watch(id)` waits up to 15 seconds for a change. Keep polling too.
+  `forget(id)` removes local access and retains the remote files.
+
+`context.data.sync.server?` requires both `network` and `data.sync`.
+`pair(origin, pin, code, name)` asks for confirmation and returns an
+opaque ID, vault and device. Use HTTPS with normal certificate validation
+(null pin) or supply a SHA-256 leaf fingerprint obtained independently.
+Core stores the token, origin, pin and vault in Windows Credential Manager.
+`request(id, method, path, data?, revision?)` accepts vault-relative
+`blobs`, `changes` and `leases` routes. Bodies in both directions are base64.
+Use `*` for create-only and the returned ETag for replacement.
+`forget(id)` deletes the local credential. Revoke devices on the server
+to invalidate tokens. The user-facing server transport is still pending.
+
 `context.data.sync.sandboxFolder?` (`available`, `list`, `read`, `write`,
 `remove`) is for agent sandboxes only: a local folder that two sandboxes
 share in place of a cloud drive, so sync can be tested end to end. A real

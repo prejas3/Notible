@@ -105,6 +105,13 @@
     "A short notice after a sync that kept another device's version over yours, brought back a note you deleted, or saved a conflict copy.": "Krótkie powiadomienie po synchronizacji, która zachowała wersję z innego urządzenia zamiast Twojej, przywróciła usuniętą przez Ciebie notatkę albo zapisała kopię konfliktową.",
     "Account & sync": "Konto i synchronizacja",
     "Secure Sync: sync now": "Secure Sync: synchronizuj teraz",
-    "Push this device's snapshot and take in the others.": "Wyślij migawkę tego urządzenia i pobierz pozostałe."
+    "Push this device's snapshot and take in the others.": "Wyślij migawkę tego urządzenia i pobierz pozostałe.",
+    "Choose sync folder": "Wybierz folder synchronizacji",
+    "Use Google Drive": "Użyj Dysku Google",
+    "Folder": "Folder",
+    "Pair this device to enable synchronisation.": "Sparuj to urządzenie, aby włączyć synchronizację.",
+    "Sync through a shared folder. Only paired devices hold the key.": "Synchronizacja przez współdzielony folder. Klucz mają tylko sparowane urządzenia.",
+    "Sync folder unavailable.": "Folder synchronizacji jest niedostępny.",
+    "Also runs when Notible starts and a minute after you change something.": "Synchronizacja uruchamia się też przy starcie Notible i minutę po wprowadzeniu zmian."
   }
 }

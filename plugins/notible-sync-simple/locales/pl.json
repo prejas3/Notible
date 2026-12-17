@@ -89,6 +89,13 @@
     "{count} notes edited on both devices#few": "{count} notatki edytowane na obu urządzeniach",
     "{count} images received#few": "{count} obrazy odebrane",
     "{count} images sent#few": "{count} obrazy wysłane",
-    " + {count} others#few": " + {count} inne urządzenia"
+    " + {count} others#few": " + {count} inne urządzenia",
+    "Choose sync folder": "Wybierz folder synchronizacji",
+    "Use Google Drive": "Użyj Dysku Google",
+    "Folder": "Folder",
+    "Ignored conflicted copies in the sync folder.": "Pominięto kopie konfliktowe w folderze synchronizacji.",
+    "Anyone with access to this folder can read and change your notes. The key is stored beside the snapshots.": "Każdy, kto ma dostęp do tego folderu, może czytać i zmieniać Twoje notatki. Klucz jest przechowywany obok migawek.",
+    "Kept in the folder": "W folderze",
+    "Sync folder unavailable.": "Folder synchronizacji jest niedostępny."
   }
 }

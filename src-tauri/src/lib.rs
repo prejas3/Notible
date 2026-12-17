@@ -10,6 +10,8 @@ mod plugins;
 mod cloud_auth;
 mod cloud_oauth;
 mod sandbox;
+mod sync_target;
+mod sync_http;
 #[cfg(all(windows, debug_assertions))]
 mod dev_monitor;
 mod mcp_cleanup;
@@ -3715,6 +3717,11 @@ pub fn run() {
             sync_media_missing,
             sync_media_read,
             sync_media_write,
+            sync_http::sync_pair,
+            sync_http::sync_request,
+            sync_http::sync_unpair,
+            sync_target::sync_pick,
+            sync_target::sync_folder,
             sandbox::sandbox_shared_available,
             sandbox::sandbox_shared_list,
             sandbox::sandbox_shared_read,

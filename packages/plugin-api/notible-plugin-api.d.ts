@@ -959,6 +959,22 @@ export interface SyncApi {
   markOutboxAttempts(operationIds: string[]): Promise<void>;
   /** Pasted images, added in API 1.6. See `SyncMediaApi`. */
   media: SyncMediaApi;
+  /** User-authorized sync directories. Only the opaque grant is accepted for IO. */
+  folder?: {
+    watch(id: string): Promise<boolean>;
+    pick(simple: boolean): Promise<{ id: string; path: string } | null>;
+    list(id: string): Promise<{ name: string; modified: string }[]>;
+    read(id: string, name: string): Promise<string>;
+    write(id: string, name: string, data: string, absent?: boolean): Promise<boolean>;
+    remove(id: string, name: string): Promise<void>;
+    forget(id: string): Promise<void>;
+  };
+  /** HTTPS origins and optional SHA-256 leaf pins are bound at pairing. */
+  server?: {
+    pair(origin: string, pin: string | null, code: string, name: string): Promise<{ id: string; vault: string; device: string }>;
+    request(id: string, method: "GET" | "PUT" | "DELETE" | "POST", path: string, data?: string, revision?: string): Promise<{ status: number; data: string; revision: string | null }>;
+    forget(id: string): Promise<void>;
+  };
   /** Agent sandboxes only (Hive #9): a local folder two sandboxes share in
    *  place of a cloud drive, so sync can be tested end to end. Absent or
    *  refusing everywhere else; a real build has no code behind it. */

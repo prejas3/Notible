@@ -178,6 +178,9 @@ test("long poll wakes on commit, leases expire and release by owner", async (t) 
   const { call, put, store } = a;
   const lease = () =>
     call("leases", "POST", "A", JSON.stringify({ name: "sync", ttl: 1 }));
+  for (const name of ["media.test.png.bin", "arbitrary"]) {
+    assert.equal((await call("leases", "POST", "A", JSON.stringify({ name }))).status, 403);
+  }
   const id = (await (await lease()).json()).id;
   assert.equal((await lease()).status, 409);
   assert.equal((await call("leases/" + id, "DELETE", "B")).status, 404);

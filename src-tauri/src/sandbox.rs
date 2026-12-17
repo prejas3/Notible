@@ -262,12 +262,62 @@ mod nofollow {
 }
 
 /// The shared folder, contained: valid while it lives (see the pins).
-struct SharedDir {
+pub(crate) struct SharedDir {
+    simple: Option<bool>,
     path: PathBuf,
     _pins: (std::fs::File, std::fs::File),
 }
 
 impl SharedDir {
+    // A grant can only address one dedicated child of the picked directory.
+    pub(crate) fn granted(root: &Path, simple: bool, create: bool) -> Result<Self, String> {
+        let outer = nofollow::pin_dir(root)?;
+        let path = root.join(if simple { "Notible Sync Simple" } else { "Notible Sync" });
+        if root.canonicalize().map_err(|e| e.to_string())? != root {
+            return Err("Sync folder has moved".into());
+        }
+        if create {
+            match std::fs::create_dir(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.to_string()),
+                _ => {}
+            }
+        }
+        let inner = nofollow::pin_dir(&path)?;
+        Ok(Self { path, simple: Some(simple), _pins: (outer, inner) })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn wait_for_change(self) -> bool {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::{
+            Foundation::{INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
+            Storage::FileSystem::{FindFirstChangeNotificationW, FindCloseChangeNotification,
+                FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE},
+            System::Threading::WaitForSingleObject,
+        };
+        let path: Vec<u16> = self.path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: path is terminated and lives through the call. Only this
+        // thread owns the notification handle, closed once after the wait.
+        unsafe {
+            let handle = FindFirstChangeNotificationW(path.as_ptr(), 0,
+                FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
+            drop(self); // never keep the directory pins across a wait
+            if handle == INVALID_HANDLE_VALUE { return false; }
+            let changed = WaitForSingleObject(handle, 15000) == WAIT_OBJECT_0;
+            FindCloseChangeNotification(handle);
+            changed
+        }
+    }
+
+    fn accepts(&self, name: &str) -> bool {
+        shared_name_ok(name) && self.simple.is_none_or(|simple| {
+            !name.to_ascii_lowercase().contains("sync-conflict-") &&
+            ((simple && name == "workspace-key.txt")
+            || (name.starts_with("device-") && name.ends_with(".json"))
+            || (name.starts_with("media.") && name.ends_with(".bin")))
+        })
+    }
+
     fn from_env() -> Result<SharedDir, String> {
         let (dir, root) = shared_config(|key| std::env::var(key).ok())?;
         SharedDir::open(&dir, &root)
@@ -291,11 +341,11 @@ impl SharedDir {
         if real_dir != real_root.join(".shared").join(name) {
             return Err(format!("{} resolves outside the sandboxes' root", dir.display()));
         }
-        Ok(SharedDir { path: shared.join(name), _pins: (outer, inner) })
+        Ok(SharedDir { simple: None, path: shared.join(name), _pins: (outer, inner) })
     }
 
     fn file(&self, name: &str) -> Result<PathBuf, String> {
-        if !shared_name_ok(name) {
+        if !self.accepts(name) {
             return Err(format!("not a shared-folder file name: {name:?}"));
         }
         Ok(self.path.join(name))
@@ -303,7 +353,7 @@ impl SharedDir {
 
     /// The whole file, refused past 64 MiB by bytes actually read (a sparse or
     /// growing file cannot outrun a size checked up front).
-    fn read(&self, name: &str) -> Result<Vec<u8>, String> {
+    pub(crate) fn read(&self, name: &str) -> Result<Vec<u8>, String> {
         let file = nofollow::open_file(&self.file(name)?).map_err(|e| format!("{name}: {e}"))?;
         let mut bytes = Vec::new();
         file.take(SHARED_MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
@@ -313,12 +363,16 @@ impl SharedDir {
         Ok(bytes)
     }
 
-    fn list(&self) -> Result<Vec<SharedFile>, String> {
+    pub(crate) fn list(&self) -> Result<Vec<SharedFile>, String> {
         let mut files = Vec::new();
         for entry in std::fs::read_dir(&self.path).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !shared_name_ok(&name) || nofollow::open_file(&entry.path()).is_err() {
+            if self.simple.is_some() && (name.to_lowercase().contains("sync-conflict-") || name.to_lowercase().contains("(conflicted copy")) {
+                files.push(SharedFile { name, modified: "conflicted-copy".into() });
+                continue;
+            }
+            if !self.accepts(&name) || nofollow::open_file(&entry.path()).is_err() {
                 continue; // dot-files (temp, lock), links, folders
             }
             if files.len() >= SHARED_MAX_FILES {
@@ -339,7 +393,7 @@ impl SharedDir {
     /// sandbox never reads half a snapshot (dot-files are not valid names, so
     /// list skips them). With `if_absent`, an existing file is left alone and
     /// false comes back; the lock makes "check, then rename" atomic.
-    fn write(&self, name: &str, bytes: &[u8], if_absent: bool) -> Result<bool, String> {
+    pub(crate) fn write(&self, name: &str, bytes: &[u8], if_absent: bool) -> Result<bool, String> {
         let path = self.file(name)?;
         if bytes.len() as u64 > SHARED_MAX_BYTES {
             return Err("file too large for the shared folder (max 64 MB)".into());
@@ -369,8 +423,28 @@ impl SharedDir {
             .write(true)
             .create_new(true)
             .open(&temp)
-            .and_then(|mut file| file.write_all(bytes))
-            .and_then(|_| std::fs::rename(&temp, &path));
+            .and_then(|mut file| { file.write_all(bytes)?; file.sync_all() })
+            .and_then(|_| {
+                // A cloud client can race our lock. Publish create-only files
+                // without replacement even if another writer ignored it.
+                #[cfg(windows)]
+                if if_absent {
+                    use std::os::windows::ffi::OsStrExt;
+                    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+                    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+                    let (src, dst) = (wide(&temp), wide(&path));
+                    // SAFETY: both UTF-16 paths are terminated and live through the call.
+                    if unsafe { MoveFileW(src.as_ptr(), dst.as_ptr()) } == 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    return Ok(());
+                }
+                std::fs::rename(&temp, &path)
+            });
+        if if_absent && written.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists) {
+            let _ = std::fs::remove_file(&temp);
+            return Ok(false);
+        }
         written.map_err(|e| {
             let _ = std::fs::remove_file(&temp);
             e.to_string()
@@ -378,7 +452,7 @@ impl SharedDir {
         Ok(true)
     }
 
-    fn delete(&self, name: &str) -> Result<(), String> {
+    pub(crate) fn delete(&self, name: &str) -> Result<(), String> {
         match std::fs::remove_file(self.file(name)?) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
             _ => Ok(()),
@@ -479,6 +553,24 @@ mod shared_folder_tests {
     }
     fn gate(env: &HashMap<&'static str, String>) -> Result<(PathBuf, PathBuf), String> {
         shared_config(|key| env.get(key).cloned())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn granted_folders_are_separate_and_constrained() {
+        let temp = Root::new("pick");
+        let root = temp.0.canonicalize().unwrap();
+        let secure = SharedDir::granted(&root, false, true).unwrap();
+        let simple = SharedDir::granted(&root, true, true).unwrap();
+        for bad in ["../device-a.json", "workspace-key.txt", "notes.sqlite", "device-a.sync-conflict-1.json"] {
+            assert!(secure.write(bad, b"x", false).is_err());
+        }
+        assert!(simple.write("workspace-key.txt", b"key", true).unwrap());
+        assert!(!simple.write("workspace-key.txt", b"other", true).unwrap());
+        assert_eq!(simple.read("workspace-key.txt").unwrap(), b"key");
+        assert!(secure.list().unwrap().is_empty());
+        secure.write("device-test.json", b"ciphertext", false).unwrap();
+        assert_eq!(secure.list().unwrap().len(), 1);
     }
 
     /// The real (release) build refuses even with a complete, valid sandbox

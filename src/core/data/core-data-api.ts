@@ -386,6 +386,20 @@ export const coreDataApi: DataApi & { media: DataApi["media"] & { readOwned: (pl
       read: (filename) => syncMediaRead(filename),
       write: (filename, dataBase64) => syncMediaWrite(filename, dataBase64),
     },
+    folder: {
+      watch: (id) => invoke("sync_folder", { id, op: "watch" }),
+      pick: (simple) => invoke("sync_pick", { simple }),
+      list: (id) => invoke("sync_folder", { id, op: "list" }),
+      read: (id, name) => invoke("sync_folder", { id, op: "read", name }),
+      write: (id, name, data, absent) => invoke("sync_folder", { id, op: "write", name, data, absent }),
+      remove: (id, name) => invoke("sync_folder", { id, op: "delete", name }),
+      forget: (id) => invoke("sync_folder", { id, op: "forget" }),
+    },
+    server: {
+      pair: (origin, pin, code, name) => invoke("sync_pair", { origin, pin, code, name }),
+      request: (id, method, path, data, revision) => invoke("sync_request", { id, method, path, data, revision }),
+      forget: (id) => invoke("sync_unpair", { id }),
+    },
     // SYNC-TRANSPORT (Hive #9): Rust refuses every call outside an agent sandbox.
     sandboxFolder: {
       available: () => invoke<boolean>("sandbox_shared_available"),

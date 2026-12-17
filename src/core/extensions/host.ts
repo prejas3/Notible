@@ -1142,6 +1142,20 @@ function scopedDataApi(dataApi: DataApi, manifest: PluginManifest, onTypeUpsert?
         read: guard("data.sync", dataApi.sync?.media?.read ?? unavailableDataApi.sync.media.read),
         write: guard("data.sync", dataApi.sync?.media?.write ?? unavailableDataApi.sync.media.write),
       },
+      folder: dataApi.sync?.folder && {
+        watch: guard("data.sync", dataApi.sync.folder.watch),
+        pick: guard("data.sync", dataApi.sync.folder.pick),
+        list: guard("data.sync", dataApi.sync.folder.list),
+        read: guard("data.sync", dataApi.sync.folder.read),
+        write: guard("data.sync", dataApi.sync.folder.write),
+        remove: guard("data.sync", dataApi.sync.folder.remove),
+        forget: guard("data.sync", dataApi.sync.folder.forget),
+      },
+      server: permissions.has("network") && dataApi.sync?.server ? {
+        pair: guard("data.sync", dataApi.sync.server.pair),
+        request: guard("data.sync", dataApi.sync.server.request),
+        forget: guard("data.sync", dataApi.sync.server.forget),
+      } : undefined,
       // SYNC-TRANSPORT (Hive #9): agent sandboxes only. Rust compiles the
       // commands out of release builds and refuses them outside a sandbox
       // with a shared folder; this guard adds the data.sync permission.

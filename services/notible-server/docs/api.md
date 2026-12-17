@@ -45,7 +45,7 @@ GET returns 200, `ETag: "<revision>"`, Content-Length and `application/octet-str
 
 ### Leases
 
-POST `{"name":"sync","ttl":30}` to obtain 201 with `{id,expires}`. TTL is 1–60 whole seconds and defaults to 30. A competing acquisition returns 409. A lease blocks other devices' mutations to that exact name. A generic name is a cooperative lock for clients that agree to use it. It grants no write permission. Peer snapshots cannot be leased. DELETE the returned ID to release early and receive `{"ok":true}`. Missing, foreign and expired IDs return 404.
+POST `{"name":"sync","ttl":30}` to obtain 201 with `{id,expires}`. TTL is 1–60 whole seconds and defaults to 30. A competing acquisition returns 409. Only the cooperative lock **sync** is accepted. It grants no write permission. Snapshot names, media names and other lock names are refused with 403. DELETE the returned ID to release early and receive `{"ok":true}`. Missing, foreign and expired IDs return 404.
 
 ### Example
 

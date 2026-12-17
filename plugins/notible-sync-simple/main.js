@@ -2071,6 +2071,8 @@ export function readConflictDescriptors(snapshot) {
 const PROVIDER = "google.drive.file";
 
 class Google {
+  kind = "google-drive";
+  capabilities = { conditionalWrite: false, changeFeed: false, leases: false };
   constructor(storage, oauth) {
     this.storage = storage;
     this.oauth = oauth;
@@ -2238,9 +2240,7 @@ class Google {
 //   download(id) -> Uint8Array          upload(name, bytes, existingId?, folder?) -> id
 //   delete(id)
 // The shared folder is flat, so a "folder" is a name prefix: snapshots and
-// the key at the top, media under "media.". Core only offers it inside an
-// agent sandbox started with --shared (docs/AGENT_SANDBOX.md); a real build
-// refuses every call, so Google is what users ever get.
+// the key at the top, media under "media.". Core binds IO to an opaque directory grant or a sandbox.
 
 const toBase64 = (bytes) => {
   let text = "";
@@ -2250,6 +2250,8 @@ const toBase64 = (bytes) => {
 const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
 export class SharedFolder {
+  kind = "folder";
+  capabilities = { conditionalWrite: false, changeFeed: false, leases: false };
   constructor(folder) { this.folder = folder; }
   signedIn() { return true; }
   async signIn() {}
@@ -2257,7 +2259,9 @@ export class SharedFolder {
   async folderId() { return ""; }
   async mediaFolderId() { return "media."; }
   async list(prefix = "") {
-    return (await this.folder.list())
+    const files = await this.folder.list();
+    this.conflicted = files.some((file) => file.modified === "conflicted-copy");
+    return files.filter((file) => file.modified !== "conflicted-copy")
       .filter((file) => file.name.startsWith(prefix) && (prefix || !file.name.startsWith("media.")))
       .map((file) => ({ id: file.name, name: file.name.slice(prefix.length), modifiedTime: file.modified }));
   }
@@ -2273,12 +2277,78 @@ export class SharedFolder {
   async delete(id) { await this.folder.remove(id); }
 }
 
+
+function transport(context, target) {
+  if (!target) return new Google(context.storage, context.oauth);
+  const api = context.data.sync.folder;
+  const { id } = target;
+  return new SharedFolder({
+    list: async () => { if (!api) throw new Error(t("Sync folder unavailable.")); return api.list(id); },
+    read: (name) => api.read(id, name),
+    write: (name, data, options) => api.write(id, name, data, options?.ifAbsent),
+    remove: (name) => api.remove(id, name),
+  });
+}
+
+function targetControls(sync, container, render) {
+  const { data, storage } = sync.context;
+  const api = data.sync.folder;
+  if (!api && !sync.target) return;
+  const controls = element("div", { className: "nsync-actions" });
+  const failure = element("span", { role: "alert" });
+  async function change(pick) {
+    if (sync.switching) return;
+    sync.switching = true;
+    try {
+      const next = pick ? await api.pick(true) : null;
+      if (pick && !next) return;
+      const previous = sync.target;
+      await sync.forgetLineage();
+      for (const id of Object.keys(storage.get("peers") ?? {})) {
+        storage.delete("bases:" + id);
+        storage.delete("tableBases:" + id);
+      }
+      for (const key of ["peers", "lastSync", "lastPush", "key"]) storage.delete(key);
+      sync.pendingNotices?.clear();
+      sync.seenTypes = sync.pushedDigest = undefined;
+      if (next) storage.set("syncFolder", next);
+      else storage.delete("syncFolder");
+      sync.target = next;
+      sync.watchFolder?.();
+      sync.remote = transport(sync.context, next);
+      sync.setStatus("idle", t("Never synchronised."));
+      render();
+      if (previous && api) await api.forget(previous.id);
+    } catch (error) {
+      failure.textContent = String(error);
+      sync.setStatus("error", String(error));
+    } finally {
+      sync.switching = false;
+    }
+  }
+  if (sync.target) {
+    container.append(element("p", { textContent: t("Folder") + " · " + sync.target.path }));
+    const drive = element("button", { type: "button", textContent: t("Use Google Drive") });
+    drive.onclick = () => change(false);
+    controls.append(drive);
+  }
+  if (api) {
+    const pick = element("button", { type: "button", textContent: t("Choose sync folder") });
+    pick.onclick = () => change(true);
+    controls.append(pick);
+    if (!sync.target) controls.append(element("p", { className: "nsync-hint", textContent: t("Anyone with access to this folder can read and change your notes. The key is stored beside the snapshots.") }));
+  }
+  controls.append(failure);
+  container.append(controls);
+}
+
 // ------------------------------------------------------------------ the sync
 
 export class Sync {
   constructor(context) {
     this.context = context;
-    this.remote = new Google(context.storage, context.oauth);
+    this.target = context.storage.get("syncFolder");
+    this.remote = transport(context, this.target);
     this.applying = false;
     this.openObjectId = null;
     this.status = { state: "idle", text: t("Never synchronised.") };
@@ -2368,7 +2438,7 @@ export class Sync {
     // Read back either way: our own upload may have lost a race with a
     // device that listed at the same instant.
     const winner = keyFileWinner(await this.remote.list(folder));
-    if (!winner) throw new Error(t("The key file could not be created on your Drive."));
+    if (!winner) throw new Error(this.target ? t("Sync folder unavailable.") : t("The key file could not be created on your Drive."));
     const text = dec.decode(await this.remote.download(winner.id));
     const bytes = decodeKey(text);
     this.context.storage.set("key", encodeKey(bytes));
@@ -2436,7 +2506,7 @@ export class Sync {
   }
 
   async run() {
-    if (this.applying) return null;
+    if (this.applying || this.switching) return null;
     this.applying = true;
     // SYNC-MERGE-A (Hive #5): forgetLineage waits on this; it settles in the finally below and never rejects.
     this.running = new Promise((resolve) => { this.release = resolve; });
@@ -2568,6 +2638,7 @@ export class Sync {
         media.pushed ? pluralText(t, IMAGES_SENT, media.pushed, this.context.i18n?.locale, { count: media.pushed }) : null,
         skipped ? t("{count} held back until you close the open note", { count: skipped }) : null,
       ].filter(Boolean).join(" · ");
+      if (this.remote.conflicted) notes.push(t("Ignored conflicted copies in the sync folder."));
       this.setStatus("ok", detail || t("Nothing new on either side"), notes);
       return { pulled, skipped, notes, events, media, pushed, conflicts };
     } catch (error) {
@@ -2748,7 +2819,9 @@ function when(timestamp) {
 function mountPanel(sync, container) {
   const root = element("div", { className: "nsync" });
   root.append(element("style", { textContent: styles }));
-  root.append(element("p", { className: "nsync-lead", textContent: t("Keeps this workspace the same on all your devices, through your own Google Drive. Everything is encrypted before it leaves this device.") }));
+  const lead = element("p", { className: "nsync-lead" });
+  root.append(lead);
+  const driveLead = t("Keeps this workspace the same on all your devices, through your own Google Drive. Everything is encrypted before it leaves this device.");
 
   // --- the everyday part: state, the one button, the result. Built once and
   // repainted by `paint`, so a sync finishing never rebuilds what you touch.
@@ -2847,7 +2920,7 @@ function mountPanel(sync, container) {
         }))
       : [element("li", { className: "nsync-hint", textContent: t("None seen yet.") })]));
     if (badges.devices) badges.devices.textContent = devicesBadgeText();
-    if (badges.key) badges.key.textContent = sync.context.storage.get("key") ? t("Kept on your Drive") : t("Created on first sync");
+    if (badges.key) badges.key.textContent = sync.target ? t("Kept in the folder") : sync.context.storage.get("key") ? t("Kept on your Drive") : t("Created on first sync");
   };
 
   // Rows are folded by default and remember being opened across re-renders.
@@ -2865,6 +2938,7 @@ function mountPanel(sync, container) {
   root.append(rows);
 
   const render = () => {
+    lead.textContent = sync.target ? t("Anyone with access to this folder can read and change your notes. The key is stored beside the snapshots.") : driveLead;
     const signedIn = sync.remote.signedIn();
     nowRow.replaceChildren(signedIn ? now : signIn);
     if (!signedIn) {
@@ -2872,6 +2946,7 @@ function mountPanel(sync, container) {
       status.textContent = t("Snapshots are encrypted before they leave this device, with a key kept in a folder on the same Drive.");
     }
     rows.replaceChildren();
+    targetControls(sync, rows, render);
 
     if (signedIn) {
       const [accountRow, , account] = row("account", t("Google account"), t("Connected"));
@@ -2884,7 +2959,7 @@ function mountPanel(sync, container) {
         }),
         element("div", { className: "nsync-actions" }, [out]),
       );
-      rows.append(accountRow);
+      if (!sync.target) rows.append(accountRow);
 
       const [devicesRow, devicesBadge, devices] = row("devices", t("Devices"), devicesBadgeText());
       badges.devices = devicesBadge;
@@ -2961,6 +3036,7 @@ function mountPanel(sync, container) {
       warning,
       element("p", { textContent: t("The key sits next to the snapshots, so any device signed in to this Google account synchronises with no setup.") }),
     );
+    if (sync.target) price.replaceChildren(element("p", { textContent: lead.textContent }));
     rows.append(priceRow);
     paint(sync.status);
   };
@@ -2995,7 +3071,7 @@ export default {
     this._sync = sync;
     // SYNC-TRANSPORT (Hive #9): in an agent sandbox with a shared folder,
     // sync through it instead of Google. Refused (false) everywhere else.
-    context.data.sync.sandboxFolder?.available().then((shared) => {
+    if (!sync.target) context.data.sync.sandboxFolder?.available().then((shared) => {
       if (!shared) return;
       sync.remote = new SharedFolder(context.data.sync.sandboxFolder);
       sync.setStatus(sync.status.state, sync.status.text, sync.status.notes);
@@ -3036,7 +3112,6 @@ export default {
       const minutes = Math.max(1, context.storage.get("intervalMinutes") ?? DEFAULT_INTERVAL_MINUTES);
       this._timer = setInterval(() => { sync.run().catch(() => {}); }, minutes * 60_000);
     };
-    sync.onScheduleChanged = reschedule;
     reschedule();
 
     // The timer alone left a machine's edits on that machine until the next
@@ -3048,6 +3123,27 @@ export default {
       if (!(context.storage.get("auto") ?? true) || !(sync.remote.signedIn())) return;
       sync.run().catch(() => {});
     };
+    // A short native wait wakes us for remote writes. Keep the timer too:
+    // network shares may miss notifications or refuse a watch entirely.
+    sync.watchFolder = () => {
+      clearTimeout(this._watchTimer);
+      const target = sync.target;
+      const generation = this._watchGeneration = Symbol();
+      const active = () => generation === this._watchGeneration && this._sync === sync && sync.target === target && (context.storage.get("auto") ?? true);
+      if (!target || !active() || !context.data.sync.folder?.watch) return;
+      const wait = async () => {
+        if (!active()) return;
+        const changed = await context.data.sync.folder.watch(target.id).catch(() => false);
+        if (!active()) return;
+        this._watchTimer = setTimeout(() => {
+          if (active() && changed && !sync.applying) autoRun();
+          if (active()) void wait();
+        }, changed ? 1500 : 3000);
+      };
+      void wait();
+    };
+    sync.onScheduleChanged = () => { reschedule(); sync.watchFolder(); };
+    sync.watchFolder();
     this._startTimer = setTimeout(autoRun, 10_000);
     this._disposables.push(context.events.on("workspace.changed", () => {
       // Our own apply announces workspace.changed too; that is not a local edit.
@@ -3059,6 +3155,7 @@ export default {
 
   onunload() {
     clearInterval(this._timer);
+    clearTimeout(this._watchTimer);
     clearTimeout(this._startTimer);
     clearTimeout(this._changeTimer);
     this._timer = null;

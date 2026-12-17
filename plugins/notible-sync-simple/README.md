@@ -1,5 +1,23 @@
 # Notible Sync Simple
 
+## Choose a destination
+
+Google Drive remains the default. On Windows with folder support, open
+**Settings → Sync → Choose sync folder** and select the same parent folder
+on each computer. It can be a NAS share, USB disk or a folder replicated
+by Syncthing or Nextcloud. Notible creates a **Notible Sync Simple** subfolder.
+**Anyone with folder access can read and modify the workspace.** Simple
+stores its encryption key alongside the encrypted snapshots. Let the first
+sync finish replicating before connecting another device.
+
+The database stays local. If a drive goes offline, reconnect it and choose
+**Synchronise now**. Network notifications and exclusive creation depend
+on the filesystem. Sync also polls and ignores provider conflict copies.
+The exchange supports 64 MiB per file, 20,000 files and 1 GiB total.
+**Use Google Drive** switches back and leaves the folder contents in place.
+
+## Google Drive
+
 **Convenience instead of privacy.** This plugin syncs your workspace without
 pairing devices: the encryption key sits on your Drive next to the snapshots,
 so **anyone who signs in to that Google account can read and overwrite the

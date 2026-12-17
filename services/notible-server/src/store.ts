@@ -297,11 +297,7 @@ export class Store {
   }
   lease(device: Device, name: string, ttl: number) {
     requireThat(validName(name), 400, "Invalid name");
-    requireThat(
-      !name.startsWith("device-") || name === "device-" + device.id + ".json",
-      403,
-      "Cannot lock a peer snapshot",
-    );
+    requireThat(name === "sync", 403, "Unknown sync lock");
     const id = randomUUID(),
       expires = this.now() + ttl * 1000;
     this.run(
