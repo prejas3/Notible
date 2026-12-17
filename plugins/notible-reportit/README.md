@@ -54,8 +54,8 @@ The plugin reformats presentation, never substance:
   regardless of the app theme.
 - Serif body (Georgia), sans headings.
 - The cover and contents start on separate pages. Contents can span several
-  pages. **Each note on a new page** is the default. Choose **Continuous flow**
-  below the selected notes to let the next heading follow the previous note
+  pages. **Each note on a new page** is the default. Turn it off
+  under **Report details** or **Page layout** to let the next heading follow the previous note
   on the same sheet. ReportIt remembers this choice for the current session.
 - Section header: the note's title, and its type in small grey letters.
 - No `props` — no status, dates or assignee. Title and body only.

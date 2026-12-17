@@ -78,6 +78,9 @@ try {
   await page.getByPlaceholder("Search titles…").fill("");
   await click("+ Add chapter");
   await click("Add note · Rose");
+  assert.equal(await notes.first().locator("button").innerText(),"✓");
+  assert.equal(await notes.first().locator("svg").count(),1);
+  assert.equal(await notes.first().locator(".rp-note").count(),0);
   await entries.last().locator("summary").click();
   await entries.last().getByLabel("Indent",{exact:true}).click();
   await click("+ Add chapter");
@@ -85,7 +88,7 @@ try {
   assert.equal(await entries.count(),4);
   await entries.last().locator("summary").click();
   await entries.last().getByLabel("Indent",{exact:true}).click();
-  assert.match(await notes.first().innerText(),/1\.1, 2\.1/);
+  assert.match(await notes.first().getAttribute("title"),/1\.1, 2\.1/);
   await entries.first().locator("summary").focus();
   await page.keyboard.press("Enter");
   await click("Numbered");
@@ -93,7 +96,7 @@ try {
   await entries.first().locator("summary").focus();
   await page.keyboard.press("Enter");
   await click("Unnumbered");
-  assert.match(await notes.first().innerText(),/1\.1, 2\.1/);
+  assert.match(await notes.first().getAttribute("title"),/1\.1, 2\.1/);
   await entries.nth(2).locator("summary").click();
   await entries.nth(2).getByLabel("Move up").click();
   await entries.nth(3).dragTo(entries.first());
@@ -137,7 +140,7 @@ try {
     await mount();
   });
   await click("Garden");
-  assert.doesNotMatch(await notes.first().innerText(),/opaque/);
+  assert.doesNotMatch(await notes.first().getAttribute("title"),/opaque/);
   await page.getByText("Templates",{exact:true}).click();
   await click("Create template");
   await page.getByPlaceholder("Row label").fill("Plant name");
@@ -180,13 +183,28 @@ try {
   await page.locator(".ri-required").waitFor();
   await page.locator(".ri-field input").fill("Garden notes");
   assert.equal(await page.locator(".ri-required").isVisible(),false);
+  const switches = page.locator(".ri-quick-details .ri-switch");
+  await click("Each note on a new page");
+  await click("Number pages (including cover)");
   await page.keyboard.press("Control+k");
   assert.equal(await page.evaluate(()=>document.activeElement.placeholder),"Find a setting");
   await page.keyboard.type("layout");
   await page.keyboard.press("Enter");
   await page.locator(".ri-nav [aria-current=true]",{hasText:"Page layout"}).waitFor();
+  assert.deepEqual(await switches.evaluateAll(nodes => nodes.map(n=>n.getAttribute("aria-pressed"))),["false","true"]);
+  await click("Logos & footer");
+  const logos = page.locator(".ri-cover-logos");
+  assert.equal(await logos.locator("input").count(),2);
+  await logos.locator("input").first().setInputFiles({
+    name:"mark.png", mimeType:"image/png",
+    buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFgAI/ScL1WQAAAABJRU5ErkJggg==","base64")
+  });
+  await logos.locator("img").first().waitFor();
   await click("Document");
   await click("Weather journal");
+  await click("Cover & contents");
+  await click("Remove Company logo");
+  assert.equal(await logos.locator("img").first().isVisible(),false);
   await click("Preview document");
   await page.locator(".ri-pages").getByText("Read the gauge at noon.").first().waitFor();
   await page.evaluate(()=>{window.print = () => {window.printRequested = true;};});

@@ -1104,6 +1104,7 @@ function formatDate(date) {
 
 // NO-390: line icons for the side nav and the outlined mark beside each view's title.
 const ICONS = {
+  note: "M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h6",
   outline: "M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1",
   profiles: "M4 21v-3q0-5 8-5t8 5v3M16 6a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
   properties: "M3 3h9l10 10-9 9L3 12zM8 8h1",
@@ -1250,7 +1251,7 @@ function mountSurface(context, { container }) {
         coverLogos: [...coverLogos],
         pageFlow,
         footerAlign: footerAlignValue,
-        pageNumbers: pageNumbers.checked,
+        pageNumbers: numberPages,
         types: [...filters.types],
         container: filters.container,
         search: filters.search,
@@ -1383,8 +1384,8 @@ function mountSurface(context, { container }) {
     // --- pick column
     const pickCount = el("span", { className: "reportit-count" });
     pickCol.append(el("h3", { className: "reportit-col-head" }, [textNode(t("Report details")), pickCount]));
-    const titleInput = el("input", { className: "reportit-title-input", type: "text", placeholder: t("Report title (required)"), value: typeof mem.title === "string" ? mem.title : "" });
-    const descInput = el("textarea", { className: "reportit-desc-input", placeholder: t("Short description (optional)"), rows: 2 });
+    const titleInput = el("input", { className: "reportit-title-input", type: "text", value: typeof mem.title === "string" ? mem.title : "" });
+    const descInput = el("textarea", { className: "reportit-desc-input", rows: 2 });
     descInput.value = typeof mem.description === "string" ? mem.description : "";
     descInput.addEventListener("input", saveMemory);
     pickCol.append(titleInput, descInput);
@@ -1398,16 +1399,21 @@ function mountSurface(context, { container }) {
     footerNoteInput.addEventListener("input", saveMemory);
     footerNoteInput.maxLength = 240;
     let pageFlow = mem.pageFlow === "continuous" ? "continuous" : "separate";
-    const flowMount = el("div", { className: "reportit-select-mount" });
-    mountedControls.push(context.ui.mountSelect(flowMount, {
-      value: pageFlow,
-      options: [
-        { value: "separate", label: t("Each note on a new page") },
-        { value: "continuous", label: t("Continuous flow") },
-      ],
-      ariaLabel: t("Page flow"),
-      onChange: (value) => { pageFlow = value; saveMemory(); },
-    }));
+    // The same switch nodes move between Selection and Page layout.
+    function printSwitch(label, initial, change) {
+      const control = el("button", {type:"button", className:"reportit-chip ri-switch", textContent:label});
+      control.setAttribute("aria-pressed", String(initial));
+      control.onclick = () => {
+        const on = control.getAttribute("aria-pressed") !== "true";
+        control.setAttribute("aria-pressed", String(on));
+        change(on);
+        saveMemory();
+      };
+      return control;
+    }
+    const flowSwitch = printSwitch(t("Each note on a new page"), pageFlow === "separate",
+      on => { pageFlow = on ? "separate" : "continuous"; });
+    flowSwitch.title = t("Turn off to let notes flow continuously.");
     let footerAlignValue = mem.footerAlign === "left" ? "left" : "right";
     const footerAlignMount = el("div", { className: "reportit-select-mount" });
     mountedControls.push(context.ui.mountSelect(footerAlignMount, {
@@ -1416,11 +1422,9 @@ function mountSurface(context, { container }) {
       ariaLabel: t("Footer alignment"),
       onChange: (value) => { footerAlignValue = value; saveMemory(); },
     }));
-    const pageNumbers = el("input", { type: "checkbox", className: "nb-check", checked: mem.pageNumbers === true });
-    pageNumbers.addEventListener("change", saveMemory);
-    // Native file inputs render their button/status text in the OS UI language,
-    // not the app's — hide it and drive the visible text ourselves so it stays
-    // in the app's chosen language regardless of Windows locale.
+    let numberPages = mem.pageNumbers === true;
+    const numberSwitch = printSwitch(t("Number pages (including cover)"), numberPages,
+      on => { numberPages = on; });
     const logoInput = el("input", { className: "reportit-logo-input-native", type: "file", accept: "image/png,image/jpeg,image/webp,image/gif", hidden: true });
     const logoChoose = el("button", { type: "button", className: "reportit-bulk", textContent: t("Choose footer logo") });
     const logoStatus = el("span", { className: "reportit-logo-status", textContent: t("No logo chosen") });
@@ -1446,13 +1450,16 @@ function mountSurface(context, { container }) {
     });
     logoClear.addEventListener("click", () => { footerLogoUri = ""; saveMemory(); syncLogo(); });
     footerFields.append(footerNoteInput, el("div", { className: "reportit-logo-row" }, [logoInput, logoChoose, logoStatus, logoPreview, logoClear]),
-      el("div", { className: "reportit-logo-row" }, [footerAlignMount, el("label", { className: "reportit-option" }, [pageNumbers, textNode(t("Number pages (including cover)"))]) ]));
-    const coverFields = el("details", { className: "reportit-document-options" }, [el("summary", { textContent: t("Cover logos (optional)") })]);
+      el("div", { className: "reportit-logo-row" }, [footerAlignMount]));
+    const logoCard = el("div", { className:"ri-card ri-cover-logos" });
+    const coverFields = el("section", { className:"reportit-col" }, [
+      el("h3", { className:"reportit-col-head", textContent:t("Cover logos (optional)") }), logoCard
+    ]);
     for (const [index, label] of [t("Company logo"), t("Client logo")].entries()) {
       const input = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/gif", hidden: true });
-      const choose = el("button", { type: "button", className: "reportit-bulk", textContent: t("Choose {label}", { label }) });
+      const choose = el("button", { type: "button", className: "ri-pill", textContent: t("Choose image"), ariaLabel: t("Choose {label}", { label }) });
       const thumbnail = el("img", { className: "reportit-logo-preview", alt: label });
-      const remove = el("button", { type: "button", className: "reportit-bulk", textContent: t("Remove"), ariaLabel: t("Remove {label}", { label }) });
+      const remove = el("button", { type: "button", className: "ri-pill", textContent: t("Remove"), ariaLabel: t("Remove {label}", { label }) });
       const sync = () => { thumbnail.hidden = remove.hidden = !coverLogos[index]; if (coverLogos[index]) thumbnail.src = coverLogos[index]; };
       choose.addEventListener("click", () => input.click());
       remove.addEventListener("click", () => { coverLogos[index] = ""; sync(); saveMemory(); });
@@ -1465,7 +1472,9 @@ function mountSurface(context, { container }) {
         reader.onerror = () => context.ui.notice(t("Could not read that image."));
         reader.readAsDataURL(file);
       });
-      coverFields.append(el("div", { className: "reportit-logo-row" }, [input, choose, thumbnail, remove]));
+      logoCard.append(el("div", { className:"reportit-bulkrow" }, [
+        el("span", { textContent:label }), input, thumbnail, remove, choose
+      ]));
       sync();
     }
     syncLogo();
@@ -1511,7 +1520,7 @@ function mountSurface(context, { container }) {
       propertyChips,
     ]);
     const pickList = el("div", { className: "reportit-list reportit-picklist" });
-    pickCol.append(el("h3", { className: "reportit-col-head reportit-selection-head", textContent: t("Sections · drag to reorder") }), pickList, flowMount, propertiesDetails, coverFields, footerFields);
+    pickCol.append(el("h3", { className: "reportit-col-head reportit-selection-head", textContent: t("Sections · drag to reorder") }), pickList, propertiesDetails, coverFields, footerFields);
     const generateBtn = el("button", { type: "button", className: "reportit-generate", textContent: t("Generate report") });
     pickCol.append(generateBtn);
     const genNote = el("p", { className: "rp-note" });
@@ -1748,11 +1757,20 @@ function mountSurface(context, { container }) {
     titleInput.required = true;
     required.id="ri-required-title";
     titleInput.setAttribute("aria-describedby",required.id);
-    const selection = el("div",{className:"reportit-col"},[
-      el("h3",{className:"reportit-col-head"},[textNode(t("Selected notes")),pickCount]),pickList,clearBtn,
-      pickCol.firstChild,el("label",{className:"ri-field"},[textNode(t("Report title (required)")),titleInput]),required,descInput,flowMount,pageNumbers.parentElement
+    const detailsCard = el("div",{className:"ri-card ri-quick-details"},[
+      el("label",{className:"ri-field"},[
+        textNode(t("Report title (required)")), titleInput, required
+      ]),
+      el("label",{className:"ri-field"},[textNode(t("Short description (optional)")),descInput]),
+      flowSwitch, numberSwitch
     ]);
-    const layout = el("div",{className:"reportit-col"},[propertiesDetails]);
+    const selection = el("div",{className:"reportit-col"},[
+      el("h3",{className:"reportit-col-head"},[textNode(t("Selected notes")),pickCount]),
+      el("div",{className:"ri-selection-card"},[pickList,clearBtn]),
+      pickCol.firstChild,detailsCard
+    ]);
+    const printCard = el("div",{className:"ri-card ri-quick-details"});
+    const layout = el("div",{className:"reportit-col"},[printCard,propertiesDetails]);
     const logos = el("div",{className:"reportit-col"},[coverFields,footerFields]);
     const quickNames=[t("Selection"),t("Page layout"),t("Logos & footer")];
 
@@ -1769,10 +1787,9 @@ function mountSurface(context, { container }) {
         const pane=i===1?layout:logos;
         pane.classList.add("ri-wide");
         builder.append(pane);
-        if(i===1){propertiesDetails.open=true;pane.prepend(flowMount,pageNumbers.parentElement);}
-        else coverFields.open=true;
+        if(i===1){propertiesDetails.open=true;printCard.append(flowSwitch,numberSwitch);}
       }
-      if(!i) selection.append(flowMount,pageNumbers.parentElement);
+      if(!i) detailsCard.append(flowSwitch,numberSwitch);
       builder.append(genNote);
     }
     quickView(0);
@@ -1893,7 +1910,7 @@ function mountSurface(context, { container }) {
         description: descInput.value,
         dateText: formatDate(new Date()),
         sections,
-        footer: { note: footerNoteInput.value, logoUri: footerLogoUri, align: footerAlignValue, pageNumbers: pageNumbers.checked },
+        footer: { note: footerNoteInput.value, logoUri: footerLogoUri, align: footerAlignValue, pageNumbers: numberPages },
         coverLogos,
       });
       const documentPages = await renderReport(model, result.uris, root);
@@ -1994,7 +2011,7 @@ const styles = `
 .ri-docs.reportit-builder { grid-template-columns: minmax(210px, 1fr) minmax(260px, 1.35fr) minmax(200px, 1fr); gap: 16px; }
 .ri-docs .ri-scroll { max-height: 53vh; overflow: auto; padding: 3px; }
 .ri-docs .ri-note, .ri-docs .ri-entry { border: 1px solid var(--notible-border); padding: 9px; border-radius: 9px; cursor: grab; touch-action: none; overflow-wrap: anywhere; }
-.ri-docs .ri-note > .reportit-col, .ri-docs input { flex: 1; min-width: 0; }
+.ri-docs input { flex: 1; min-width: 0; }
 .ri-docs .ri-note:hover, .ri-docs .ri-entry:hover { background: var(--notible-surface); }
 .ri-docs [aria-grabbed=true] { opacity: .6; }
 .ri-docs [data-excluded=yes] { opacity: .52; }
@@ -2017,11 +2034,9 @@ const styles = `
 .reportit-selection-head { margin-top: 12px; }
 .reportit-select-all, .reportit-option { display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; }
 .reportit-select-all { padding: 10px 6px 6px; border-bottom: 1px solid var(--notible-border); }
-.reportit-type-filter, .reportit-document-options { font-size: 12px; }
-.reportit-type-filter summary, .reportit-document-options summary { cursor: pointer; padding: 8px 0; color: var(--notible-muted); }
+.reportit-type-filter { font-size: 12px; }
+.reportit-type-filter summary { cursor: pointer; padding: 8px 0; color: var(--notible-muted); }
 .reportit-type-filter { flex-basis: 100%; }
-.reportit-document-options { border-top: 1px solid var(--notible-border); margin-top: 8px; }
-.reportit-document-options .reportit-logo-row { margin: 8px 0; }
 .reportit input[type="checkbox"] { accent-color: var(--notible-accent); width: 15px; height: 15px; flex: none; }
 .reportit button:focus-visible, .reportit input:focus-visible, .reportit select:focus-visible, .reportit summary:focus-visible { outline: 2px solid var(--notible-accent); outline-offset: 2px; }
 .reportit-count { margin-left: 6px; color: var(--notible-faint); font-weight: 500; }
@@ -2156,11 +2171,11 @@ const styles = `
 .ri-docs .ri-note:hover, .ri-docs .ri-entry:hover { background:var(--notible-hover); }
 
 /* Notes beside the outline. */
-.ri-docs .ri-note { display:flex; align-items:center; gap:12px; }
-.ri-docs .ri-note > .reportit-col { gap:1px; overflow:hidden; }
-.ri-docs .ri-note strong { font-weight:500; }
-.ri-docs .ri-note .rp-note { font-size:12px; color:var(--notible-faint); }
-.ri-heading .rp-note, .ri-entry strong, .ri-note strong, .ri-note .rp-note { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.ri-docs .ri-note { display:flex; flex-wrap:nowrap; align-items:center; gap:10px; }
+.ri-docs .ri-note > svg { color:var(--notible-muted); }
+.ri-docs .ri-note.ri-used > svg { color:var(--notible-accent); }
+.ri-docs .ri-note strong { min-width:0; flex:1; font-weight:500; }
+.ri-heading .rp-note, .ri-entry strong, .ri-note strong { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 .ri-docs .ri-note > button { display:grid; place-items:center; flex:none; width:30px; height:30px; padding:0; border:0; border-radius:7px; background:transparent; color:var(--notible-muted); font-size:17px; }
 .ri-docs .ri-note > button:hover { background:var(--notible-active); color:var(--notible-text); }
 .ri-note.ri-used strong, .ri-docs .ri-note.ri-used > button { color:var(--notible-accent); }
@@ -2234,7 +2249,24 @@ const styles = `
 .ri-profile .reportit-col > .reportit-typechips:not(.ri-card) { margin-top:10px; }
 
 .ri-docs [data-empty=yes] { color:var(--notible-warning); }
-.ri-field { display:grid; gap:6px; }
+.ri-selection-card { border:1px solid var(--notible-border); border-radius:12px; overflow:hidden; }
+.ri-selection-card .reportit-picklist > .rp-note { padding:14px 16px; }
+.ri-selection-card + h3 { margin-top:16px; }
+.ri-selection-card .reportit-picklist { border:0; border-radius:0; }
+.ri-selection-card > button { width:100%; min-height:46px; border:0; border-top:1px solid var(--notible-border-subtle); border-radius:0; padding:0 16px; text-align:left; color:var(--notible-accent); font-size:14px; }
+.ri-quick-details .ri-field { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); align-items:center; gap:4px 12px; }
+.ri-field :is(input,textarea) { box-sizing:border-box; width:100%; font-size:14px; background:var(--ri-fill); border-color:transparent; }
+.ri-field textarea { resize:none; }
+.ri-field :is(input,textarea):focus { border-color:var(--notible-accent); }
+.ri-field .ri-required { grid-column:2; font-size:12px; }
+.reportit-shell .ri-quick-details .ri-switch.reportit-chip { white-space:normal; border-bottom:1px solid var(--notible-border-subtle); }
+.reportit-shell .ri-quick-details .ri-switch:last-child { border-bottom:0; }
+.ri-pane > .reportit-col.ri-cover-host { display:block; padding-block:16px; border:0; }
+.ri-cover-logos .ri-pill { cursor:pointer; font-family:inherit; max-width:none; padding-inline:12px; }
+.ri-cover-logos .ri-pill:hover { background:var(--notible-active); }
+.ri-cover-logos .reportit-bulkrow > span { margin-right:auto; }
+.ri-card.ri-cover-logos > .reportit-bulkrow { flex-wrap:wrap; gap:8px; }
+
 .ri-required { color:var(--notible-danger); }
 .ri-outline .reportit-chip { min-height:36px; padding:8px; }
 
@@ -3249,6 +3281,7 @@ export function documentPanel(context, pool) {
   const diagnostics = col(), library = col(), editor = col(), options = col();
   diagnostics.classList.add("reportit-diagnostics");
   const cover=col(), historyPane=col();
+  cover.classList.add("ri-cover-host");
   const panel = el("div", { className: "reportit-builder ri-docs", hidden: true },[generate,status]);
   const views=[t("Outline"),t("Profiles"),t("Properties"),t("Templates"),t("Cover & contents"),t("Change history")];
   let view=0, profileControl;
@@ -3399,12 +3432,14 @@ export function documentPanel(context, pool) {
       // NO-388: custom properties by their label, never the internal custom_* key.
       const props = Object.entries(fields).filter(([k,v]) => k !== "kind" && !structuralField(k) && ["string","number"].includes(typeof v))
         .slice(0, 3).map(([k,v]) => propertyLabel(fields, k) + ": " + v).join(" · ");
-      const info = col(el("strong", { textContent: note.title }), hint([fields.kind ?? note.type, props].filter(Boolean).join(" · ")));
-      if (numbers.has(note.id)) info.append(hint(t("In document: {numbers}", {numbers: numbers.get(note.id).join(", ")})));
-      const entry = row(info, button(numbers.has(note.id) && !describe ? "✓" : "+", () => add(note), t("Add note") + " · " + note.title));
+      const used = numbers.has(note.id);
+      const entry = row(icon("note"), el("strong", { textContent: note.title }),
+        button(used && !describe ? "✓" : "+", () => add(note), t("Add note") + " · " + note.title));
       entry.classList.add("ri-note");
-      entry.title=note.title+" · "+info.lastChild.textContent;
-      entry.classList.toggle("ri-used",numbers.has(note.id));
+      entry.title = [note.title, fields.kind ?? note.type, props,
+        used && t("In document: {numbers}", {numbers: numbers.get(note.id).join(", ")})
+      ].filter(Boolean).join(" · ");
+      entry.classList.toggle("ri-used",used && !describe);
       dragFrom(entry, { note });
       list.append(entry);
     }
