@@ -15,7 +15,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const repo = path.resolve(__dirname, "../..");
-const scenarios = ["editor-behaviour", "note-line-spacing", "markdown-paste", "slash-trigger", "e14-slash-blocks", "note-look-b", "sidebar-b", "settings-a", "settings-search", "mermaid-long-labels"];
+const scenarios = ["editor-behaviour", "note-line-spacing", "markdown-paste", "slash-trigger", "e14-slash-blocks", "note-look-b", "sidebar-b", "settings-a", "settings-search", "mermaid-long-labels", "heading-links"];
 const args = process.argv.slice(2);
 const env = { ...process.env };
 // docs/AGENT_SANDBOX.md: playwright-core lives outside the repo.

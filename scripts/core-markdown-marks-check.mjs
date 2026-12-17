@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const { countWords, readerMarkdown, inlineHtml, inlineMarkAtInputEnd, toggleHeading, toggleInlineMark, wrapLink, highlightColourOf, markdownOpenFor, HIGHLIGHT_COLOURS, insertFootnote, orphanedFootnotes } = await import(pathToFileURL(resolve(root, "src/core/app/coreMarkdownMarks.ts")).href);
+const { countWords, readerMarkdown, inlineHtml, inlineMarkAtInputEnd, toggleHeading, toggleInlineMark, wrapLink, highlightColourOf, markdownOpenFor, HIGHLIGHT_COLOURS, insertFootnote, orphanedFootnotes, HEADING_LINK, headingSlugs } = await import(pathToFileURL(resolve(root, "src/core/app/coreMarkdownMarks.ts")).href);
 const renderCoreMarkdown = (value) => `<p>${inlineHtml(value)}</p>`;
 
 assert.match(renderCoreMarkdown("**bold**"), /<p><strong>bold<\/strong><\/p>/, "bold did not parse");
@@ -31,6 +31,14 @@ assert.equal(linked.replace(/<[^>]+>/gu, "").replaceAll("&amp;", "&"), "see [SAP
 assert.match(inlineHtml("[mail me](mailto:a@b.pl)"), /core-md-link/, "mailto link did not parse");
 assert.doesNotMatch(inlineHtml("[x](javascript:alert(1))"), /core-md-link/, "javascript: must never become a link");
 assert.doesNotMatch(inlineHtml("[x](notes/page)"), /core-md-link/, "a relative path is not a link");
+// NO-398: a contents line from GitHub or ReportIt links to a heading in the note.
+const toHeading = inlineHtml("- [4.1 Field survey for the River stations](#41-field-survey-for-the-river-stations)");
+assert.match(toHeading, /<span class="core-md-link" data-url="#41-field-survey-for-the-river-stations" title="Ctrl\+click to go to this heading">/, "a #heading link did not parse");
+assert.equal(toHeading.replace(/<[^>]+>/gu, ""), "- [4.1 Field survey for the River stations](#41-field-survey-for-the-river-stations)", "a heading link keeps every character as text");
+for (const notLink of ["[x](#)", "[x](#a b)", "[x](#a#b)", "[x](#a(b))"]) assert.doesNotMatch(inlineHtml(notLink), /core-md-link/, notLink);
+assert.equal(HEADING_LINK.test("#zażółć-gęślą"), true);
+assert.deepEqual(headingSlugs(["1 Daily observation route", "Summary", "Summary", "4.1 Field survey: River (north)!", "Summary-1", "Zażółć  Gęślą", "snake_case_NAME"]),
+  ["1-daily-observation-route", "summary", "summary-1", "41-field-survey-river-north", "summary-1-1", "zażółć--gęślą", "snake_case_name"]);
 assert.match(inlineHtml("![alt](media/a.png)"), /<img/, "image parsing regressed after adding links");
 assert.match(inlineHtml("[^1] and [[Page]]"), /core-md-fnref[\s\S]*core-md-wikilink/, "footnote/wikilink parsing regressed after adding links");
 

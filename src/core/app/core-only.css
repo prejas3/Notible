@@ -385,9 +385,11 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .core-editor-content .core-md-link { color: var(--core-accent); text-decoration: underline; text-underline-offset: 2px; }
 .core-editor-content .core-md-link:not(.is-editing) > .core-md-link-mark { display: none; }
 .core-editor-content .core-md-link:not(.is-editing)::after { content: "\2197"; font-size: .75em; margin-left: 1px; text-decoration: none; display: inline-block; opacity: .7; }
+/* NO-398: a #heading link stays in the note, so no "opens elsewhere" arrow. */
+.core-editor-content .core-md-link[data-url^="#"]::after { content: none; }
 .core-editor-content .core-md-link.is-editing > .core-md-link-mark { color: var(--core-muted); text-decoration: none; }
 .core-editor-content .core-md-fnref, .core-editor-content .core-md-fndef { border-radius: 3px; transition: background-color .4s ease; }
-.core-editor-content .core-md-fnref.is-fn-flash, .core-editor-content .core-md-fndef.is-fn-flash { background: color-mix(in srgb, var(--core-accent) 24%, transparent); }
+.core-editor-content .core-md-fnref.is-fn-flash, .core-editor-content .core-md-fndef.is-fn-flash, .core-editor-content :is(h1, h2, h3, h4, h5, h6).is-fn-flash { background: color-mix(in srgb, var(--core-accent) 24%, transparent); }
 .core-editor-content .core-md-fndef .core-md-fnref { cursor: default; }
 .core-editor-content p:not(.core-md-fndef) + .core-md-fndef { margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--core-border-subtle); }
 /* A4 page rule from a prose profile: a dashed hairline after every page of text, drawn in an overlay beside the editable area (never inside it). */

@@ -9,7 +9,7 @@ import { CODE_FORMAT_ACTIONS, formatCode, type CodeFormatAction } from "./codeFo
 import { HEADING_LEVELS } from "./coreCommands.ts";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { escapeHtml, FOOTNOTE_DEFINITION, footnoteDefinitionLabels, footnoteMarkerLabels, HIGHLIGHT_COLOURS, imageHtml, inlineHtml, inlineMarkAtInputEnd, insertFootnote, LINK_URL, MARKDOWN_IMAGE_LINE, MARK_DELIMITERS, orphanedFootnotes, markdownOpenFor, replaceRemoteImage, setRemoteImageWords, toggleHeading, toggleInlineMark, wrapLink, type HighlightColour, type InlineMarkKind } from "./coreMarkdownMarks.ts";
+import { escapeHtml, FOOTNOTE_DEFINITION, footnoteDefinitionLabels, footnoteMarkerLabels, HEADING_LINK, headingSlugs, HIGHLIGHT_COLOURS, imageHtml, inlineHtml, inlineMarkAtInputEnd, insertFootnote, LINK_URL, MARKDOWN_IMAGE_LINE, MARK_DELIMITERS, orphanedFootnotes, markdownOpenFor, replaceRemoteImage, setRemoteImageWords, toggleHeading, toggleInlineMark, wrapLink, type HighlightColour, type InlineMarkKind } from "./coreMarkdownMarks.ts";
 import { ChevronDown, Ellipsis, Heading2, Link2, MoveDiagonal2, Trash2 } from "lucide-react";
 import { isDevMockActive } from "../data/dev-mock-invoke.ts";
 import { downloadNoteImage, saveMedia } from "../data/core-data-api.ts";
@@ -22,7 +22,25 @@ const ZERO_WIDTH_SPACE = new RegExp(String.fromCharCode(0x200b), "gu");
 /** Blocks with no text line of their own for the caret to end on. */
 const IMAGE_BLOCK = "figure.core-md-picture";
 const TRAILING_BLOCKS = `pre.core-code-block, hr, table, .core-md-block, ${IMAGE_BLOCK}`;
-const LINK_AT_END = /\[(?:\\.|[^\\[\]])+\]\((?:https?:\/\/|mailto:)[^\s()]+\)$/u;
+const LINK_AT_END = /\[(?:\\.|[^\\[\]])+\]\((?:(?:https?:\/\/|mailto:)[^\s()]+|#[^\s()#]+)\)$/u;
+
+/** The note's heading for a `#anchor` link: GitHub slugs of the rendered
+ * heading text, link targets and caret padding left out (NO-398). */
+let headingJump = 0;
+function headingForAnchor(root: HTMLElement | null, href: string): HTMLElement | null {
+  if (!root) return null;
+  let anchor = href.slice(1);
+  try { anchor = decodeURIComponent(anchor); } catch { /* keep it as written */ }
+  const headings = Array.from(root.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")).filter((heading) => !heading.closest("pre, [contenteditable=false]"));
+  const texts = headings.map((heading) => {
+    const copy = heading.cloneNode(true) as HTMLElement;
+    for (const mark of copy.querySelectorAll(".core-md-link-mark")) mark.remove();
+    return (copy.textContent ?? "").replace(/[\u200b\ufeff]/gu, "");
+  });
+  const slugs = headingSlugs(texts);
+  const at = slugs.indexOf(anchor.toLowerCase());
+  return at >= 0 ? headings[at] : null;
+}
 /** Link text taken from a selection or a page: brackets would end it early. */
 function linkLabel(value: string, url: string): string {
   return value.replace(/[[\]]/gu, "").replace(/\s+/gu, " ").trim() || url;
@@ -2907,6 +2925,36 @@ export const CoreMarkdownEditor = forwardRef<HTMLDivElement, CoreMarkdownEditorP
             return;
           }
           const url = element?.closest<HTMLElement>(".core-md-fnlink, .core-md-link")?.dataset.url;
+          // NO-398: `[text](#anchor)` jumps to the heading with that GitHub slug.
+          if (url && HEADING_LINK.test(url)) {
+            event.preventDefault();
+            const target = headingForAnchor(internalRef.current, url);
+            if (target) {
+              target.scrollIntoView({ block: "start", behavior: "smooth" });
+              // Code blocks and diagrams above it can still be drawing and push
+              // it away. For a few seconds keep it at the top whenever the note
+              // changes height, until the user scrolls, types or clicks.
+              const content = internalRef.current;
+              const jump = ++headingJump;
+              if (content) {
+                const keep = new ResizeObserver(() => { if (jump === headingJump) target.scrollIntoView({ block: "start" }); });
+                const stop = () => {
+                  keep.disconnect();
+                  for (const type of ["wheel", "keydown", "pointerdown", "touchstart"]) window.removeEventListener(type, stop, true);
+                };
+                window.setTimeout(() => {
+                  if (jump !== headingJump) return;
+                  target.scrollIntoView({ block: "start" });
+                  keep.observe(content);
+                  for (const type of ["wheel", "keydown", "pointerdown", "touchstart"]) window.addEventListener(type, stop, { capture: true, passive: true });
+                  window.setTimeout(stop, 3000);
+                }, 700);
+              }
+              target.classList.add("is-fn-flash");
+              window.setTimeout(() => target.classList.remove("is-fn-flash"), 1400);
+            }
+            return;
+          }
           if (url && LINK_URL.test(url)) {
             event.preventDefault();
             if (isDevMockActive()) window.open(url, "_blank", "noopener");

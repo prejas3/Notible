@@ -16,11 +16,32 @@ function unescapeHtml(value: string) {
 
 /** Inline mark syntax this dialect recognizes, checked in this order so
  * `**bold**` matches before the single-star italic pattern does. */
-export const INLINE_MARK_PATTERN = /`([^`]+)`|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|==(.+?)==|\*(.+?)\*|(?<![\\\p{L}\p{N}_/.=:?&#%+@-])_([^_\s](?:[^_\n]*[^_\s])?)_(?![\p{L}\p{N}_/\\])|!\[((?:\\.|[^\\\]])*)\]\(([^)]*)\)|(\[\[([^\]|]+)(?:\|[^\]]+)?\]\])|(\[\^([^\]\s]+)\])|\[((?:\\.|[^\\[\]])+)\]\(((?:https?:\/\/|mailto:)[^\s()]+)\)/gu;
+export const INLINE_MARK_PATTERN = /`([^`]+)`|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|==(.+?)==|\*(.+?)\*|(?<![\\\p{L}\p{N}_/.=:?&#%+@-])_([^_\s](?:[^_\n]*[^_\s])?)_(?![\p{L}\p{N}_/\\])|!\[((?:\\.|[^\\\]])*)\]\(([^)]*)\)|(\[\[([^\]|]+)(?:\|[^\]]+)?\]\])|(\[\^([^\]\s]+)\])|\[((?:\\.|[^\\[\]])+)\]\(((?:https?:\/\/|mailto:)[^\s()]+|#[^\s()#]+)\)/gu;
 
 /** A web or mail address a link may point at — nothing else (no javascript:,
  * no file:), since a link in a synced note is untrusted input. */
 export const LINK_URL = /^(?:https?:\/\/|mailto:)[^\s()]+$/iu;
+
+/** `[text](#anchor)`: a heading in the same note, as GitHub and ReportIt's
+ * Markdown export write a contents list (NO-398). Never leaves the note. */
+export const HEADING_LINK = /^#[^\s()#]+$/u;
+
+/** GitHub's heading anchors, in document order: lower case, punctuation
+ * dropped, spaces to dashes, a repeat gets -1, -2 (github-slugger). */
+export function headingSlugs(texts: string[]): string[] {
+  const seen = new Map<string, number>();
+  return texts.map((text) => {
+    const base = text.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "").replace(/ /gu, "-");
+    let slug = base;
+    if (seen.has(base)) {
+      let count = seen.get(base) ?? 0;
+      do { count += 1; slug = `${base}-${count}`; } while (seen.has(slug));
+      seen.set(base, count);
+    }
+    seen.set(slug, 0);
+    return slug;
+  });
+}
 
 export const MARKDOWN_IMAGE_LINE = /^!\[((?:\\.|[^\\\]])*)\]\(([^)]*)\)$/u;
 
@@ -92,7 +113,8 @@ export function inlineHtml(value: string) {
     // in the link (`.is-editing`), leaving the text and a small arrow.
     if (linkUrl !== undefined) {
       const label = linkText.replace(/\\([\\[\]])/gu, '<span class="core-md-link-mark">\\</span>$1');
-      return `<span class="core-md-link" data-url="${linkUrl}" title="Ctrl+click to open ${linkUrl}"><span class="core-md-link-mark">[</span>${label}<span class="core-md-link-mark">](${linkUrl})</span></span>`;
+      const title = linkUrl.startsWith("#") ? "Ctrl+click to go to this heading" : `Ctrl+click to open ${linkUrl}`;
+      return `<span class="core-md-link" data-url="${linkUrl}" title="${title}"><span class="core-md-link-mark">[</span>${label}<span class="core-md-link-mark">](${linkUrl})</span></span>`;
     }
     if (code !== undefined) return `<code>${code}</code>`;
     if (bold !== undefined) return `<strong>${bold}</strong>`;
