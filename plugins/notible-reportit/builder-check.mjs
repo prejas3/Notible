@@ -24,6 +24,9 @@ try {
       {id:"f",parent_id:"p",type:"folder",title:"Amber"},
       {id:"a",parent_id:"f",type:"note",title:"Rose",content:"Petals"},
       {id:"b",type:"note",title:"Fern",content:"Leaves"},
+      ...Array.from({length:11},(_,i)=>({id:"p"+i,type:"project",title:"Garden "+i})),
+      {id:"t",type:"task",title:"Plant",content:"Seeds",props:{status:"Ready"}},
+      {id:"i",type:"issue",title:"Shade",content:"Light"},
     ];
     const db = window.db = new Map();
     const pluginData = {
@@ -51,7 +54,8 @@ try {
     };
     window.mount = async () => {
       const ui = window.ui = mod.documentPanel({pluginData,data:{objects}},rows);
-      document.body.replaceChildren(ui.panel);
+      document.body.replaceChildren(Object.assign(document.createElement("div"),{className:"reportit"}));
+      document.body.firstChild.append(ui.panel);
       ui.panel.hidden = false;
       await ui.showList();
     };
@@ -60,18 +64,35 @@ try {
   const click = name => page.getByRole("button",{name,exact:true}).first().click();
   const entries = page.locator(".ri-entry");
   const notes = page.locator(".ri-note");
-  assert.deepEqual(await page.evaluate(()=>[rows.length,db.size]),[5,0]);
+  assert.deepEqual(await page.evaluate(()=>[rows.length,db.size]),[18,0]);
   await page.getByText("Start with an example",{exact:true}).waitFor();
   await page.getByText("No documents yet",{exact:true}).waitFor();
   await page.getByPlaceholder("Document title").fill("Garden");
   await click("Create");
-  for (const [filter,name] of [["Project","Dawn"],["Workspace","Orbit"],["Folder","Amber"]]) {
-    await page.locator("summary",{hasText:"Filter"}).click();
-    await page.getByText(filter,{exact:true}).click();
+  assert.equal(await notes.count(),4);
+  if(process.env.REPORTIT_SHOTS){
+    await page.getByLabel("Filter",{exact:true}).click();
+    const theme = await page.addStyleTag({ content:
+      readFileSync(new URL("../../src/core/app/core-only.css",import.meta.url),"utf8").match(/:root\s*\{[^}]*\}/)[0] +
+      readFileSync(new URL("../../src/core/app/midnight-theme.css",import.meta.url),"utf8") +
+      "body{background:var(--notible-background);color:var(--notible-text);font:14px system-ui;padding:16px}" });
+    for (const width of [1024,1920]) {
+      await page.setViewportSize({width,height:width===1024?768:1080});
+      for (const night of [false,true]) {
+        await page.evaluate(n=>document.documentElement.classList.toggle("core-night",n),night);
+        await page.screenshot({path:join(process.env.REPORTIT_SHOTS,"Filters-"+width+(night?"-Night":"-Paper")+".png")});
+      }
+    }
+    await page.keyboard.press("Escape");
+    await theme.evaluate(n=>n.remove());
+    await page.setViewportSize({width:1450,height:960});
+  }
+  for (const [filter,name] of [["Type","Task"],["Project","Dawn"],["Workspace","Orbit"],["Folder","Amber"]]) {
+    await page.getByLabel("Filter",{exact:true}).click();
+    if(filter==="Project") await page.getByLabel("Project",{exact:true}).fill("Daw");
     await click(name);
     assert.equal(await notes.count(),1);
-    await page.locator("summary").filter({hasText:name}).click();
-    await click("All");
+    await click("Clear all");
   }
   await page.getByPlaceholder("Search titles…").fill("fer");
   assert.equal(await notes.count(),1);
@@ -79,7 +100,7 @@ try {
   await click("+ Add chapter");
   await click("Add note · Rose");
   assert.equal(await notes.first().locator("button").innerText(),"✓");
-  assert.equal(await notes.first().locator("svg").count(),1);
+  assert.equal(await notes.first().locator("small").innerText(),"Note");
   assert.equal(await notes.first().locator(".rp-note").count(),0);
   await entries.last().locator("summary").click();
   await entries.last().getByLabel("Indent",{exact:true}).click();
@@ -185,7 +206,7 @@ try {
   await page.evaluate(()=>mount());
   await click("Start with an example");
   await entries.nth(2).waitFor();
-  assert.deepEqual(await page.evaluate(()=>[rows.length,db.size]),[5,2]);
+  assert.deepEqual(await page.evaluate(()=>[rows.length,db.size]),[18,2]);
   await page.evaluate(()=>{window.app=surface();});
   await page.locator(".ri-required").waitFor();
   const searchBar = page.locator(".reportit-filters");

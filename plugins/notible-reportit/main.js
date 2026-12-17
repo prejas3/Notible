@@ -2686,7 +2686,7 @@ const styles = `
 
 /* Notes beside the outline. */
 .ri-docs .ri-note { display:flex; flex-wrap:nowrap; align-items:center; gap:10px; }
-.ri-docs .ri-note > svg { color:var(--notible-muted); }
+.ri-docs .ri-note > small { max-width:32%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--notible-muted); }
 .ri-docs .ri-note.ri-used > svg { color:var(--notible-accent); }
 .ri-docs .ri-note strong { min-width:0; flex:1; font-weight:500; }
 .ri-heading .rp-note, .ri-entry strong, .ri-note strong { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
@@ -3844,7 +3844,7 @@ export function documentPanel(context, pool) {
   const updateNotes = rows => {
     pool = rows;
     lookup = new Map(liveNotes([...(doc?.samples ?? []), ...rows]).map(o => [o.id, o]));
-    notes = [...lookup.values()].filter(o => o.type === "note" && !documentSource(o).fields.reportit);
+    notes = [...lookup.values()].filter(o => (o.type === "note" || o.content != null && !["space","project","folder"].includes(o.type)) && !documentSource(o).fields.reportit);
   };
   updateNotes(pool);
   let pending = Promise.resolve();
@@ -4061,13 +4061,13 @@ export function documentPanel(context, pool) {
         const owner = lookup.get(p);
         p = owner?.parentId ?? owner?.parent_id;
       }
-      if ([...filters.values()].some(id => !ancestors.has(id))) continue;
+      if ([...filters].some(([key,id]) => key === "type" ? note.type !== id : !ancestors.has(id))) continue;
       const fields = documentSource(note).fields;
       // NO-388: custom properties by their label, never the internal custom_* key.
       const props = Object.entries(fields).filter(([k,v]) => k !== "kind" && !structuralField(k) && ["string","number"].includes(typeof v))
         .slice(0, 3).map(([k,v]) => propertyLabel(fields, k) + ": " + v).join(" · ");
       const used = numbers.has(note.id);
-      const entry = row(icon("note"), el("strong", { textContent: note.title }),
+      const entry = row(el("small",{textContent:typeLabel(note.type)}), el("strong", { textContent: note.title }),
         button(used && !describe ? "✓" : "+", () => add(note), t("Add note") + " · " + note.title));
       entry.classList.add("ri-note");
       entry.title = [note.title, fields.kind ?? note.type, props,
@@ -4081,19 +4081,57 @@ export function documentPanel(context, pool) {
   }
   search.oninput = drawList;
   function drawLibrary() {
-    const filterRow = row();
-    for (const [type, name] of [["project",t("Project")],["space",t("Workspace")],["folder",t("Folder")]]) {
-      const value = filters.get(type);
-      const menu = el("details", {}, [el("summary", { textContent: lookup.get(value)?.title ?? name })]);
-      const choose = id => { if (id) filters.set(type,id); else filters.delete(type); drawLibrary(); };
-      menu.append(button(t("All"), () => choose()));
-      for (const o of lookup.values()) if (o.type === type) menu.append(button(o.title, () => choose(o.id)));
-      filterRow.append(menu);
+    const menu=el("div",{className:"ri-search-menu",popover:"auto"});
+    const toggle=el("button",{type:"button",className:"ri-filter-button",ariaLabel:t("Filter")},[icon("filter")]);
+    toggle.popoverTargetElement=menu;
+    search.classList.add("reportit-search");
+    const bar=el("div",{className:"reportit-filters"},[icon("search"),search,toggle,menu]);
+    keepPlaced(menu,()=>{
+      const rect=bar.getBoundingClientRect();
+      menu.style.left=Math.max(8,Math.min(rect.left,innerWidth-308))+"px";
+      menu.style.top=rect.bottom+4+"px";
+      menu.style.maxHeight=Math.max(100,innerHeight-rect.bottom-16)+"px";
+    });
+    const active=row();
+    const chip=(name,action)=>el("button",{type:"button",className:"reportit-chip",textContent:name,onclick:action});
+    for (const [type,name] of [["type",t("Type")],["space",t("Workspace")],["project",t("Project")],["folder",t("Folder")]]) {
+      const options=type==="type" ? new Map(notes.map(n=>[n.type,typeLabel(n.type)]))
+        : new Map([...lookup.values()].filter(o=>o.type===type).map(o=>[o.id,o.title]));
+      const value=filters.get(type);
+      const choose=id=>{
+        if(id) filters.set(type,id); else filters.delete(type);
+        drawLibrary();
+      };
+      if(value) active.append(chip(name+" · "+(options.get(value)??"—")+" ×",()=>choose()));
+      if(!options.size) continue;
+      const group=col(), choices=row();
+      group.append(label(name));
+      choices.style.cssText="max-height:112px;overflow:auto;display:flex;flex-wrap:wrap;gap:5px";
+      const query=input(name);
+      query.setAttribute("aria-label",name);
+      if(options.size>8) group.append(query);
+      const sorted=[...options].sort((a,b)=>a[1].localeCompare(b[1]));
+      query.oninput=()=>{
+        choices.replaceChildren();
+        for(const [id,title] of [["",t("All")],...sorted]){
+          if(id && !title.toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase())) continue;
+          const item=chip(title,()=>choose(id));
+          item.dataset.on=(value??"")===id?"yes":"no";
+          choices.append(item);
+        }
+      };
+      query.oninput();
+      group.append(choices);
+      menu.append(group);
     }
-    const filter=el("details",{open:!!filters.size},[el("summary",{textContent:t("Filter")}),filterRow]);
     const head=label(t("Notes"));
     head.append(el("span",{className:"reportit-count",textContent:String(notes.length)}));
-    library.replaceChildren(head,row(search,filter),list);
+    library.replaceChildren(head,bar);
+    if(filters.size) {
+      active.append(chip(t("Clear all"),()=>{filters.clear();drawLibrary();}));
+      library.append(active);
+    }
+    library.append(list);
     if(describe) library.prepend(hint(describe==="history"?t("Choose the history note"):t("Choose a description note")));
     drawList();
   }
