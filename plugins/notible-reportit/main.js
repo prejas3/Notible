@@ -1119,6 +1119,7 @@ const ICONS = {
 };
 const DOC_ICONS = ["cover","profiles","properties","templates","cover","history"];
 const QUICK_ICONS = ["outline","templates","cover"];
+const NAV_ICONS = ["outline","profiles","properties","templates","cover","history"];
 function icon(name, className = "ri-icon") {
   const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
   svg.setAttribute("viewBox","0 0 24 24");
@@ -1136,7 +1137,7 @@ function navigation(names, active, choose) {
   const search = el("input",{className:"reportit-search",placeholder:t("Find a setting"),ariaLabel:t("Find a setting")});
   const find = el("div",{className:"ri-find"},[icon("search"),search,el("kbd",{textContent:"Ctrl K",ariaHidden:"true"})]);
   const nav = el("nav",{className:"ri-nav"},[find]);
-  const icons = names.length===3 ? QUICK_ICONS : Object.keys(ICONS).slice(0,6);
+  const icons = names.length===3 ? QUICK_ICONS : NAV_ICONS;
   names.forEach((name,i)=>{
     const button = el("button",{type:"button",className:"reportit-chip",onclick:()=>choose(i)});
     button.append(icon(icons[i]),name);
@@ -1426,10 +1427,10 @@ function mountSurface(context, { container }) {
     const numberSwitch = printSwitch(t("Number pages (including cover)"), numberPages,
       on => { numberPages = on; });
     const logoInput = el("input", { className: "reportit-logo-input-native", type: "file", accept: "image/png,image/jpeg,image/webp,image/gif", hidden: true });
-    const logoChoose = el("button", { type: "button", className: "reportit-bulk", textContent: t("Choose footer logo") });
+    const logoChoose = el("button", { type: "button", className: "ri-pill", textContent: t("Choose image"), ariaLabel: t("Choose footer logo") });
     const logoStatus = el("span", { className: "reportit-logo-status", textContent: t("No logo chosen") });
     const logoPreview = el("img", { className: "reportit-logo-preview", alt: "", hidden: true });
-    const logoClear = el("button", { type: "button", className: "reportit-bulk", textContent: t("Remove logo"), hidden: true });
+    const logoClear = el("button", { type: "button", className: "ri-pill", textContent: t("Remove logo"), hidden: true });
     logoChoose.addEventListener("click", () => logoInput.click());
     const syncLogo = () => {
       logoPreview.hidden = !footerLogoUri;
@@ -1449,8 +1450,12 @@ function mountSurface(context, { container }) {
       reader.readAsDataURL(file);
     });
     logoClear.addEventListener("click", () => { footerLogoUri = ""; saveMemory(); syncLogo(); });
-    footerFields.append(footerNoteInput, el("div", { className: "reportit-logo-row" }, [logoInput, logoChoose, logoStatus, logoPreview, logoClear]),
-      el("div", { className: "reportit-logo-row" }, [footerAlignMount]));
+    // NO-390: the footer is one card of rows, like the cover logos above it.
+    footerFields.append(el("div", { className: "ri-card ri-footer-card" }, [
+      el("div", { className: "reportit-bulkrow" }, [el("span", { textContent: t("Text") }), footerNoteInput]),
+      el("div", { className: "reportit-bulkrow" }, [el("span", { textContent: t("Logo") }), logoInput, logoStatus, logoPreview, logoClear, logoChoose]),
+      el("div", { className: "reportit-bulkrow" }, [el("span", { textContent: t("Footer alignment") }), footerAlignMount]),
+    ]));
     const logoCard = el("div", { className:"ri-card ri-cover-logos" });
     const coverFields = el("section", { className:"reportit-col" }, [
       el("h3", { className:"reportit-col-head", textContent:t("Cover logos (optional)") }), logoCard
@@ -1754,6 +1759,8 @@ function mountSurface(context, { container }) {
     const quick = el("button", { type: "button", className: "reportit-chip", textContent: t("Quick report") });
     const mode = el("button", { type: "button", className: "reportit-chip", textContent: t("Document") });
     const required = el("span",{className:"ri-required",textContent:t("Enter a report title.")});
+    // Inside the label it would join the title's name; aria-describedby still reads it.
+    required.setAttribute("aria-hidden","true");
     titleInput.required = true;
     required.id="ri-required-title";
     titleInput.setAttribute("aria-describedby",required.id);
@@ -1779,7 +1786,7 @@ function mountSurface(context, { container }) {
       containerMount.classList.add("ri-side");
       const heading=el("div",{className:"ri-heading"},[
         mark(i ? QUICK_ICONS[i] : "quick"),el("strong",{className:"ri-title",textContent:i ? quickNames[i] : t("Quick report")}),containerMount,
-        el("span",{className:"rp-note ri-sub",textContent:t("Choose notes and arrange them in print order.")})
+        el("span",{className:"rp-note ri-sub",textContent:[t("Choose notes and arrange them in print order."),t("Page breaks, numbering and properties."),t("Cover logos and the page footer.")][i]})
       ]);
       builder.replaceChildren(heading,navigation(quickNames,i,quickView));
       if(!i) builder.append(poolCol,selection);
@@ -2262,10 +2269,15 @@ const styles = `
 .reportit-shell .ri-quick-details .ri-switch.reportit-chip { white-space:normal; border-bottom:1px solid var(--notible-border-subtle); }
 .reportit-shell .ri-quick-details .ri-switch:last-child { border-bottom:0; }
 .ri-pane > .reportit-col.ri-cover-host { display:block; padding-block:16px; border:0; }
-.ri-cover-logos .ri-pill { cursor:pointer; font-family:inherit; max-width:none; padding-inline:12px; }
-.ri-cover-logos .ri-pill:hover { background:var(--notible-active); }
-.ri-cover-logos .reportit-bulkrow > span { margin-right:auto; }
-.ri-card.ri-cover-logos > .reportit-bulkrow { flex-wrap:wrap; gap:8px; }
+.ri-card :is(.ri-pill) { cursor:pointer; font-family:inherit; max-width:none; padding-inline:12px; }
+.ri-card .ri-pill:hover { background:var(--notible-active); }
+:is(.ri-cover-logos,.ri-footer-card) .reportit-bulkrow > span:first-child { margin-right:auto; }
+.ri-card:is(.ri-cover-logos,.ri-footer-card) > .reportit-bulkrow { flex-wrap:wrap; gap:8px; }
+.reportit-shell .reportit-footer-fields { gap:0; margin-top:16px; padding-top:0; border-top:0; }
+.ri-footer-card .reportit-title-input { flex:0 1 360px; min-height:34px; font-size:14px; background:var(--ri-fill); border-color:transparent; }
+.ri-footer-card .reportit-title-input:focus { border-color:var(--notible-accent); }
+.ri-footer-card .reportit-logo-status { font-size:13px; color:var(--notible-muted); }
+.ri-footer-card .reportit-select-mount { min-width:180px; }
 
 .ri-required { color:var(--notible-danger); }
 .ri-outline .reportit-chip { min-height:36px; padding:8px; }

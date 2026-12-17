@@ -305,6 +305,9 @@
     "Choose or create a profile to hide content from its readers.": "Wybierz lub utwórz profil, aby ukryć treść przed jego czytelnikami.",
     "{count} match": "Dopasowania: {count}",
     "{count} matches": "Dopasowania: {count}",
-    "Orange means no matches in this document.": "Pomarańczowy oznacza brak dopasowań w tym dokumencie."
+    "Orange means no matches in this document.": "Pomarańczowy oznacza brak dopasowań w tym dokumencie.",
+    "Logo": "Logo",
+    "Page breaks, numbering and properties.": "Podział stron, numeracja i właściwości.",
+    "Cover logos and the page footer.": "Logotypy na okładce i stopka strony."
   }
 }
