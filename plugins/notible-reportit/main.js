@@ -159,7 +159,7 @@ const MARK_ORDER = ["**", "__", "~~", "==", "*"];
 
 function inlineFromNode(node) {
   if (!node || typeof node !== "object") return "";
-  if (node.type === "hardBreak") return "\n";
+  if (node.type === "hardBreak") return "  \n";
   if (typeof node.text !== "string") return "";
   const delims = new Set();
   for (const mark of Array.isArray(node.marks) ? node.marks : []) {
@@ -306,7 +306,7 @@ export function splitInlineImages(lines) {
 /** One markdown string → Block[]. Minimal by design: the constructs a note
  *  actually carries, everything else degrading to paragraph text rather than
  *  throwing. */
-export function renderMarkdown(md) {
+export function renderMarkdown(md, noteLines = false) {
   const lines = splitInlineImages(String(md ?? "").replace(/\r\n?/g, "\n").split("\n"));
   const blocks = [];
   let i = 0;
@@ -366,7 +366,7 @@ export function renderMarkdown(md) {
         inner.push(lines[i].replace(/^\s*>\s?/, ""));
         i += 1;
       }
-      blocks.push({ kind: "quote", blocks: renderMarkdown(inner.join("\n")) });
+      blocks.push({ kind: "quote", blocks: renderMarkdown(inner.join("\n"), noteLines) });
       continue;
     }
 
@@ -422,10 +422,21 @@ export function renderMarkdown(md) {
     const startsBlock = (s) => isBlank(s) || /^(#{1,6}\s|\s*>|\s*(`{3,}|~{3,})|:::\s+columns\s*$)/.test(s) || !!listMatch(s) || /^\s*([-*_])(\s*\1){2,}\s*$/.test(s) || standaloneImage(s);
     const para = [];
     while (i < lines.length && !startsBlock(lines[i]) && !tableStart(i)) {
-      para.push(lines[i].trim());
-      i += 1;
+      const line = lines[i++];
+      para.push(line);
+      // Core stores adjacent paragraphs one line apart. Keep explicit hard breaks inline.
+      if (noteLines && !/(?: {2}|(?<!\\)\\)$/.test(line)) break;
     }
-    blocks.push({ kind: "para", inline: parseInline(para.join(" ")) });
+    if (!noteLines) {
+      blocks.push({ kind: "para", inline: parseInline(para.map(line => line.trim()).join(" ")) });
+      continue;
+    }
+    const inline = [];
+    for (const [index, line] of para.entries()) {
+      if (index) inline.push({ kind: "break" });
+      inline.push(...parseInline((index + 1 < para.length ? line.replace(/\\$/, "") : line).trim()));
+    }
+    blocks.push({ kind: "para", inline });
   }
 
   return blocks;
@@ -559,6 +570,7 @@ function mdInline(inline, cell = false) {
   }
   const out = spans.map((span) => {
     const text = String(span.text ?? "");
+    if (span.kind === "break") return "  \n";
     if (span.kind === "strong") return "**" + mdEscape(text) + "**";
     if (span.kind === "em") return "*" + mdEscape(text) + "*";
     if (span.kind === "hl") return "==" + mdEscape(text) + "==";
@@ -740,6 +752,7 @@ function textNode(value) {
 function renderInline(inline) {
   const frag = document.createDocumentFragment();
   for (const span of Array.isArray(inline) ? inline : []) {
+    if (span.kind === "break") { frag.append(document.createElement("br")); continue; }
     if (span.kind === "text") { frag.append(textNode(span.text)); continue; }
     if (span.kind === "link") {
       frag.append(el("a", { className: "rp-link", href: span.href, textContent: span.text, target: "_blank", rel: "noopener noreferrer" }));
@@ -2327,7 +2340,7 @@ function mountSurface(context, { container }) {
         const properties = propertyCatalog
           .filter((p) => selectedPropKeys.has(p.key) && values[p.key] !== undefined)
           .map((p) => ({ label: p.label, value: String(values[p.key]) }));
-        return [{ title: o.title, type: showType.checked ? typeLabel(o.type) : "", blocks: normalizeHeadings(renderMarkdown(tiptapToMarkdown(o.content))), properties }];
+        return [{ title: o.title, type: showType.checked ? typeLabel(o.type) : "", blocks: normalizeHeadings(renderMarkdown(tiptapToMarkdown(o.content), true)), properties }];
       });
       const refs = [...new Set(sections.flatMap((s) => mediaRefsIn(s.blocks)))];
       const total = refs.length;
@@ -3075,7 +3088,7 @@ const mappedFormats = ["text", "date", "list"];
 
 function mappedBlocks(node, layout, issue) {
   const { note } = node;
-  const rich = value => normalizeHeadings(renderMarkdown(value));
+  const rich = value => normalizeHeadings(renderMarkdown(value, true));
   if (!layout) return rich(note.body);
   if (layout.type !== "keyValue" || !Array.isArray(layout.rows)) {
     issue("layout", node);
