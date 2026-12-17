@@ -167,8 +167,9 @@ try {
   const headingChoice = page.getByRole("button",{name:/^Hide heading · internal/i});
   assert.equal(await headingChoice.count(),1,"one heading choice across spelling variants");
   await headingChoice.click();
-  // Two Bloom placements plus Fern.
-  await page.getByRole("button",{name:/Hide heading · Internal · 3 ×/i}).waitFor();
+  // Two Bloom placements plus Fern. NO-390: the rule is its switch, on, with the count.
+  assert.equal(await headingChoice.getAttribute("aria-pressed"),"true");
+  assert.equal(await headingChoice.locator(".rp-note").innerText(),"3 matches");
 
   assert.equal(await headingChoice.count(),1,"no duplicate choice after adding the chip");
   await page.evaluate(()=>mount());
@@ -180,7 +181,7 @@ try {
   await page.locator(".ri-field input").fill("Garden notes");
   assert.equal(await page.locator(".ri-required").isVisible(),false);
   await page.keyboard.press("Control+k");
-  assert.equal(await page.evaluate(()=>document.activeElement.placeholder),"Find a setting   Ctrl K");
+  assert.equal(await page.evaluate(()=>document.activeElement.placeholder),"Find a setting");
   await page.keyboard.type("layout");
   await page.keyboard.press("Enter");
   await page.locator(".ri-nav [aria-current=true]",{hasText:"Page layout"}).waitFor();
@@ -280,11 +281,19 @@ try {
     "Hide blocks · Task lists","Hide blocks · Columns","Hide blocks · Code comparison","Hide blocks · Live lists","Hide property · Scheduled"])
     assert.equal(await page.getByRole("button",{name,exact:true}).count(),1,name);
   assert.deepEqual(await page.locator(".ri-rule-menu .ri-rule-group").allInnerTexts(),["Blocks","Properties","Rows and headings"]);
-  assert.equal(await page.locator(".ri-rule-menu .reportit-chip",{hasText:/^Code blocks · sql$/}).count(),1,"short label inside the Blocks group");
+  assert.equal(await page.locator(".ri-rule-menu .ri-choice-name",{hasText:/^Code blocks · sql$/}).count(),1,"short label inside the Blocks group");
+  const ruleSwitch = name => page.getByRole("button",{name,exact:true});
   await click("Hide blocks · Code blocks");
-  await page.getByRole("button",{name:"Hide blocks · Code blocks · 1 ×"}).waitFor();
+  assert.equal(await ruleSwitch("Hide blocks · Code blocks").getAttribute("aria-pressed"),"true");
+  assert.equal(await ruleSwitch("Hide blocks · Code blocks").locator(".rp-note").innerText(),"1 match");
   await click("Hide blocks · Columns");
-  assert.equal(await page.getByRole("button",{name:"Hide blocks · Columns · 0 ×"}).getAttribute("data-empty"),"yes");
+  assert.equal(await ruleSwitch("Hide blocks · Columns").getAttribute("aria-pressed"),"true");
+  assert.equal(await ruleSwitch("Hide blocks · Columns").locator(".rp-note").getAttribute("data-empty"),"yes");
+  // Off removes the rule; on again restores it, without a separate chip.
+  await click("Hide blocks · Columns");
+  assert.equal(await ruleSwitch("Hide blocks · Columns").getAttribute("aria-pressed"),"false");
+  await click("Hide blocks · Columns");
+  assert.equal(await page.locator(".ri-active-rule").count(),0);
   await click("Preview document");
   const pages = page.locator(".ri-pages");
   await pages.getByText("Copies the harbour ledger every half hour.").waitFor();

@@ -1102,25 +1102,43 @@ function formatDate(date) {
   }
 }
 
+// NO-390: line icons for the side nav and the outlined mark beside each view's title.
+const ICONS = {
+  outline: "M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1",
+  profiles: "M4 21v-3q0-5 8-5t8 5v3M16 6a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+  properties: "M3 3h9l10 10-9 9L3 12zM8 8h1",
+  templates: "M3 4h18v16H3zM3 10h18M10 10v10",
+  cover: "M2 4l10 2 10-2v15l-10 2-10-2zM12 6v15",
+  history: "M3 12a9 9 0 1 0 3-7L3 8M3 3v5h5M12 7v6l4 2",
+  quick: "M13 2L4 14h7l-1 8 9-12h-7z",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5",
+  chevron: "M6 9l6 6 6-6",
+  next: "M9 6l6 6-6 6",
+  back: "M19 12H5M12 19l-7-7 7-7",
+};
+const DOC_ICONS = ["cover","profiles","properties","templates","cover","history"];
+const QUICK_ICONS = ["outline","templates","cover"];
+function icon(name, className = "ri-icon") {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox","0 0 24 24");
+  svg.setAttribute("aria-hidden","true");
+  svg.setAttribute("class",className);
+  const path = document.createElementNS(svg.namespaceURI,"path");
+  path.setAttribute("d",ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+// The outlined icon box beside a view's title, as in Notible Settings.
+function mark(name) { return el("span",{className:"ri-mark"},[icon(name)]); }
+
 function navigation(names, active, choose) {
-  const search = el("input",{className:"reportit-search",placeholder:t("Find a setting")+"   Ctrl K",ariaLabel:t("Find a setting")});
-  const nav = el("nav",{className:"ri-nav"},[search]);
-  const paths = [
-    "M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1",
-    "M4 21v-3q0-5 8-5t8 5v3M16 6a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
-    "M3 3h9l10 10-9 9L3 12zM8 8h1",
-    "M3 4h18v16H3zM3 10h18M10 10v10",
-    "M2 4l10 2 10-2v15l-10 2-10-2zM12 6v15",
-    "M3 12a9 9 0 1 0 3-7L3 8M3 3v5h5M12 7v6l4 2"
-  ];
+  const search = el("input",{className:"reportit-search",placeholder:t("Find a setting"),ariaLabel:t("Find a setting")});
+  const find = el("div",{className:"ri-find"},[icon("search"),search,el("kbd",{textContent:"Ctrl K",ariaHidden:"true"})]);
+  const nav = el("nav",{className:"ri-nav"},[find]);
+  const icons = names.length===3 ? QUICK_ICONS : Object.keys(ICONS).slice(0,6);
   names.forEach((name,i)=>{
     const button = el("button",{type:"button",className:"reportit-chip",onclick:()=>choose(i)});
-    const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
-    svg.setAttribute("viewBox","0 0 24 24");
-    const path = document.createElementNS(svg.namespaceURI,"path");
-    path.setAttribute("d",paths[names.length===3?[0,3,4][i]:i]);
-    svg.append(path);
-    button.append(svg,name);
+    button.append(icon(icons[i]),name);
     button.setAttribute("aria-current",String(active===i));
     nav.append(button);
   });
@@ -1740,8 +1758,10 @@ function mountSurface(context, { container }) {
 
     function quickView(i){
 
+      containerMount.classList.add("ri-side");
       const heading=el("div",{className:"ri-heading"},[
-        el("strong",{textContent:t("Quick report")}),containerMount
+        mark(i ? QUICK_ICONS[i] : "quick"),el("strong",{className:"ri-title",textContent:i ? quickNames[i] : t("Quick report")}),containerMount,
+        el("span",{className:"rp-note ri-sub",textContent:t("Choose notes and arrange them in print order.")})
       ]);
       builder.replaceChildren(heading,navigation(quickNames,i,quickView));
       if(!i) builder.append(poolCol,selection);
@@ -1756,7 +1776,7 @@ function mountSurface(context, { container }) {
       builder.append(genNote);
     }
     quickView(0);
-    const back=el("button",{type:"button",className:"reportit-chip",textContent:"←  ReportIt"});
+    const back=el("button",{type:"button",className:"reportit-chip ri-back",ariaLabel:t("Back")+" · ReportIt"},[icon("back"),textNode("ReportIt")]);
     const tabs = el("div", { className: "reportit-bulkrow ri-bar" }, [back,el("div",{className:"ri-segment"},[quick,mode]),generateBtn,documents.status,documents.generate]);
     const shortcut=e=>{
       if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k" && !tabs.hidden && root.isConnected){
@@ -2064,107 +2084,187 @@ const styles = `
 .ri-outline { flex: 0 0 min(28%, 300px); max-height: 72vh; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 .ri-outline .reportit-chip { text-align: left; white-space: normal; overflow-wrap: anywhere; flex-shrink: 0; }
 
-.reportit-shell { container-type:inline-size; gap:22px; }
+/* NO-390 direction A, sized as Notible Settings (NO-297): 14px rows, 228px nav,
+   26px titles with an outlined icon box, outlined cards (radius 12) with hairlines. */
+.reportit { --ri-fill: color-mix(in srgb, var(--notible-text) 7%, var(--notible-background)); }
+.reportit-shell { container-type:inline-size; gap:24px; font-size:14px; }
 .reportit-shell .reportit-builder, .ri-docs.reportit-builder {
-  grid-template-columns:minmax(150px,20fr) minmax(0,34fr) minmax(0,42fr); gap:24px;
+  grid-template-columns:228px minmax(0,1fr) minmax(0,1.15fr); gap:24px 32px;
 }
 .ri-docs.ri-library { grid-template-columns:minmax(0,3fr) minmax(0,2fr); }
 .ri-library > .reportit-col:first-child button { text-align:left; font-size:15px; min-height:46px; color:inherit; }
-.ri-bar { border-bottom:1px solid var(--notible-border); padding-bottom:16px; flex-wrap:wrap; }
-.ri-segment { display:flex; background:var(--notible-surface); padding:4px; border-radius:9px; margin-right:auto; }
-.ri-bar .reportit-chip,.ri-nav .reportit-chip { border-color:transparent; min-height:34px; font-weight:550; color:inherit; }
-.ri-segment .reportit-chip[aria-pressed=true] { border-color:var(--notible-border); color:inherit; background:var(--notible-bg); box-shadow:0 1px 3px #0002; }
-.ri-heading { display:grid; grid-column:1/-1; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:2px 12px; margin-bottom:12px; }
-.ri-heading::before { content:"▤"; grid-row:1/3; font-size:22px; color:var(--notible-accent); padding:12px; border:1px solid var(--notible-border); border-radius:10px; }
-.ri-heading > :first-child { font-size:23px; font-weight:700; margin:0; border:0; padding:0; background:transparent; min-width:0; color:inherit; }
-.ri-heading > :nth-child(2) { grid-column:3; grid-row:1/3; }
-.ri-heading .rp-note,.ri-entry strong,.ri-note strong,.ri-note .rp-note { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
-.ri-nav { display:grid; gap:5px; }
-.ri-nav input { min-width:0; width:100%; margin-bottom:10px; }
-.ri-nav .reportit-chip { display:flex; gap:10px; align-items:center; text-align:left; padding:10px; }
-.ri-nav svg { width:16px; flex:none; stroke:var(--notible-muted); stroke-width:1.6; fill:none; }
-.ri-nav button[aria-current=true] { border-color:var(--notible-border); }
-.ri-nav button[aria-current=true] svg { stroke:var(--notible-accent); }
+.reportit-builder > .rp-note,.reportit-builder > .reportit-diagnostics { grid-column:1/-1; }
 .ri-wide { grid-column:2/-1; }
-.ri-pane,.ri-output,.ri-docs .ri-scroll { border:1px solid var(--notible-border); border-radius:10px; padding:0; min-width:0; gap:0; }
-.ri-pane { padding:14px; overflow-wrap:anywhere; }
-.ri-pane > * { margin-block:6px; }
-.ri-pane > .reportit-bulkrow,.ri-pane > .reportit-col,.ri-output > * { display:flex; flex-direction:row; align-items:center; justify-content:space-between; min-height:44px; border-bottom:1px solid var(--notible-border); gap:10px; }
-.ri-pane > .reportit-col > .rp-note { min-width:26%; }
-.ri-docs .ri-entry,.ri-docs .ri-note,.reportit-shell .reportit-poolrow,.reportit-shell .reportit-pickrow { border:0; border-radius:0; border-bottom:1px solid var(--notible-border); min-height:44px; padding:6px 12px; box-sizing:border-box; flex-shrink:0; }
-.ri-note .reportit-col { gap:1px; }
-.ri-note strong,.ri-entry strong { font-weight:500; }
-.ri-note.ri-used strong,.ri-used button,.ri-scroll + button { color:var(--notible-accent); }
-.ri-docs .ri-note button,.ri-entry input,.ri-output > button { border:0; background:transparent; color:inherit; }
-.ri-docs .ri-entry > .reportit-bulkrow { flex-wrap:nowrap; }
-.ri-entry .ri-actions { margin-left:auto; }
-.ri-actions button.reportit-move,.ri-actions button.reportit-remove { font-size:12px; padding:6px; color:inherit; opacity:1; }
+.reportit-shell .reportit-col-head { margin:0 0 10px; font-size:15px; font-weight:650; color:var(--notible-text); }
+.reportit-shell .reportit-col-head .reportit-count { margin-left:8px; font-size:13px; font-weight:500; color:var(--notible-muted); }
+
+/* Top bar: back, segmented mode, status, one primary action. */
+.ri-bar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; border-bottom:1px solid var(--notible-border); padding-bottom:16px; }
+.ri-bar .reportit-chip { border-color:transparent; min-height:36px; font-size:14px; font-weight:600; color:var(--notible-text); }
+.ri-back { display:inline-flex; align-items:center; gap:8px; padding:0 10px; white-space:nowrap; }
+.reportit .ri-back svg { width:18px; height:18px; }
+.ri-back:hover { background:var(--notible-hover); }
+.ri-segment { display:flex; gap:2px; padding:4px; border-radius:10px; background:var(--ri-fill); margin-right:auto; }
+.ri-bar .ri-segment .reportit-chip { min-height:32px; padding:0 14px; border:0; border-radius:7px; color:var(--notible-muted); }
+.ri-bar .ri-segment .reportit-chip:hover { color:var(--notible-text); }
+.ri-bar .ri-segment .reportit-chip[aria-pressed=true] { background:var(--notible-background); color:var(--notible-text); box-shadow:0 1px 3px rgba(0,0,0,.14),0 0 0 1px var(--notible-border-subtle); }
+.ri-bar .reportit-generate { min-height:36px; padding:0 16px; border-radius:8px; font-size:14px; align-self:center; }
+.ri-bar > .rp-note { font-size:13px; }
+
+/* Title: outlined icon box, 26px title, breadcrumb under it, picker on the right. */
+.ri-heading { display:grid; grid-column:1/-1; grid-template-columns:44px minmax(0,1fr) auto; grid-template-areas:"mark title side" "mark sub side"; align-items:center; gap:2px 14px; margin-bottom:4px; }
+.ri-mark { grid-area:mark; display:grid; place-items:center; width:44px; height:44px; box-sizing:border-box; border:1px solid var(--notible-border); border-radius:11px; color:var(--notible-accent); }
+.ri-mark svg { width:20px; height:20px; }
+.reportit svg.ri-icon { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+.ri-heading .ri-title { grid-area:title; min-width:0; margin:0; font-size:26px; font-weight:700; letter-spacing:-.02em; line-height:1.2; color:var(--notible-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ri-heading input.ri-title { box-sizing:border-box; width:100%; min-height:0; margin-left:-7px; padding:0 6px; border:1px solid transparent; border-radius:8px; background:transparent; font:inherit; font-size:26px; font-weight:700; }
+.ri-heading input.ri-title:hover { border-color:var(--notible-border); }
+.ri-heading input.ri-title:focus { border-color:var(--notible-accent); outline:none; }
+.ri-heading .ri-sub { grid-area:sub; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ri-heading .ri-side { grid-area:side; display:flex; align-items:center; gap:6px; }
+.ri-heading .ri-side.reportit-select-mount { min-width:180px; }
+.ri-picker { display:inline-flex; align-items:center; gap:10px; }
+.ri-heading .ri-picker.reportit-chip, .ri-pill { border:0; border-radius:8px; background:var(--ri-fill); color:var(--notible-text); font-weight:600; }
+.ri-heading .ri-picker.reportit-chip { min-height:36px; padding:0 12px 0 14px; font-size:14px; }
+.ri-heading .ri-picker:hover { background:var(--notible-hover); }
+.ri-picker svg { width:16px; height:16px; color:var(--notible-muted); }
+.ri-manage summary { list-style:none; display:grid; place-items:center; width:36px; height:36px; border-radius:8px; cursor:pointer; color:var(--notible-muted); }
+.ri-manage summary:hover { background:var(--notible-hover); }
+.ri-manage[open] { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+
+/* Side nav, as Settings: Find a setting with its Ctrl K hint, icon + name, active outlined. */
+.ri-nav { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.ri-find { position:relative; margin-bottom:12px; }
+.ri-find svg { position:absolute; left:12px; top:50%; width:15px; height:15px; transform:translateY(-50%); color:var(--notible-muted); }
+.ri-find input.reportit-search { display:block; box-sizing:border-box; width:100%; height:38px; padding:6px 58px 6px 34px; border:1px solid var(--notible-border); border-radius:9px; background:transparent; font-size:13.5px; }
+.ri-find input.reportit-search:focus { border-color:var(--notible-accent); outline:none; }
+.ri-find kbd { position:absolute; right:9px; top:50%; transform:translateY(-50%); padding:1px 6px; border:1px solid var(--notible-border); border-radius:5px; color:var(--notible-muted); font:inherit; font-size:11px; font-weight:600; pointer-events:none; }
+.ri-find input:not(:placeholder-shown) ~ kbd { display:none; }
+.ri-nav .reportit-chip { display:grid; grid-template-columns:18px minmax(0,1fr); gap:12px; align-items:center; min-height:38px; padding:7px 12px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--notible-text); font-size:14px; font-weight:500; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ri-nav .reportit-chip svg { width:17px; height:17px; color:var(--notible-muted); }
+.ri-nav .reportit-chip:hover:not([aria-current=true]) { border-color:transparent; background:var(--notible-hover); }
+.ri-nav .reportit-chip[aria-current=true] { border-color:var(--notible-border); font-weight:650; }
+.ri-nav .reportit-chip[aria-current=true] svg { color:var(--notible-accent); }
+
+/* Cards: outlined, radius 12, hairlines between rows. */
+.ri-docs .ri-scroll, .ri-output, .ri-card, .reportit-shell .reportit-list { box-sizing:border-box; min-width:0; padding:0; gap:0; border:1px solid var(--notible-border); border-radius:12px; background:transparent; }
+.ri-output, .ri-card { overflow:hidden; }
+.ri-docs .ri-entry, .ri-docs .ri-note, .reportit-shell .reportit-poolrow, .reportit-shell .reportit-pickrow, .ri-output > *, .ri-card > * {
+  box-sizing:border-box; flex-shrink:0; min-height:48px; margin:0; padding:7px 16px; border:0; border-radius:0; border-bottom:1px solid var(--notible-border-subtle); font-size:14px;
+}
+.ri-docs .ri-scroll > :last-child, .ri-output > :last-child, .ri-card > :last-child, .reportit-shell .reportit-list > :last-child { border-bottom:0; }
+.ri-docs .ri-note:hover, .ri-docs .ri-entry:hover { background:var(--notible-hover); }
+
+/* Notes beside the outline. */
+.ri-docs .ri-note { display:flex; align-items:center; gap:12px; }
+.ri-docs .ri-note > .reportit-col { gap:1px; overflow:hidden; }
+.ri-docs .ri-note strong { font-weight:500; }
+.ri-docs .ri-note .rp-note { font-size:12px; color:var(--notible-faint); }
+.ri-heading .rp-note, .ri-entry strong, .ri-note strong, .ri-note .rp-note { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.ri-docs .ri-note > button { display:grid; place-items:center; flex:none; width:30px; height:30px; padding:0; border:0; border-radius:7px; background:transparent; color:var(--notible-muted); font-size:17px; }
+.ri-docs .ri-note > button:hover { background:var(--notible-active); color:var(--notible-text); }
+.ri-note.ri-used strong, .ri-docs .ri-note.ri-used > button { color:var(--notible-accent); }
+.ri-docs .reportit-col:has(> .ri-scroll) > .reportit-bulkrow { flex-wrap:nowrap; align-items:center; }
+.ri-docs .reportit-col:has(> .ri-scroll) > .reportit-bulkrow > input { height:38px; box-sizing:border-box; border-radius:9px; font-size:13.5px; padding:6px 12px; background:transparent; }
+.ri-docs .reportit-col:has(> .ri-scroll) > .reportit-bulkrow > details { flex:none; }
+.ri-docs .reportit-col:has(> .ri-scroll) > .reportit-bulkrow > details[open] { flex:1 0 100%; }
+.ri-docs .reportit-col:has(> .ri-scroll) > .reportit-bulkrow:has(details[open]) { flex-wrap:wrap; }
+.ri-docs .reportit-col:has(> .ri-scroll) > .reportit-bulkrow > details > summary { list-style:none; display:flex; align-items:center; height:38px; box-sizing:border-box; padding:0 12px; border:1px solid var(--notible-border); border-radius:9px; color:var(--notible-muted); font-size:13px; font-weight:600; }
+
+/* Outline rows: grip, number and title on one line; the ⋯ menu at the end. */
+.ri-docs .ri-entry { padding-inline-start:calc(12px + var(--ri-depth, 0) * 22px); }
+.ri-docs .ri-entry > .reportit-bulkrow { flex-wrap:nowrap; align-items:center; gap:10px; min-height:32px; }
+.ri-grip { flex:none; width:12px; color:var(--notible-faint); cursor:grab; font-size:13px; line-height:1; }
+.ri-docs .ri-entry .ri-num { flex:none; min-width:26px; max-width:40%; font-size:14px; line-height:1.4; color:var(--notible-muted); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ri-docs .ri-entry > .reportit-bulkrow > strong { min-width:0; font-weight:500; line-height:1.4; }
+.ri-docs .ri-entry > .reportit-bulkrow > input { flex:1; min-width:0; min-height:0; height:30px; box-sizing:border-box; margin-left:-7px; padding:0 6px; border:1px solid transparent; border-radius:7px; background:transparent; color:var(--notible-text); font:inherit; font-size:14px; line-height:1.4; }
+.ri-docs .ri-entry > .reportit-bulkrow > input:hover { border-color:var(--notible-border); }
+.ri-docs .ri-entry > .reportit-bulkrow > input:focus { border-color:var(--notible-accent); outline:none; }
+.ri-docs .ri-chapter .ri-num, .ri-docs .ri-chapter > .reportit-bulkrow > input, .ri-docs .ri-chapter > .reportit-bulkrow > strong { font-weight:650; color:var(--notible-text); }
+.ri-docs .ri-entry > .rp-note { padding-left:48px; }
+.ri-docs .ri-scroll > .rp-note { padding:6px 16px; font-size:12px; color:var(--notible-faint); border-bottom:1px solid var(--notible-border-subtle); }
+.ri-entry .ri-actions, .reportit-pickrow .ri-actions { margin-left:auto; }
+.ri-actions summary { list-style:none; display:grid; place-items:center; width:30px; height:30px; border-radius:7px; color:var(--notible-muted); cursor:pointer; }
+.ri-actions summary:hover { background:var(--notible-active); color:var(--notible-text); }
+.ri-actions > .reportit-bulkrow, .ri-actions[open] { display:flex; flex-wrap:wrap; gap:6px; }
+.ri-actions[open] { flex-basis:100%; justify-content:flex-end; padding-bottom:6px; }
+.ri-actions[open] summary { margin-left:auto; }
+.ri-entry:has(.ri-actions[open]) > .reportit-bulkrow, .reportit-pickrow:has(details[open]) { flex-wrap:wrap; }
+.ri-actions button.reportit-move, .ri-actions button.reportit-remove { font-size:13px; padding:6px 10px; color:inherit; opacity:1; }
 .ri-actions button:disabled { opacity:.4; }
-.reportit-pickrow:has(details[open]) { flex-wrap:wrap; }
-.ri-actions summary { list-style:none; padding:7px; }
-.ri-entry:has(.ri-actions[open]) > .reportit-bulkrow { flex-wrap:wrap; }
-.ri-actions[open] { flex-basis:100%; }
-.ri-actions[open] summary { text-align:right; }
-.ri-output > * { padding:6px 12px; margin:0; }
-.ri-output > button[aria-pressed]::after,.ri-choice::after { content:""; width:32px; height:18px; border-radius:14px; background:radial-gradient(circle at 9px,#fff 6px,transparent 7px) var(--notible-muted); }
-.ri-output > button[aria-pressed=true]::after { background:radial-gradient(circle at 23px,#fff 6px,transparent 7px) var(--notible-accent); }
-.ri-docs .ri-rule-menu .reportit-typechips { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); }
-.ri-choice { padding:6px; border-bottom:1px solid var(--notible-border); position:relative; }
-.ri-choice button { flex:1; text-align:left; border:none; color:inherit; }
-.ri-choice button::after { content:""; position:absolute; inset:0; }
-.ri-docs .ri-active-rule { padding:10px; border-color:var(--notible-accent); color:var(--notible-accent); background:var(--notible-surface); }
-.ri-docs [data-empty=yes] { color:#dc7714; }
+.ri-add-row { display:flex; align-items:center; width:100%; min-height:48px; padding:0 16px; border:0; background:transparent; color:var(--notible-accent); font:inherit; font-size:14px; font-weight:500; text-align:left; cursor:pointer; }
+.ri-add-row:hover { background:var(--notible-hover); }
+.ri-add-row.ri-danger { color:var(--notible-danger); }
+
+/* Output: label left, control right. */
+.ri-output > *, .ri-card > .reportit-bulkrow { display:flex; flex-direction:row; flex-wrap:nowrap; align-items:center; justify-content:space-between; gap:12px; }
+.ri-select-row > .rp-note { font-size:14px; color:var(--notible-text); }
+.ri-select-row > input { flex:0 1 220px; min-width:0; height:34px; box-sizing:border-box; border-radius:8px; font-size:14px; }
+.ri-output .reportit-select-mount, .ri-card .reportit-select-mount { min-width:120px; max-width:60%; }
+.ri-link-row { width:100%; background:transparent; color:var(--notible-text); font:inherit; text-align:left; cursor:pointer; }
+.ri-link-row:hover, .ri-output > .ri-switch:hover { background:var(--notible-hover); }
+.ri-pill { display:inline-flex; align-items:center; gap:6px; max-width:60%; min-height:32px; box-sizing:border-box; padding:0 8px 0 12px; font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ri-pill svg { width:15px; height:15px; color:var(--notible-muted); }
+
+/* Switch rows: the whole row is the button; the switch is drawn after the label. */
+.reportit-shell .ri-switch.reportit-chip, .reportit-shell .ri-switch.reportit-chip[data-on] { display:flex; align-items:center; gap:10px; width:100%; border:0; border-radius:0; background:transparent; color:var(--notible-text); font-size:14px; text-align:left; white-space:nowrap; }
+.reportit-shell .ri-switch.reportit-chip:hover { background:var(--notible-hover); }
+.ri-switch::after { content:""; flex:none; margin-left:auto; width:36px; height:20px; border-radius:999px; background:radial-gradient(circle at 10px 50%, var(--notible-background) 7px, transparent 7.5px), var(--notible-faint); }
+.ri-switch[aria-pressed=true]::after { background:radial-gradient(circle at 26px 50%, var(--notible-background) 7px, transparent 7.5px), var(--notible-accent); }
+.ri-choice-name { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.ri-choice .rp-note { flex:none; font-size:12.5px; color:var(--notible-muted); }
+.ri-docs .ri-choice .rp-note[data-empty=yes] { color:var(--notible-warning); }
+
+/* Other views: one outlined card of rows. Profiles: rules beside the active profile. */
+.ri-pane { box-sizing:border-box; min-width:0; padding:4px 16px; border:1px solid var(--notible-border); border-radius:12px; overflow-wrap:anywhere; }
+.ri-pane > * { margin-block:6px; }
+.ri-pane > .reportit-bulkrow, .ri-pane > .reportit-col { display:flex; flex-direction:row; align-items:center; justify-content:space-between; min-height:48px; margin:0; border-bottom:1px solid var(--notible-border-subtle); gap:12px; }
+.ri-pane > .reportit-col > .rp-note { min-width:26%; }
+.ri-pane > .rp-note { display:block; }
+.ri-pane > .reportit-bulkrow > :first-child { margin-right:auto; }
+.ri-pane > .reportit-col > .rp-note:first-child, .ri-pane > .reportit-bulkrow > .rp-note:first-child { font-size:14px; color:var(--notible-text); }
+.ri-pane > .reportit-col > .reportit-title-input { flex:0 1 420px; min-height:36px; font-size:14px; }
+.ri-pane > .reportit-bulkrow > .ri-switch.reportit-chip { width:auto; flex:1; padding:0; background:transparent; }
+.ri-pane.ri-profile { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; gap:24px 32px; padding:0; border:0; }
+.ri-pane.ri-profile > .reportit-col { display:flex; flex-direction:column; align-items:stretch; justify-content:start; gap:0; min-height:0; border:0; }
+.ri-profile .ri-rule-group { margin:22px 0 10px; font-size:15px; font-weight:650; color:var(--notible-text); }
+.ri-profile .ri-rule-menu > .ri-rule-group:first-child { margin-top:0; }
+.ri-profile .ri-card.reportit-typechips { display:flex; flex-direction:column; flex-wrap:nowrap; gap:0; }
+.ri-profile .reportit-col > .rp-note { margin-top:8px; padding:0 4px; font-size:13px; }
+.ri-profile .reportit-col > .reportit-typechips:not(.ri-card) { margin-top:10px; }
+
+.ri-docs [data-empty=yes] { color:var(--notible-warning); }
 .ri-field { display:grid; gap:6px; }
 .ri-required { color:var(--notible-danger); }
-.reportit-builder > .rp-note,.reportit-builder > .reportit-diagnostics { grid-column:1/-1; }
 .ri-outline .reportit-chip { min-height:36px; padding:8px; }
-.ri-nav button:hover,.ri-choice:hover { background:var(--notible-hover); }
-@container (max-width:900px) {
-  .reportit-shell .reportit-builder { gap:12px; grid-template-columns:150px minmax(0,1fr) minmax(0,1.25fr); }
+
+@container (max-width:1000px) {
+  .reportit-shell .reportit-builder:not(.ri-library) { grid-template-columns:196px minmax(0,1fr) minmax(0,1.15fr); gap:20px 24px; }
+}
+/* Narrow: the nav becomes a row above the two columns, as Settings stacks its nav. */
+@container (max-width:820px) {
+  .reportit-shell .reportit-builder:not(.ri-library) { grid-template-columns:minmax(0,1fr) minmax(0,1.1fr); gap:16px 20px; }
   .reportit-shell .ri-library { grid-template-columns:1fr 1fr; }
-  .ri-heading > :nth-child(2) { grid-column:2; grid-row:3; }
+  .ri-nav { grid-column:1/-1; flex-direction:row; flex-wrap:wrap; gap:4px; }
+  .ri-find { flex:0 0 210px; margin:0 8px 0 0; }
+  .ri-nav .reportit-chip { min-height:36px; padding:6px 10px; gap:8px; }
+  .ri-wide { grid-column:1/-1; }
+  .ri-pane.ri-profile { grid-template-columns:minmax(0,1fr); }
+  .ri-pane.ri-profile > .reportit-col:last-child { grid-row:1; }
+  .ri-docs .ri-note, .ri-docs .ri-entry, .ri-output > *, .ri-card > * { padding-inline:12px; }
+  .ri-docs .ri-entry { padding-inline-start:calc(8px + var(--ri-depth, 0) * 18px); }
+  .ri-bar { gap:8px; }
+}
+@container (max-width:560px) {
+  .reportit-shell .reportit-builder:not(.ri-library), .reportit-shell .ri-library { grid-template-columns:minmax(0,1fr); }
+  .ri-find { flex-basis:100%; margin:0 0 6px; }
+  .ri-heading { grid-template-areas:"mark title" "mark sub" "side side"; grid-template-columns:44px minmax(0,1fr); }
+  .ri-heading .ri-side { justify-self:start; margin-top:8px; }
 }
 /* The host supplies a heading and Back outside the mount. Keep its sidebar toggle. */
 .core-topbar:has(~ [data-plugin-view^="notible.reportit:"] .reportit) { margin:0; }
 .core-topbar:has(~ [data-plugin-view^="notible.reportit:"] .reportit) > div:has(h1),
 .core-topbar:has(~ [data-plugin-view^="notible.reportit:"] .ri-bar:not([hidden])) > .core-top-actions { display:none; }
-.ri-bar { align-items:center; }
-.ri-heading > .rp-note { grid-column:2; grid-row:2; }
-.ri-manage summary { list-style:none; padding:6px; }
-.ri-manage[open] { display:flex; flex-wrap:wrap; }
-.ri-pane > .rp-note { display:block; }
-.ri-pane > .reportit-bulkrow > :first-child { margin-right:auto; }
-.ri-docs .ri-profile input { flex:none; width:100%; }
-.ri-profile { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:22px; }
-.ri-profile > .reportit-col { display:flex; flex-direction:column; align-items:stretch; justify-content:start; border:none; }
-.ri-profile .ri-rule-menu .reportit-typechips { grid-template-columns:1fr; }
-.ri-profile .ri-rule-group { font-size:14px; color:inherit; }
-.ri-profile .reportit-bulkrow { align-items:center; justify-content:space-between; }
-.ri-docs .ri-choice button { font-size:13px; }
-.ri-docs .ri-nav button[aria-current=true] { border:1px solid var(--notible-border); }
-.ri-docs .ri-note .rp-note { font-size:11px; }
-.ri-docs .ri-note > .reportit-col { overflow:hidden; }
-.ri-docs .ri-entry > div > .rp-note { max-width:32%; }
-.ri-docs .ri-entry > div > strong { min-width:0; }
-.ri-nav input { box-sizing:border-box; }
-.ri-output .reportit-select-mount { min-width:95px; max-width:55%; }
-.ri-heading > .reportit-bulkrow { align-items:center; }
-@container (max-width:740px) {
-  .reportit-shell .reportit-builder:not(.ri-library) { grid-template-columns:128px minmax(0,1fr) minmax(0,1.15fr); gap:10px; }
-  .ri-nav button.reportit-chip { padding:7px; gap:5px; }
-  .ri-profile { grid-template-columns:minmax(0,1fr); }
-  .ri-profile > .reportit-col { grid-row:1; }
-  .ri-heading > :nth-child(2) { grid-column:3; grid-row:1/3; }
-  .ri-docs .ri-note,.ri-docs .ri-entry { padding:5px; }
-  .ri-output > * { flex-wrap:wrap; padding:5px; }
-  .ri-bar { gap:7px; }
-  .ri-bar button { padding:6px; }
-}
-@container (max-width:575px) {
-  .reportit-shell .reportit-builder:not(.ri-library),.reportit-shell .ri-library { grid-template-columns:minmax(0,1fr); }
-  .ri-nav { display:flex; flex-wrap:wrap; }
-  .ri-wide { grid-column:1; }
-}
 /* No card here — the report sheet floats on the workspace background like the
    rest of the plugin chrome. Padding is just breathing room around the sheet. */
 .reportit-preview { padding: 12px; background: var(--notible-hover); overflow: auto; max-height: 72vh; }
@@ -3322,7 +3422,9 @@ export function documentPanel(context, pool) {
       filterRow.append(menu);
     }
     const filter=el("details",{open:!!filters.size},[el("summary",{textContent:t("Filter")}),filterRow]);
-    library.replaceChildren(label(t("Notes")+"   "+notes.length),row(search,filter),list);
+    const head=label(t("Notes"));
+    head.append(el("span",{className:"reportit-count",textContent:String(notes.length)}));
+    library.replaceChildren(head,row(search,filter),list);
     if(describe) library.prepend(hint(describe==="history"?t("Choose the history note"):t("Choose a description note")));
     drawList();
   }
@@ -3447,30 +3549,44 @@ export function documentPanel(context, pool) {
     if (!found.size) chips.append(hint(t("None of the notes in this document have a property.")));
     box.append(chips);
   }
-  function drawProfiles(box, catalog, sources) {
-    box.append(hint(t("Hide rows, headings, notes, properties or block types for selected readers.")));
-    const add = button(t("New profile"),()=>{
+  // NO-390 PROFILE-TOGGLES: every rule is one switch row in its group, on when the
+  // profile uses it, with its match count. Turning it off removes the rule.
+  function drawProfiles(rulesBox, box, catalog, sources) {
+    const card = el("div",{className:"ri-card"},[profileRow]);
+    box.append(label(t("Active profile")),card);
+    const add = el("button",{type:"button",className:"ri-add-row",textContent:t("+ New profile"),ariaLabel:t("New profile"),onclick:()=>{
       const id = uid();
       doc.profiles[id]={name:t("New profile"),allow:[],rules:[]};
       doc.profile=id; changed();
-    });
-    box.append(add);
+    }});
     const active = doc.profile && doc.profiles[doc.profile];
-    if (!active) {box.append(hint(t("Full shows everything.")));return;}
+    if (!active) {
+      card.append(add);
+      box.append(hint(t("Hide rows, headings, notes, properties or block types for selected readers.")),hint(t("Full shows everything.")));
+      rulesBox.append(label(t("Hiding rules")),hint(t("Choose or create a profile to hide content from its readers.")));
+      return;
+    }
     const name = input(t("Profile name"),active.name);
     name.oninput = () => { active.name=name.value; };
     name.onchange = () => { void save(); mountProfile(); };
-    box.append(name);
+    const nameRow = row(hint(t("Name")),name);
+    nameRow.classList.add("ri-select-row");
+    const remove = el("button",{type:"button",className:"ri-add-row ri-danger",textContent:t("Remove profile"),
+      onclick:()=>{delete doc.profiles[doc.profile];doc.profile="";changed();}});
+    card.append(nameRow,add,remove);
+    box.append(hint(t("Hide rows, headings, notes, properties or block types for selected readers.")));
     if (active.legacy) {
       const labels = new Set([...catalog.labels,...active.allow]);
+      const chips = el("div",{className:"reportit-typechips"});
       for (const value of labels) {
         const chip = button(value,()=>{
           active.allow = active.allow.includes(value) ? active.allow.filter(v=>v!==value) : [...active.allow,value];
           changed();
         });
         chip.dataset.on = active.allow.includes(value) ? "yes":"no";
-        box.append(chip);
+        chips.append(chip);
       }
+      box.append(chips);
     }
     const rules = active.rules ??= [];
     const placed = [];
@@ -3496,6 +3612,8 @@ export function documentPanel(context, pool) {
       if (r.type==="field") return t("Hide property") + " · " + (fieldNames.get(r.name) ?? propLabelOf(r.name));
       return t("Hide row") + " · " + r.kind + " · " + (doc.layouts?.[r.kind]?.rows.find(f=>f.id===r.id)?.label ?? r.label);
     };
+    // Heading rules match across spelling variants, so they share one switch.
+    const keyOf = r => r.type==="heading" ? "heading:" + headingKey(r.name) : labelOf(r);
     const blocksByNote = new Map(sources.map(n=>[n.id,blocksIn(n.body)]));
     const counts = r => targets.filter(n=>{
       if (r.type==="block") return blocksByNote.get(n.id).some(block => blockRuleHides([r],block));
@@ -3504,27 +3622,20 @@ export function documentPanel(context, pool) {
       if (r.type==="heading") return [...audienceLines(n.body)].some(({heading,content})=>heading && headingKey(content.slice(heading[0].length)) === headingKey(r.name));
       return (n.fields.kind ?? n.type)===r.kind && doc.layouts?.[r.kind]?.rows.some(f=>f.id===r.id);
     }).length;
-    rules.forEach((rule,i)=>{
-      const count = counts(rule);
-      const chip = button(labelOf(rule) + " · " + count + " ×",()=>{rules.splice(i,1);changed();});
-      if (!count) chip.dataset.empty="yes";
-      chip.classList.add("ri-active-rule");
-      box.append(chip);
-    });
+    const activeKeys = new Map();
+    for (const rule of rules) if (!activeKeys.has(keyOf(rule))) activeKeys.set(keyOf(rule),rule);
     const choices = new Map();
-    function offer(rule) {
-      if (rule.type === "heading") {
-        const key = "heading:" + headingKey(rule.name);
-        if (!choices.has(key) && !hiddenHeading(rules,rule.name)) choices.set(key,rule);
-        return;
-      }
-      const name = labelOf(rule);
-      if (!rules.some(r=>labelOf(r)===name)) choices.set(name,rule);
-    }
+    const offer = rule => {
+      const key = keyOf(rule);
+      if (!choices.has(key)) choices.set(key, activeKeys.get(key) ?? rule);
+    };
     // NO-388 BLOCK-HIDE: one rule per "/" menu block type, code also per language found.
-    for (const block of BLOCK_KINDS) offer({type:"block",block});
+    // Per-language code rows follow "Code blocks" directly.
     const languages = new Set(targets.flatMap(n => blocksByNote.get(n.id).filter(b => b.kind === "code" && b.lang).map(b => b.lang)));
-    for (const lang of [...languages].sort()) offer({type:"block",block:"code",lang});
+    for (const block of BLOCK_KINDS) {
+      offer({type:"block",block});
+      if (block === "code") for (const lang of [...languages].sort()) offer({type:"block",block:"code",lang});
+    }
     for (const name of Array.isArray(doc.properties) ? doc.properties : []) offer({type:"field",name});
     for (const [kind,layout] of Object.entries(doc.layouts ?? {}))
       for (const field of layout.rows) offer({type:"row",kind,id:field.id,label:field.label});
@@ -3533,30 +3644,36 @@ export function documentPanel(context, pool) {
     for (const source of sources) for (const [name,raw] of Object.entries(source.fields)) if (!internalField(name))
       for (const value of Array.isArray(raw)?raw:[raw]) if (["number","boolean","string"].includes(typeof value))
         offer({type:"property",name,value:String(value)});
-    // NO-388 RULE-GROUPS: one menu, three labelled groups. Block choices show
-    // their short name; the accessible name keeps the full rule label.
-    const adder = el("details",{className:"ri-rule-menu",open:true},[el("summary",{textContent:t("Add hiding rule")})]);
+    // Rules whose target left the document stay listed, on, so they can be turned off.
+    for (const rule of activeKeys.values()) offer(rule);
+    // NO-388 RULE-GROUPS: three labelled groups. Block rows show their short name;
+    // the accessible name keeps the full rule label.
+    const adder = el("div",{className:"ri-rule-menu"});
     const groups = [["block",t("Blocks")],["prop",t("Properties")],["rows",t("Rows and headings")]];
     const groupOf = rule => rule.type === "block" ? "block" : ["field","property"].includes(rule.type) ? "prop" : "rows";
     for (const [id,name] of groups) {
-      const members = [...choices.values()].filter(rule => groupOf(rule) === id);
+      const members = [...choices.entries()].filter(([,rule]) => groupOf(rule) === id);
       if (!members.length) continue;
-      const chips = el("div",{className:"reportit-typechips"});
-      for (const rule of members) {
+      const list = el("div",{className:"ri-card reportit-typechips"});
+      for (const [key,rule] of members) {
         const full = labelOf(rule);
         const shown = rule.type === "block" ? (blockNames[rule.block] ?? rule.block) + (rule.lang ? " · " + rule.lang : "") : full;
-        const count=counts(rule);
-        const choice=button(shown,()=>{rules.push(rule);changed();},full);
-        const line=row(choice,hint(String(count)));
-        if(!count) line.lastChild.dataset.empty="yes";
-        line.classList.add("ri-choice");
-        chips.append(line);
+        const on = activeKeys.has(key);
+        const count = counts(rule);
+        const matches = hint(count === 1 ? t("{count} match",{count}) : t("{count} matches",{count}));
+        if (!count) matches.dataset.empty = "yes";
+        const line = el("button",{type:"button",className:"reportit-chip ri-switch ri-choice",title:full,ariaLabel:full,onclick:()=>{
+          if (on) active.rules = rules.filter(r => keyOf(r) !== key);
+          else rules.push(rule);
+          changed();
+        }},[el("span",{className:"ri-choice-name",textContent:shown}),matches]);
+        line.setAttribute("aria-pressed",String(on));
+        line.dataset.on = on ? "yes" : "no";
+        list.append(line);
       }
-      adder.append(el("h4",{className:"ri-rule-group",textContent:name}),chips);
+      adder.append(el("h4",{className:"ri-rule-group",textContent:name}),list);
     }
-    box.append(adder,
-      hint(t("Orange means no matches. Click a rule to remove it.")),
-      button(t("Remove profile"),()=>{delete doc.profiles[doc.profile];doc.profile="";changed();}));
+    rulesBox.append(adder,hint(t("Orange means no matches in this document.")));
   }
   function drawParts(group) {
     for (const [k,name] of [["subtitle",t("Subtitle")],["version",t("Version override")],["date",t("Date")]]) {
@@ -3576,6 +3693,7 @@ export function documentPanel(context, pool) {
         changed();
       });
       toggle.dataset.on = doc.omit.includes(part) ? "no" : "yes";
+      toggle.classList.add("ri-switch");
       toggle.setAttribute("aria-pressed", String(toggle.dataset.on === "yes"));
       const move = j => {
         if (!order[j]) return;
@@ -3605,9 +3723,13 @@ export function documentPanel(context, pool) {
       if (item.chapter) title.onchange = () => { item.label = title.value.trim() || t("Chapter"); void save(); };
       const hidden = num == null && !missing && doc.profile && !item.hidden && doc.profiles?.[doc.profile];
       const position = hidden ? t("Hidden in profile {name}", {name:hidden.name || doc.profile}) : num ?? "–";
-      const entry = col(row(hint(position), title));
+      const number = hint(position);
+      number.classList.add("ri-num");
+      const entry = col(row(number, title));
       entry.classList.add("ri-entry");
-      entry.style.marginInlineStart = (depth - 1) * 14 + "px";
+      entry.classList.toggle("ri-chapter", !!item.chapter);
+      // NO-390: indent the content, not the row, so the hairlines stay full width.
+      entry.style.setProperty("--ri-depth", String(depth - 1));
       if (item.noteId) {
         if (!numbers.has(item.noteId)) numbers.set(item.noteId, []);
         numbers.get(item.noteId).push(position || t("Unnumbered"));
@@ -3635,7 +3757,7 @@ export function documentPanel(context, pool) {
       for(const b of controls.children) if(b.textContent.length===1) b.textContent=b.title;
       const menu=el("details",{className:"ri-actions"},[el("summary",{textContent:"⋯",ariaLabel:t("Actions")}),controls]);
       menu.onkeydown=e=>{if(e.key==="Escape"){menu.open=false;menu.firstChild.focus();}};
-      entry.firstChild.prepend(el("span",{textContent:"⠿",title:t("Drag to reorder")}));
+      entry.firstChild.prepend(el("span",{className:"ri-grip",textContent:"⠿",title:t("Drag to reorder")}));
       entry.firstChild.append(menu);
       dragFrom(entry, {uid:item.uid});
       dropAt(entry,item.uid);
@@ -3721,7 +3843,10 @@ export function documentPanel(context, pool) {
     }
     const name = input(t("Document title"), doc.title || t("Untitled"));
     name.onchange = () => { doc.title = name.value.trim() || t("Untitled"); name.value = doc.title; void save(); };
+    // NO-390: the library is opened by a select-like picker, not a small outline button.
     const documentsButton=button(t("Documents"), async () => { await pending; if (!failed) void open(null); });
+    documentsButton.classList.add("ri-picker");
+    documentsButton.append(icon("chevron"));
     const tools = row(documentsButton,
       button(t("Duplicate"), () => create({...structuredClone(doc), importId:undefined, title: doc.title + " · " + t("Copy")})),
       button(t("Delete"), () => { confirming = true; render(); }));
@@ -3746,8 +3871,10 @@ export function documentPanel(context, pool) {
     tree.append(end);
     doc.profiles ??= {};
     doc.omit ??= [];
-    const heading=el("div",{className:"ri-heading"},[view?label(views[view]):name,tools]);
-    heading.append(hint(t("Documents")+" / "+doc.title+"  ·  "+numbers.size+" "+t("Notes")));
+    name.classList.add("ri-title");
+    tools.classList.add("ri-side");
+    const heading=el("div",{className:"ri-heading"},[mark(DOC_ICONS[view]),view?el("strong",{className:"ri-title",textContent:views[view]}):name,tools,
+      el("span",{className:"rp-note ri-sub",textContent:t("Documents")+" / "+doc.title+"  ·  "+t("{count} notes",{count:numbers.size})})]);
     panel.append(heading,navigation(views,view,navigate));
     if(!view || view===1) mountProfile();
     if(!view){
@@ -3755,9 +3882,19 @@ export function documentPanel(context, pool) {
         doc.omit=doc.omit.includes("contents")?doc.omit.filter(p=>p!=="contents"):[...doc.omit,"contents"];changed();
       });
       contents.textContent=t("Table of contents");
-      const output=col(profileRow,button(t("Properties")+"   ·   "+(doc.properties?.length??0)+"   ›",()=>navigate(2)),contents);
+      contents.classList.add("ri-switch");
+      // NO-390: chosen properties as a pill with the count when collapsed; one shows its name.
+      const chosen=Array.isArray(doc.properties)?doc.properties:[];
+      const placedFields=documentPropertyKeys(notes.filter(note=>numbers.has(note.id)).map(documentSource));
+      const valueText=!chosen.length?t("None"):chosen.length===1?(placedFields.get(chosen[0])??propLabelOf(chosen[0])):t("{count} chosen",{count:chosen.length});
+      const propertiesRow=el("button",{type:"button",className:"ri-link-row",ariaLabel:t("Properties")+" · "+chosen.length,onclick:()=>navigate(2)},
+        [el("span",{textContent:t("Properties")}),el("span",{className:"ri-pill"},[textNode(valueText),icon("next")])]);
+      profileRow.classList.add("ri-select-row");
+      const output=col(profileRow,propertiesRow,contents);
       output.classList.add("ri-output");
-      editor.replaceChildren(label(t("Document outline")),tree,chapter,label(t("Output")),output);
+      chapter.className="ri-add-row";
+      tree.append(chapter);
+      editor.replaceChildren(label(t("Document outline")),tree,label(t("Output")),output);
       drawLibrary();
       panel.append(library,editor);
     }else{
@@ -3768,14 +3905,10 @@ export function documentPanel(context, pool) {
         const placed=notes.filter(note=>numbers.has(note.id));
         const sources=placed.map(documentSource);
         if(view===1){
-          const manage=col(label(t("Reader profile")),profileRow);
-          drawProfiles(manage,settingsCatalog(placed),sources);
-          const choices=manage.querySelector(".ri-rule-menu");
-          if(choices){
-            pane.classList.add("ri-profile");
-            pane.append(choices);
-          }
-          pane.append(manage);
+          const rulesBox=col(), manage=col();
+          drawProfiles(rulesBox,manage,settingsCatalog(placed),sources);
+          pane.classList.add("ri-profile");
+          pane.append(rulesBox,manage);
         }
         if(view===2) drawProperties(pane,sources);
         if(view===3) drawTemplates(pane,settingsCatalog(placed),sources);
