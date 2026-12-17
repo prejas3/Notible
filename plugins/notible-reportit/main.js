@@ -813,7 +813,7 @@ async function renderReport(model, dataUris, measurementHost) {
   };
   try {
   await document.fonts.ready;
-  for (const part of model.parts ?? ["cover", "contents", "body"]) {
+  for (const part of model.parts ?? (model.coverEnabled === false ? ["contents","body"] : ["cover", "contents", "body"])) {
     if (part === "cover") {
       newPage("cover");
       const cover = el("header", { className: "rp-cover" });
@@ -1172,6 +1172,10 @@ function mountSurface(context, { container }) {
   let savedDocTitle = null;
   const restorePrint = () => {
     if (printHost) {
+      for (const link of printHost.querySelectorAll("[data-print-href]")) {
+        link.setAttribute("href",link.dataset.printHref);
+        delete link.dataset.printHref;
+      }
       if (printHost.firstChild && preview) preview.append(printHost.firstChild);
       printHost.remove();
       printHost = null;
@@ -1250,7 +1254,7 @@ function mountSurface(context, { container }) {
         footerNote: footerNoteInput.value,
         footerLogoUri,
         coverLogos: [...coverLogos],
-        pageFlow,
+        pageFlow, quickLinks, quickCover,
         footerAlign: footerAlignValue,
         pageNumbers: numberPages,
         types: [...filters.types],
@@ -1412,6 +1416,9 @@ function mountSurface(context, { container }) {
       };
       return control;
     }
+    let quickLinks = mem.quickLinks !== false, quickCover = mem.quickCover !== false;
+    const linkSwitch = printSwitch(t("Clickable contents in PDF"),quickLinks,on=>{ quickLinks=on; });
+    const coverSwitch = printSwitch(t("Cover"),quickCover,on=>{ quickCover=on; });
     const flowSwitch = printSwitch(t("Each note on a new page"), pageFlow === "separate",
       on => { pageFlow = on ? "separate" : "continuous"; });
     flowSwitch.title = t("Turn off to let notes flow continuously.");
@@ -1742,14 +1749,55 @@ function mountSurface(context, { container }) {
       expand.setAttribute("aria-expanded", String(visible));
     }
     expand.onclick = () => showOutline(outline.hidden);
-    const scale=el("strong");
-    expand.after(scale);
-    const fit = new ResizeObserver(() => {
-      if (preview.clientWidth) scale.textContent = (documentMode ? Math.round((preview.clientWidth-26)*25.4/210/96*100) : 100)+"% · A4";
-      if (preview.clientWidth && documentMode) {
-        preview.style.setProperty("--ri-zoom", String((preview.clientWidth - 26) / (210 * 96 / 25.4)));
-      }
+    const zoomKey = "notible.reportit.previewZoom";
+    const presets = [["width",t("Fit width")],["page",t("Fit page")],
+      ...[50,75,100,125,150,175,200].map(n=>[String(n),n+"%"])];
+    let modeZoom = "width", percent = 100;
+    try {
+      const saved = localStorage.getItem(zoomKey);
+      if (saved==="page" || (+saved>=50 && +saved<=200)) modeZoom=saved;
+    } catch { /* Storage is optional in embedded viewers. */ }
+    const control = (label,textContent,onclick)=>el("button",{type:"button",className:"reportit-chip",ariaLabel:label,title:label,textContent,onclick});
+    function updateZoom() {
+      if (!preview.clientWidth) return;
+      const width = (preview.clientWidth-26)*25.4/210/96;
+      const height = (parseFloat(getComputedStyle(preview).maxHeight)-26)*25.4/297/96;
+      const zoom = modeZoom==="width" ? width : modeZoom==="page" ? Math.min(width,height) : +modeZoom/100;
+      percent = Math.round(100*zoom);
+      scale.textContent = percent+"% · A4 ▾";
+      preview.style.setProperty("--ri-zoom",String(zoom));
+    }
+    function chooseZoom(value) {
+      modeZoom=value;
+      try { localStorage.setItem(zoomKey,value); } catch { /* session only */ }
+      updateZoom();
+    }
+    const step = delta=>chooseZoom(String(Math.max(50,Math.min(200,percent+delta))));
+    const menu = el("div",{className:"ri-document-menu",popover:"auto"},presets.map(([value,label])=>
+      control(label,label,()=>{menu.hidePopover();chooseZoom(value);scale.focus();})));
+    const scale = control(t("Preview zoom"),"",()=>{
+      const rect = scale.getBoundingClientRect();
+      menu.style.top = rect.bottom+4+"px";
+      menu.style.right = innerWidth-rect.right+"px";
     });
+    scale.popoverTargetElement = menu;
+    expand.after(el("div",{className:"ri-zoom"},[control(t("Zoom out"),"−",()=>step(-10)),scale,
+      control(t("Zoom in"),"+",()=>step(10)),menu]));
+    previewWrap.tabIndex=0;
+    previewWrap.addEventListener("keydown",e=>{
+      if (!e.ctrlKey || !["+","=","-","0"].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key==="0") chooseZoom("width");
+      else step(e.key==="-"?-10:10);
+    });
+    previewWrap.addEventListener("wheel",e=>{
+      if (!e.ctrlKey || !previewWrap.contains(document.activeElement)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      step(e.deltaY<0?10:-10);
+    },{passive:false});
+    const fit = new ResizeObserver(updateZoom);
     fit.observe(preview);
     mountedControls.push({dispose: () => fit.disconnect()});
     shell.append(previewWrap);
@@ -1794,7 +1842,7 @@ function mountSurface(context, { container }) {
         const pane=i===1?layout:logos;
         pane.classList.add("ri-wide");
         builder.append(pane);
-        if(i===1){propertiesDetails.open=true;printCard.append(flowSwitch,numberSwitch);}
+        if(i===1){propertiesDetails.open=true;printCard.append(flowSwitch,numberSwitch,coverSwitch,linkSwitch);}
       }
       if(!i) detailsCard.append(flowSwitch,numberSwitch);
       builder.append(genNote);
@@ -1861,6 +1909,12 @@ function mountSurface(context, { container }) {
       // Reparent the document out of every overflow/clip ancestor so the print
       // engine can paginate it, print, and put it back on afterprint.
       printHost = el("div", { id: "rp-print-host" });
+      if (preview.dataset.links==="false") {
+        for (const link of preview.querySelectorAll(".rp-toc-entry[href]")) {
+          link.dataset.printHref = link.getAttribute("href");
+          link.removeAttribute("href");
+        }
+      }
       printHost.append(preview.firstChild);
       document.body.append(printHost);
       requestAnimationFrame(() => { window.print(); });
@@ -1920,6 +1974,8 @@ function mountSurface(context, { container }) {
         footer: { note: footerNoteInput.value, logoUri: footerLogoUri, align: footerAlignValue, pageNumbers: numberPages },
         coverLogos,
       });
+      if (!documentMode) model.coverEnabled = quickCover;
+      preview.dataset.links = String(documentMode ? model.pdfLinks !== false : quickLinks);
       const documentPages = await renderReport(model, result.uris, root);
       if (disposed) return;
       preview.replaceChildren(documentPages);
@@ -1955,6 +2011,8 @@ function mountSurface(context, { container }) {
       if (documentMode) pages.before(documents.diagnostics);
       tabs.hidden = documents.panel.hidden = builder.hidden = true;
       previewWrap.hidden = false;
+      updateZoom();
+      previewWrap.focus({preventScroll:true});
       status.textContent = "";
       } catch (cause) {
         if (!disposed) status.textContent = t("Could not prepare the report: {reason}", { reason: String(cause?.message ?? cause) });
@@ -2105,6 +2163,9 @@ const styles = `
 .reportit-logo-status { font-size: 11px; color: var(--notible-muted); }
 .reportit-logo-preview { max-height: 26px; max-width: 90px; object-fit: contain; border: 1px solid var(--notible-border-subtle, var(--notible-border)); border-radius: 4px; }
 .reportit-preview-wrap { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ri-zoom { display:flex; gap:4px; align-items:center; }
+.ri-zoom .ri-document-menu { width:150px; max-height:50vh; overflow:auto; }
+.ri-zoom .ri-document-menu button.reportit-chip:last-child { color:inherit; }
 .reportit-preview-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .ri-pages { display: flex; min-width: 0; gap: 14px; }
 .ri-pages .reportit-preview { flex: 1; min-width: 0; }
@@ -3196,6 +3257,7 @@ export function builderModel(doc, rows, coverLogos, numbers) {
   fields.version = doc.version || fields.history?.at(-1)?.version;
   if (diagnostics.some(d=>d.code !== "mention")) return { diagnostics, blocked: true };
   const result = documentModel(root, notes, { tree, coverLogos });
+  if (result.model) result.model.pdfLinks = doc.pdfLinks !== false;
   result.diagnostics.push(...diagnostics);
   return result;
 }
@@ -3856,6 +3918,14 @@ export function documentPanel(context, pool) {
     const depth = doc.depth ?? 12;
     const setDepth = n => { doc.depth = Math.min(12, Math.max(1,n)); changed(); };
     group.append(row(hint(t("Contents depth")),button("−",()=>setDepth(depth-1)),hint(String(depth)),button("+",()=>setDepth(depth+1))));
+    if (view===4) {
+      const links = toggleButton(t("Clickable contents in PDF"),doc.pdfLinks!==false,()=>{
+        doc.pdfLinks = doc.pdfLinks===false; changed();
+      });
+      links.classList.add("ri-switch");
+      links.textContent=t("Clickable contents in PDF");
+      group.append(row(links));
+    }
     const names = {cover:t("Cover"),contents:t("Contents"),history:t("Change history"),body:t("Body")};
     const order = doc.order ??= [...documentParts];
     doc.omit ??= [];

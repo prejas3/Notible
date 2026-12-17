@@ -198,7 +198,7 @@ try {
   await page.keyboard.type("layout");
   await page.keyboard.press("Enter");
   await page.locator(".ri-nav [aria-current=true]",{hasText:"Page layout"}).waitFor();
-  assert.deepEqual(await switches.evaluateAll(nodes => nodes.map(n=>n.getAttribute("aria-pressed"))),["false","true"]);
+  assert.deepEqual(await switches.evaluateAll(nodes => nodes.map(n=>n.getAttribute("aria-pressed"))),["false","true","true","true"]);
   await click("Logos & footer");
   const logos = page.locator(".ri-cover-logos");
   assert.equal(await logos.locator("input").count(),2);
@@ -263,6 +263,18 @@ try {
   await checkWidth(0.60);
   await click("Full width");
   assert.equal(await page.locator(".ri-outline").isVisible(),false);
+  await checkWidth(0.85);
+  const zoom = page.getByLabel("Preview zoom",{exact:true});
+  await zoom.click();
+  await click("100%");
+  await page.keyboard.press("Control+=");
+  assert.match(await zoom.innerText(),/^110%/);
+  await page.keyboard.press("Control+-");
+  assert.match(await zoom.innerText(),/^100%/);
+  await zoom.click();
+  await click("Fit page");
+  assert.ok(await page.locator(".reportit-preview").evaluate(n=>n.querySelector(".rp-page").getBoundingClientRect().height <= n.clientHeight));
+  await page.keyboard.press("Control+0");
   await checkWidth(0.85);
   await click("Edit selection");
   await click("Outline");
