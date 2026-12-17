@@ -828,8 +828,8 @@ function renderBlocks(blocks, dataUris) {
       if (view && +view[1]>0 && +view[2]>0 && Number.isFinite(+view[2])) {
         img.style.width = view[1]+"px";
         img.dataset.height = view[2];
-        // For a single vertical chain, the middle connector is a safe
-        // column break. Leave branching or unfamiliar SVGs untouched.
+        // For a single vertical chain, leave a short outgoing stub at the
+        // column break, above the edge labels. Leave branching or unfamiliar SVGs untouched.
         if (+view[2] > 1100 && +view[1] < 460) {
           const root = new DOMParser().parseFromString(svg,"image/svg+xml").documentElement;
           const nodes = [...root.querySelectorAll("g.node")].map(n=>{
@@ -842,7 +842,7 @@ function renderBlocks(blocks, dataUris) {
             const mid = Math.ceil(nodes.length/2);
             const bottom = nodes[mid-1].y+nodes[mid-1].height/2;
             const top = nodes[mid].y-nodes[mid].height/2;
-            if (top-bottom>=12) img.dataset.cut = (bottom+top)/2 - Number(root.getAttribute("viewBox").split(/\s+/)[1]);
+            if (top-bottom>=12) img.dataset.cut = (bottom+Math.min(8,(top-bottom)/4)) - Number(root.getAttribute("viewBox").split(/\s+/)[1]);
           }
         }
         img.dataset.font = svg.match(/font-size:\s*([\d.]+)px/)?.[1] || "16";
@@ -1038,7 +1038,7 @@ async function renderReport(model, dataUris, measurementHost) {
     const cut = Number(img.dataset.cut);
     // A folded chain is tried here and again on a fresh sheet, before slicing.
     function columns() {
-      const columnScale = Math.min(1,(content.clientWidth-48)/(2*width),space/Math.max(cut,natural-cut));
+      const columnScale = Math.min(1,(content.clientWidth-48)/(2*width),(space-22)/cut,space/(natural-cut));
       if (space>=minimum*natural || columnScale<minimum || !(cut>0 && cut<natural)) return false;
       const pair = el("div",{className:"rp-diagram-columns"});
       for (const [start,end] of [[0,cut],[cut,natural]]) {
@@ -1049,6 +1049,12 @@ async function renderReport(model, dataUris, measurementHost) {
         picture.style.transform = "translateY("+(-start*columnScale)+"px)";
         const column = el("div",{className:"rp-diagram-slice"},[picture]);
         column.style.height = (end-start)*columnScale+"px";
+        if (!start) {
+          const viewport = el("div", { className:"rp-outgoing" }, [picture]);
+          viewport.style.height = column.style.height;
+          column.style.height = "auto";
+          column.append(viewport, el("span",{className:"rp-continues",textContent:t("Continues →")}));
+        }
         pair.append(column);
       }
       return place(pair);
@@ -2861,8 +2867,8 @@ const styles = `
 .rp-section-head.rp-compact .rp-section-props { margin-bottom:0; }
 .rp-diagram-slice { overflow:hidden; }
 .rp-diagram-columns { display:flex; align-items:start; justify-content:center; gap:8px; }
-.rp-diagram-columns::before { content:"→"; order:1; align-self:end; font:16pt system-ui; }
-.rp-diagram-columns > :last-child { order:2; }
+.rp-outgoing { overflow:hidden; }
+.rp-continues { display:block; text-align:center; font:600 10pt/22px system-ui; }
 .rp-diagram { display: block; margin: 6px auto 12px; max-width: 100%; max-height: 230mm; height: auto; object-fit: contain; }
 .rp-img-missing { margin: 6px 0 12px; color: #999; font-style: italic; font-size: 10pt; }
 .rp-rule { border: 0; border-top: 1px solid #ccc; margin: 24px 0; }

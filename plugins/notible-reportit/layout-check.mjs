@@ -141,6 +141,20 @@ try {
     const {svg:chart} = await mermaid.render("weatherRoute",chain);
     const route = await renderReport(model,new Map([["diagram:"+source,window.api.asXml(chart)]]),document.body);
     if (route.children.length!==1 || !route.querySelector(".rp-diagram")) throw Error("14 stations detached from intro");
+    const paired = "flowchart TD\n"+Array.from({length:14},(_,i)=>
+      's'+i+'["SURVEY_STATION_READING_'+String(i+1).padStart(2,"0")+'"]'+
+      (i ? '\ns'+(i-1)+' -->|Success| s'+i+'\ns'+(i-1)+' -->|Failure| s'+i : '')).join("\n");
+    const {svg:labelled} = await mermaid.render("pairedRoute",paired);
+    const folded = await renderReport(model,new Map([["diagram:"+source,window.api.asXml(labelled)]]),document.body);
+    const pair = folded.querySelector(".rp-diagram-columns");
+    if (folded.children.length!==1 || !pair) throw Error("Paired chain did not fold with intro");
+    const picture = pair.querySelector("img");
+    const cut = Number(picture.dataset.cut);
+    const xml = new DOMParser().parseFromString(window.api.asXml(labelled),"image/svg+xml").documentElement;
+    const ys = selector => [...xml.querySelectorAll(selector)].map(g=>Number(g.getAttribute("transform").split(",")[1].replace(")",""))-xml.viewBox.baseVal.y).sort((a,b)=>a-b);
+    const labels = ys("g.edgeLabel[transform]");
+    if (labels.length!==26 || labels[11]+16>=cut || labels[12]-16<=cut) throw Error("Fold crosses labels: "+cut+" near "+labels.slice(10,14));
+    if (!pair.querySelector(".rp-continues")) throw Error("Missing continuation");
     for (const height of [990,2600]) {
       const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 '+height+'"><rect width="200" height="100"/></svg>';
       const doc = await renderReport(model,new Map([["diagram:"+source,svg]]),document.body);
