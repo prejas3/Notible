@@ -162,7 +162,7 @@ Rozwiń tę sekcję i wybierz Importuj przy dokumencie z wersji 0.2 lub 0.3. Imp
 
 ## Release notes / Informacje o wydaniu
 
-**0.9.0** · Documents can print chosen note properties, and profiles can hide block types such as code, images or tables. / Dokumenty mogą drukować wybrane właściwości notatek, a profile ukrywać typy bloków, np. kod, obrazy czy tabele.
+**0.9.0** · Documents can print chosen note properties, and profiles can hide block types such as code, images or tables. Columns blocks print as two columns. / Dokumenty mogą drukować wybrane właściwości notatek, a profile ukrywać typy bloków, np. kod, obrazy czy tabele. Bloki kolumn drukują się w dwóch kolumnach.
 
 **0.8.2** · Examples and imports leave notes unchanged. / Przykłady i import pozostawiają notatki bez zmian.
 
