@@ -138,6 +138,27 @@ test("LAN bootstrap, session isolation, owner, accounts, pairing, vault and toke
   ).json();
   assert.equal((await sync(vaultPath, read.token)).status, 200);
   assert.equal((await sync("devices/me/rotate", read.token, {})).status, 403);
+  // A read-ciphertext token authenticates as a device: it must never write.
+  const readMe = await (await sync("devices/me", read.token)).json();
+  assert.equal(
+    (
+      await fetch(
+        "http://127.0.0.1:" +
+          server.port +
+          "/v1/vaults/" +
+          second.vault +
+          "/blobs/device-" +
+          readMe.id +
+          ".json",
+        {
+          method: "PUT",
+          body: "x",
+          headers: { ...bearer(read.token), "If-None-Match": "*" },
+        },
+      )
+    ).status,
+    403,
+  );
   assert.equal(
     (
       await sync("vaults/" + second.vault + "/leases", read.token, {
@@ -330,6 +351,19 @@ test("CLI creates owner via file, pairs live, lists history, rolls back, backs u
     first.revision,
   );
   await cli("restore", owner.vault, name, first.revision);
+  const rolled = new Store({ ...c }, true);
+  try {
+    const event = rolled.one(
+      "SELECT detail FROM audit WHERE event='blob.restored' ORDER BY seq DESC",
+    );
+    assert.deepEqual(JSON.parse(event.detail), {
+      vault: owner.vault,
+      name,
+      revision: first.revision,
+    });
+  } finally {
+    rolled.close();
+  }
   assert.equal(await (await fetch(path, { headers })).text(), original);
   const { dir } = await cli("backup", join(c.data, "copies"));
   assert(existsSync(join(dir, "COMPLETE")));
@@ -473,8 +507,11 @@ test("device expiry slides, API expiry is fixed, disabled accounts lose outstand
   assert.throws(() => a.authenticate(second.token));
   a.authenticate(first.token);
   const unused = a.issuePair(user.id, user.vault);
+  const reader = a.api(owner.id, "vault:" + user.vault + ":read-ciphertext", 0);
+  a.authenticate(reader.token);
   a.manage(owner.id, user.id, true, 10);
   assert.throws(() => a.authenticate(first.token));
+  assert.throws(() => a.authenticate(reader.token));
   await assert.rejects(a.pair(unused.code));
   a.manage(owner.id, user.id, false, 10);
   assert.throws(() => a.authenticate(first.token));
@@ -630,4 +667,9 @@ test("proxy config and non-LAN administration fail closed", () => {
   function temporaryPath() {
     return join(import.meta.dirname, "not-a-secret-dir");
   }
+});
+test("the admin panel answers a Tailscale address as LAN", async () => {
+  const { local } = await import("../src/network.ts");
+  assert.equal(local("100.101.102.103"), true);
+  assert.equal(local("8.8.8.8"), false);
 });

@@ -14,7 +14,7 @@ Usernames are case-insensitive, 1–64 ASCII letters, digits, dots, underscores 
 
 ## Management API
 
-Use HTTPS on the separate admin listener (7444 by default). Direct clients must have a loopback, private, unique-local or link-local address. In proxy mode the validated forwarded address controls access. Cookies are scoped to a host, not a TCP port. Only the admin listener accepts them. Keep untrusted services on a different hostname.
+Use HTTPS on the separate admin listener (7444 by default). Direct clients must have a loopback, private, unique-local, link-local or carrier-grade NAT address (100.64.0.0/10, the range Tailscale gives its devices). In proxy mode the validated forwarded address controls access. Cookies are scoped to a host, not a TCP port. Only the admin listener accepts them. Keep untrusted services on a different hostname.
 
 Use the prefix `/admin/api/`. For every POST send `X-Notible-Admin: 1` and a JSON object up to 4096 bytes with Content-Length. Send `{}` for empty requests. Browser origins must match the HTTPS host and port. Cross-origin access is disabled. Start with `POST login` and retain the returned `__Host-notible` cookie in a private cookie jar. It is Secure, HttpOnly, SameSite=Strict, path /. Sessions expire after 12 idle hours or seven days total. Sign out with `POST logout`.
 
@@ -30,7 +30,7 @@ Use the prefix `/admin/api/`. For every POST send `X-Notible-Admin: 1` and a JSO
 | POST vaults | Create a vault for the signed-in user. |
 | GET users | Owner. List user IDs, vaults, quotas, disabled and MFA flags. |
 | POST users | Owner. Send `{username,password}`. Deliver the returned recovery sheet privately, then have the member regenerate it. |
-| POST users/update | Owner. Send `{user,disabled,quota}` with the member ID, boolean and combined live byte limit across vaults (0 for unlimited). Disabling invalidates sessions, pending codes and paired devices. Enabling does not revive revoked credentials. |
+| POST users/update | Owner. Send `{user,disabled,quota}` with the member ID, boolean and combined live byte limit across vaults (0 for unlimited). Disabling invalidates sessions, pending codes, paired devices and read-ciphertext API tokens for the member's vaults. Enabling does not revive revoked credentials. |
 | GET devices | List own device IDs, vaults, names, times and last pairing addresses. Owner sees all devices. |
 | POST pair | `{vault}`. Members may choose their own vaults. Owner can provision for any active account. |
 | POST devices/revoke | `{id}` with device ID. Removes all rotated credentials for this device. |

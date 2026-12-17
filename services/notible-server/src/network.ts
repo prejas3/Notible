@@ -5,9 +5,15 @@ import { isIP } from "node:net";
 
 export function local(ip: string) {
   if (!isIP(ip)) return false;
-  return ["private", "loopback", "uniqueLocal", "linkLocal"].includes(
-    ipaddr.process(ip).range(),
-  );
+  // carrierGradeNat is 100.64.0.0/10, which Tailscale uses for its devices:
+  // design §8.2 lets the admin panel answer a tailnet as it does the LAN.
+  return [
+    "private",
+    "loopback",
+    "uniqueLocal",
+    "linkLocal",
+    "carrierGradeNat",
+  ].includes(ipaddr.process(ip).range());
 }
 export function addresses(c: Settings) {
   if (!local(c.adminHost) || c.adminPort > 65535)

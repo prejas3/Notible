@@ -106,7 +106,12 @@ export async function execute(
       );
     if (group === "restore" && action && id && option) {
       const result = db.restore(action, id, option);
-
+      // A rollback changes what every device syncs next: record who did it.
+      a.audit("cli", "blob.restored", {
+        vault: action,
+        name: id,
+        revision: option,
+      });
       return result;
     }
     if (group === "backup") {

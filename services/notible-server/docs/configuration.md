@@ -15,7 +15,7 @@ Use the environment name in lowercase for a secret filename. For example, `/run/
 | name | NOTIBLE_NAME | Notible | Public name in info |
 | host | NOTIBLE_HOST | 127.0.0.1 | Literal IPv4 or IPv6 bind address |
 | port | NOTIBLE_PORT | 7443 | Sync port, 0 selects a free port |
-| adminHost | NOTIBLE_ADMIN_HOST | 127.0.0.1 | Management bind address, LAN or loopback only |
+| adminHost | NOTIBLE_ADMIN_HOST | 127.0.0.1 | Management bind address: LAN, Tailscale (100.64.0.0/10) or loopback only |
 | adminPort | NOTIBLE_ADMIN_PORT | 7444 | Management port, 0 selects a free port |
 | behindProxy | NOTIBLE_BEHIND_PROXY | false | Enable proxy checks on both ports. Accepts true or 1 |
 | trustedProxies | NOTIBLE_TRUSTED_PROXIES | empty | Comma-separated literal IP addresses or CIDRs of proxy hops |

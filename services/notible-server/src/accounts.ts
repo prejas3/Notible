@@ -388,6 +388,14 @@ export class Accounts {
       if (disabled) {
         this.revokeAll(actor, user);
         db.run("DELETE FROM sessions WHERE user=?", user);
+        // API tokens are not tied to a device: revoke the ones that read
+        // this member's vaults too, or they would outlive the account.
+        for (const vault of this.vaults(user))
+          db.run(
+            "UPDATE credentials SET revoked=? WHERE device IS NULL AND revoked IS NULL AND scope=?",
+            db.now(),
+            "vault:" + vault + ":read-ciphertext",
+          );
       }
       this.audit(actor, "user.changed", {
         user,
