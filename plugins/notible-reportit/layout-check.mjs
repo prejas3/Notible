@@ -130,6 +130,27 @@ try {
     const { svg } = await mermaid.render("rpChainTest", source);
     if ((svg.match(/class="node default/g) ?? []).length !== 2) throw Error("Mermaid nodes");
   });
+  await page.evaluate(async () => {
+    const {reportModel,renderReport,renderMarkdown} = window.api;
+    const source = "flowchart TD\na --> b";
+    const blocks = [...renderMarkdown("Follow the route."),{kind:"code",lang:"mermaid",text:source}];
+    const model = reportModel({sections:[{title:"Route",properties:[{label:"Owner",value:"Survey"}],blocks}]});
+    model.parts=["body"];
+    const chain = "flowchart TD\n"+Array.from({length:14},(_,i)=>
+      (i ? "s"+(i-1)+" --> " : "")+"s"+i+'["Station '+(i+1)+' · Inspect sensor"]').join("\n");
+    const {svg:chart} = await mermaid.render("weatherRoute",chain);
+    const route = await renderReport(model,new Map([["diagram:"+source,window.api.asXml(chart)]]),document.body);
+    if (route.children.length!==1 || !route.querySelector(".rp-diagram")) throw Error("14 stations detached from intro");
+    for (const height of [990,2600]) {
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 '+height+'"><rect width="200" height="100"/></svg>';
+      const doc = await renderReport(model,new Map([["diagram:"+source,svg]]),document.body);
+      document.body.replaceChildren(doc);
+      const img = doc.firstChild.querySelector(".rp-diagram");
+      if (!img || img.height<height*.6) throw Error("Diagram detached or too small");
+      if (height===990 && (doc.children.length!==1 || img.height>=height)) throw Error("Expected in-page scaling");
+      if (height===2600 && doc.querySelectorAll(".rp-diagram-slice").length<2) throw Error("Expected continued diagram");
+    }
+  });
   const documentStats = await page.evaluate(async () => {
     const { documentModel, renderReport } = window.api;
     document.body.replaceChildren();

@@ -605,8 +605,29 @@ function renderBlocks(blocks, dataUris) {
       // parsed into the page: nothing inside the SVG can run.
       const svg = dataUris.get(DIAGRAM_KEY + block.text);
       const img = el("img", { className: "rp-diagram", alt: t("Diagram") });
-      const width = Number(svg.match(/viewBox="[\d.-]+ [\d.-]+ ([\d.]+) /)?.[1]);
-      if (width > 0) img.style.width = `${width}px`;
+      const view = svg.match(/viewBox="[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+)"/);
+      if (view && +view[1]>0 && +view[2]>0 && Number.isFinite(+view[2])) {
+        img.style.width = view[1]+"px";
+        img.dataset.height = view[2];
+        // For a single vertical chain, the middle connector is a safe
+        // column break. Leave branching or unfamiliar SVGs untouched.
+        if (+view[2] > 1100 && +view[1] < 460) {
+          const root = new DOMParser().parseFromString(svg,"image/svg+xml").documentElement;
+          const nodes = [...root.querySelectorAll("g.node")].map(n=>{
+            const xy = n.getAttribute("transform")?.match(/^translate\(([-.\d]+)[, ]+([-.\d]+)\)$/);
+            const rect = n.querySelector("rect.label-container");
+            if (xy && rect) return { x:+xy[1],y:+xy[2],height:+rect.getAttribute("height") };
+          });
+          if (nodes.length>=4 && nodes.every(n=>n?.height>0 && n.x===nodes[0].x)) {
+            nodes.sort((a,b)=>a.y-b.y);
+            const mid = Math.ceil(nodes.length/2);
+            const bottom = nodes[mid-1].y+nodes[mid-1].height/2;
+            const top = nodes[mid].y-nodes[mid].height/2;
+            if (top-bottom>=12) img.dataset.cut = (bottom+top)/2 - Number(root.getAttribute("viewBox").split(/\s+/)[1]);
+          }
+        }
+        img.dataset.font = svg.match(/font-size:\s*([\d.]+)px/)?.[1] || "16";
+      }
       img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
       frag.append(img);
     } else if (block.kind === "code") {
@@ -769,6 +790,83 @@ async function renderReport(model, dataUris, measurementHost) {
     }
     return headings.length > 0;
   };
+  // Scale from the SVG viewBox, not the height of its already capped CSS box.
+  // Very long chains continue at readable size with a shared strip so text
+  // across a sheet boundary can always be read on one of the two sheets.
+  function diagram(img) {
+    const natural = Number(img.dataset.height);
+    if (!natural) {
+      if (!place(img)) { keepHeadings(); if (!place(img)) newPage("case").append(img); }
+      return;
+    }
+    const width = parseFloat(img.style.width);
+    const maxScale = Math.min(1,content.clientWidth/width);
+    const minimum = Math.min(maxScale,Math.max(.6,7*96/72/(Number(img.dataset.font)||16)));
+    const lead = content.lastElementChild;
+    const intro = lead?.matches("p") && lead.offsetHeight<=72 && lead.previousElementSibling?.matches(".rp-section-head,h1,h2,h3,h4,h5,h6");
+    const head = intro ? lead.previousElementSibling : lead;
+    if (head?.matches(".rp-section-head")) head.classList.add("rp-compact");
+    if (intro) lead.style.marginBottom="4px";
+    img.style.maxHeight="none";
+    img.style.marginBlock="4px 0";
+    function available() {
+      content.append(img);
+      const space = content.getBoundingClientRect().bottom-img.getBoundingClientRect().top;
+      img.remove();
+      return Math.floor(space);
+    }
+    let space = available();
+    const cut = Number(img.dataset.cut);
+    const columnScale = Math.min(1,(content.clientWidth-48)/(2*width),space/Math.max(cut,natural-cut));
+    if (space<minimum*natural && columnScale>=minimum && cut>0 && cut<natural) {
+      const pair = el("div",{className:"rp-diagram-columns"});
+      img.style.width = width*columnScale+"px";
+      img.style.height = natural*columnScale+"px";
+      img.style.margin = "0";
+      for (const [start,end] of [[0,cut],[cut,natural]]) {
+        const picture = img.cloneNode();
+        picture.style.transform = "translateY("+(-start*columnScale)+"px)";
+        const column = el("div",{className:"rp-diagram-slice"},[picture]);
+        column.style.height = (end-start)*columnScale+"px";
+        pair.append(column);
+      }
+      if (place(pair)) return;
+    }
+    if (space<minimum*natural) {
+      const group = [];
+      if (intro) group.unshift(lead);
+      let prev = head;
+      while (prev?.matches(".rp-section-head,h1,h2,h3,h4,h5,h6")) {
+        group.unshift(prev);
+        prev = prev.previousElementSibling;
+      }
+      if (prev) {
+        newPage("case").append(...group);
+        space = available();
+      }
+    }
+    const scale = Math.min(maxScale,Math.max(minimum,space/natural));
+    const height = Math.round(natural*scale);
+    img.style.width = width*scale+"px";
+    img.style.height = height+"px";
+    if (height<=space && place(img)) return;
+    img.style.marginBlock="0";
+    let offset = 0;
+    while (offset<height) {
+      if (space<120) { newPage("case"); space=content.clientHeight; }
+      if (space<120) throw new Error(t("An image or block cannot fit on an A4 page."));
+      const slice = el("div",{className:"rp-diagram-slice"});
+      const picture = img.cloneNode();
+      picture.style.transform = "translateY("+(-offset)+"px)";
+      slice.style.height = Math.min(space,height-offset)+"px";
+      slice.append(picture);
+      content.append(slice);
+      if (offset+space>=height) break;
+      offset += space-48;
+      newPage("case");
+      space=content.clientHeight;
+    }
+  }
   // Split only oversized text blocks, preserving inline marks with DOM ranges.
   // Whole ordinary paragraphs move to the next sheet; long paragraphs/code can
   // continue across sheets without a clipping boundary or a fixed footer overlap.
@@ -802,6 +900,11 @@ async function renderReport(model, dataUris, measurementHost) {
         else high = middle - 1;
       }
       best = splitEnd(full, start, best);
+      // Keep short final code lines with their predecessor.
+      if (node.tagName==="PRE" && best>start && best<full.length && !full.slice(best).trimEnd().includes("\n")) {
+        const previous = full.lastIndexOf("\n",best-2)+1;
+        if (previous>start && full.slice(start,previous).includes("\n")) best=previous;
+      }
       if (best === start && content.childNodes.length) { newPage(kind); continue; }
       if (best === start) throw new Error(t("This block cannot fit safely on an A4 page."));
       const part = piece(node, start, best);
@@ -865,7 +968,7 @@ async function renderReport(model, dataUris, measurementHost) {
         if (section.properties.length) {
           const propsList = el("dl", { className: "rp-section-props" });
           for (const p of section.properties) {
-            propsList.append(el("dt", { textContent: p.label }), el("dd", { textContent: p.value }));
+            propsList.append(el("div",{},[el("dt", { textContent: p.label }), el("dd", { textContent: p.value })]));
           }
           heading.append(propsList);
         }
@@ -883,11 +986,7 @@ async function renderReport(model, dataUris, measurementHost) {
               list.append(item); flow(list);
             }
           } else if (block.classList?.contains("rp-diagram")) {
-            // A picture, not text: never split; CSS caps its height to one sheet.
-            if (!place(block)) {
-              keepHeadings();
-              if (!place(block)) newPage("case").append(block);
-            }
+            diagram(block);
           } else if (block.tagName === "TABLE" && block.tBodies[0]?.rows.length) {
             if (part === "history") block.classList.add("rp-history");
             // If even the minimum widths exceed the sheet, allow emergency
@@ -2413,10 +2512,11 @@ const styles = `
 .rp-doc .rp-section-head { margin-bottom: 8mm; }
 .rp-section-type { margin: 2px 0 10px; font-family: system-ui, sans-serif; font-size: 8pt; color: #888; text-transform: lowercase; }
 .rp-section-props { display: flex; flex-wrap: wrap; gap: 3mm 8mm; margin: 0 0 6mm; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 9pt; }
+.rp-section-props > div { max-width:100%; overflow-wrap:anywhere; }
 .rp-section-props dt { margin: 0; color: #888; }
 .rp-section-props dt::after { content: ":"; }
 .rp-section-props dd { margin: 0 0 0 4px; display: inline; color: #333; font-weight: 600; }
-.rp-section-props dt, .rp-section-props dd { display: inline-block; }
+.rp-section-props dt, .rp-section-props dd { display: inline; }
 .rp-body h3 { font-size: 13pt; margin: 16px 0 4px; }
 .rp-body h4 { font-size: 11.5pt; margin: 14px 0 4px; }
 .rp-body h5, .rp-body h6 { font-size: 11pt; margin: 12px 0 4px; }
@@ -2446,6 +2546,12 @@ const styles = `
 .rp-history:not(.rp-tight) > :is(thead,tbody) > tr > :nth-child(-n+3):not(.rp-token) { white-space: nowrap; }
 .rp-table th { font-weight: 600; border-bottom: 1.5px solid #999; }
 .rp-img { display: block; max-width: 100%; max-height: 240mm; width: auto; height: auto; object-fit: contain; margin: 6px 0 12px; }
+.rp-doc .rp-section-head.rp-compact { margin-bottom:5px; }
+.rp-section-head.rp-compact .rp-section-props { margin-bottom:0; }
+.rp-diagram-slice { overflow:hidden; }
+.rp-diagram-columns { display:flex; align-items:start; justify-content:center; gap:8px; }
+.rp-diagram-columns::before { content:"→"; order:1; align-self:end; font:16pt system-ui; }
+.rp-diagram-columns > :last-child { order:2; }
 .rp-diagram { display: block; margin: 6px auto 12px; max-width: 100%; max-height: 230mm; height: auto; object-fit: contain; }
 .rp-img-missing { margin: 6px 0 12px; color: #999; font-style: italic; font-size: 10pt; }
 .rp-rule { border: 0; border-top: 1px solid #ccc; margin: 24px 0; }
