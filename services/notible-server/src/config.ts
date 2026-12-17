@@ -25,6 +25,13 @@ export const defaults = {
   atRest: false,
   atRestKeyFile: "",
   logLevel: "info",
+  blobDir: "",
+  backupDir: "/backups",
+  backupTime: "03:30",
+  keepDaily: 7,
+  keepWeekly: 4,
+  keepMonthly: 6,
+  storageTargets: "",
   maxBytes: 256 * 1024 ** 2,
   maxBlobs: 1000000,
   quotaBytes: 0,
@@ -87,6 +94,13 @@ export function config(
   return c;
 }
 export function validate(c: Settings) {
+  if (
+    c.backupTime !== "off" &&
+    !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(c.backupTime)
+  )
+    throw Error("Invalid backupTime");
+  if (!c.backupDir || !(c.keepDaily + c.keepWeekly + c.keepMonthly))
+    throw Error("Invalid backup storage or retention");
   if (!isIP(c.host) || c.port > 65535 || c.acmePort > 65535 || !c.acmePort)
     throw Error("Invalid listener");
   if (!["off", "own", "acme", "self-signed"].includes(c.tls))

@@ -1,3 +1,5 @@
+import type { Backups } from "./backups.ts";
+import { panel, script, css } from "./panel.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Accounts, type User } from "./accounts.ts";
 import { requireThat, Problem } from "./config.ts";
@@ -13,6 +15,8 @@ export function adminHandler(
   a: Accounts,
   address: (req: IncomingMessage, admin: boolean) => string,
   read: (req: IncomingMessage) => Promise<any>,
+  backups: Backups,
+  pause: <T>(fn: () => Promise<T>) => Promise<T>,
 ) {
   return async function (req: IncomingMessage, res: ServerResponse) {
     res.setHeader("Cache-Control", "no-store");
@@ -29,6 +33,23 @@ export function adminHandler(
       const ip = address(req, true);
       const [path, query] = (req.url ?? "").split("?");
       const post = req.method === "POST";
+      if (
+        req.method === "GET" &&
+        a.onboarded() &&
+        ["/", "/backups", "/backups.js", "/backups.css"].includes(path)
+      ) {
+        const style = path === "/backups.css",
+          js = path === "/backups.js";
+        res.writeHead(200, {
+          "Content-Type": style
+            ? "text/css"
+            : js
+              ? "application/javascript"
+              : "text/html; charset=utf-8",
+        });
+        res.end(style ? css : js ? script : panel);
+        return;
+      }
       requireThat(post || req.method === "GET", 405, "Unsupported method");
       if (!post && (path === "/" || path === "/setup.js") && !a.onboarded()) {
         const js = path === "/setup.js";
@@ -87,7 +108,11 @@ export function adminHandler(
       } else user = a.session(sid);
       const actor = user.id;
       if (!post && action === "status")
-        return send({ ready: a.db.health(), onboarded: true });
+        return send({
+          ready: a.db.health(),
+          onboarded: true,
+          ...(user.owner ? { backups: backups.status() } : {}),
+        });
       if (!post && action === "devices")
         return send(a.devices(user.owner ? undefined : actor));
       if (!post && action === "me" && !bearer)
@@ -136,6 +161,28 @@ export function adminHandler(
         return send({ ok: true });
       }
       requireThat(user.owner, 403, "Owner required");
+      if (!post && action === "backups")
+        return send({ status: backups.status(), items: await backups.list() });
+      if (post && action === "backups")
+        return send(await backups.save(actor), 201);
+      if (post && ["backups/verify", "backups/test"].includes(action))
+        return send(
+          await backups.verify(input.id, action === "backups/test", actor),
+        );
+      if (post && action === "backups/restore") {
+        requireThat(
+          !bearer && input.confirm === input.id && typeof input.id === "string",
+          403,
+          "Confirm the backup ID in an owner session",
+        );
+        return send(await pause(() => backups.restore(input.id, actor)));
+      }
+      if (post && action === "storage") {
+        requireThat(!bearer, 403, "Owner session required");
+        return send(
+          await pause(() => backups.choose(input.key, input.target, actor)),
+        );
+      }
       if (!post && action === "users")
         return send(a.users().map((u) => ({ ...u, vaults: a.vaults(u.id) })));
       if (post && action === "users")

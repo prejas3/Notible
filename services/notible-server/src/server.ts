@@ -1,3 +1,4 @@
+import { Backups } from "./backups.ts";
 import * as http from "node:http";
 import * as https from "node:https";
 import { X509Certificate } from "node:crypto";
@@ -126,6 +127,22 @@ export async function start(
   const pending = new Map<string, Set<() => void>>();
   const counts = new Map<string, number>();
   const rates = new Map<string, { until: number; count: number }>();
+  const backups = new Backups(store);
+  let paused = false;
+  async function pause<T>(job: () => Promise<T>) {
+    requireThat(!paused && !stopping, 409, "Storage busy");
+    paused = true;
+    try {
+      for (const vault of pending.keys()) wake(vault);
+      const end = Date.now() + 10000;
+      while (active > 1 && Date.now() < end)
+        await new Promise((r) => setTimeout(r, 20));
+      requireThat(active === 1, 409, "Finish active requests and retry");
+      return await job();
+    } finally {
+      paused = false;
+    }
+  }
   let stopping = false,
     active = 0,
     reserved = 0;
@@ -178,7 +195,7 @@ export async function start(
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(data));
     };
-    requireThat(!stopping, 503, "Unavailable");
+    requireThat(!stopping && !paused, 503, "Unavailable");
     const [path, query] = (req.url ?? "").split("?");
     const params = new URLSearchParams(query);
     if (method === "GET" && path === "/health") {
@@ -232,6 +249,7 @@ export async function start(
       const fresh = principal(auth, req);
       requireThat(
         !stopping &&
+          !paused &&
           auth.onboarded() === true &&
           fresh.id === id &&
           fresh.vault === vault,
@@ -438,12 +456,12 @@ export async function start(
       : http.createServer(handler);
     if (pair) fingerprint = new X509Certificate(pair.cert).fingerprint256;
     if (accounts) {
-      const handle = adminHandler(accounts, address, json);
+      const handle = adminHandler(accounts, address, json, backups, pause);
       const dispatch = (
         req: http.IncomingMessage,
         res: http.ServerResponse,
       ) => {
-        if (stopping) {
+        if (stopping || paused) {
           res.writeHead(503).end();
           return;
         }
@@ -470,6 +488,16 @@ export async function start(
     );
   const addr = server.address() as import("node:net").AddressInfo;
   log("listening", { port: addr.port, fingerprint });
+  let scheduled: Promise<void> | undefined;
+  const timerBackup = setInterval(() => {
+    if (accounts && !paused && !scheduled)
+      scheduled = backups
+        .tick()
+        .catch(() => log("backup_failed", {}, true))
+        .finally(() => {
+          scheduled = undefined;
+        });
+  }, 60000);
   let renewal: Promise<void> | undefined;
   const maintenance = setInterval(() => {
     try {
@@ -504,6 +532,7 @@ export async function start(
     async stop() {
       stopping = true;
       clearInterval(maintenance);
+      clearInterval(timerBackup);
       for (const vault of pending.keys()) wake(vault);
       const timer = setTimeout(() => {
         server.closeAllConnections();
@@ -516,6 +545,7 @@ export async function start(
       );
       clearTimeout(timer);
       while (active) await new Promise((r) => setTimeout(r, 10));
+      await scheduled;
       await renewal;
       store.close();
       log("stopped");

@@ -35,4 +35,4 @@ Replaced and deleted snapshots remain available for the configured number of day
 
 Use `notible-server history VAULT NAME` to select a retained revision, then `notible-server restore VAULT NAME REVISION` with access to the data directory. Historical reads and restores are not device operations. Both commands work with a running instance.
 
-The restore creates a fresh revision and change event pointing to the selected ciphertext. Devices decrypt it normally after reconnecting. Coordinate the original writer to prevent an immediate replacement. Rapid repeated writes can exhaust the history cap. Retention does not protect against loss of the data directory. The CLI supports manual backups. Scheduling and the full administration panel are separate components.
+The restore creates a fresh revision and change event pointing to the selected ciphertext. Devices decrypt it normally after reconnecting. Coordinate the original writer to prevent an immediate replacement. Rapid repeated writes can exhaust the history cap. Retention does not protect against loss of the data directory. See [scheduled backups and the owner panel](backups.md) for independent recovery copies.

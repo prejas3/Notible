@@ -1,7 +1,9 @@
+import { localData, paths, storageLock } from "./storage.ts";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { randomUUID, createHash } from "node:crypto";
 import { join, dirname } from "node:path";
 import {
+  existsSync,
   mkdirSync,
   renameSync,
   unlinkSync,
@@ -102,8 +104,8 @@ export class Store {
   constructor(c: Settings, management = false) {
     this.c = c;
     this.key = volumeKey(c);
-    this.root = join(c.data, "blobs");
-    mkdirSync(this.root, { recursive: true, mode: 0o700 });
+    localData(c.data);
+    mkdirSync(c.data, { recursive: true, mode: 0o700 });
     this.lock = new DatabaseSync(join(c.data, "writer.lock"));
     try {
       if (!management) this.lock.exec("BEGIN EXCLUSIVE");
@@ -130,6 +132,25 @@ export class Store {
           marker
         )
           throw Error("Storage mode or key mismatch");
+        for (const name of ["blobDir", "backupDir"] as const) {
+          const selected = this.one(
+            "SELECT value FROM settings WHERE key=?",
+            "storage." + name,
+          )?.value;
+          if (selected && !c.locked[name]) c[name] = selected;
+        }
+        const generation =
+          this.one("SELECT value FROM settings WHERE key='generation'")
+            ?.value ?? "";
+        requireThat(
+          !generation || /^gen-[0-9a-f-]{36}$/.test(generation),
+          500,
+          "Invalid generation",
+        );
+        this.root = join(paths(c), generation);
+        if (this.one("SELECT hash FROM files LIMIT 1"))
+          requireThat(existsSync(this.root), 503, "Blob volume unavailable");
+        mkdirSync(this.root, { recursive: true, mode: 0o700 });
         if (!management) {
           this.sweep();
           this.prune();
@@ -169,7 +190,11 @@ export class Store {
   }
   ready(extra = 0) {
     const disk = statfsSync(this.root);
-    return disk.bavail * disk.bsize >= this.c.freeBytes + extra;
+    const local = statfsSync(this.c.data);
+    return (
+      local.bavail * local.bsize >= this.c.freeBytes &&
+      disk.bavail * disk.bsize >= this.c.freeBytes + extra
+    );
   }
   health() {
     this.transaction(() =>
@@ -201,6 +226,15 @@ export class Store {
     }
   }
   prune() {
+    const unlock = storageLock(this.c);
+    if (!unlock) return;
+    try {
+      this.collect();
+    } finally {
+      unlock();
+    }
+  }
+  private collect() {
     const now = this.now(),
       cut = now - this.c.days * day;
     this.transaction(() => {

@@ -33,6 +33,13 @@ Use the environment name in lowercase for a secret filename. For example, `/run/
 | atRest | NOTIBLE_AT_REST | false | Add server-side AES-256-GCM to stored files |
 | atRestKeyFile | NOTIBLE_AT_REST_KEY_FILE | empty | File containing a random 32-byte key as 64 hex digits |
 | logLevel | NOTIBLE_LOG_LEVEL | info | info emits startup, request and shutdown events. error emits failures only |
+| blobDir | NOTIBLE_BLOB_DIR | data directory + /blobs | Encrypted file volume |
+| backupDir | NOTIBLE_BACKUP_DIR | /backups | Parent for version directories |
+| backupTime | NOTIBLE_BACKUP_TIME | 03:30 | Local HH:MM daily, or off |
+| keepDaily | NOTIBLE_KEEP_DAILY | 7 | Number of daily buckets |
+| keepWeekly | NOTIBLE_KEEP_WEEKLY | 4 | Number of weeks starting Monday |
+| keepMonthly | NOTIBLE_KEEP_MONTHLY | 6 | Number of calendar months |
+| storageTargets | NOTIBLE_STORAGE_TARGETS | empty | Semicolon-separated approved target directories for the owner panel |
 | maxBytes | NOTIBLE_MAX_BYTES | 268435456 | One upload in bytes, 1 through 256 MiB |
 | maxBlobs | NOTIBLE_MAX_BLOBS | 1000000 | Maximum live names in each vault |
 | quotaBytes | NOTIBLE_QUOTA_BYTES | 0 | Maximum live bytes per vault, 0 disables the quota |
@@ -41,6 +48,8 @@ Use the environment name in lowercase for a secret filename. For example, `/run/
 | polls | NOTIBLE_POLLS | 4 | Concurrent waiting polls per device |
 | days | NOTIBLE_DAYS | 30 | Revision, soft delete and feed retention in days, 1–36500 |
 | revisions | NOTIBLE_REVISIONS | 50 | Prior revisions retained per name, 1–50 |
+
+See [backup and storage operations](backups.md) before changing any volume.
 
 ## Listener examples
 

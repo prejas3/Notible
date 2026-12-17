@@ -22,6 +22,7 @@ Follow [installation](docs/install.md) to start and provision a persistent insta
 
 ## Operator and client guides
 
+- [Backups, storage, and disaster recovery](docs/backups.md)
 - [Installation and lifecycle](docs/install.md)
 - [Configuration and HTTPS](docs/configuration.md)
 - [HTTP API and client examples](docs/api.md)

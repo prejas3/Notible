@@ -79,10 +79,15 @@ notible-server token rotate TOKEN_ID
 notible-server token revoke TOKEN_ID
 notible-server history VAULT device-DEVICE_ID.json
 notible-server restore VAULT device-DEVICE_ID.json REVISION
-notible-server backup PRIVATE_DESTINATION
+notible-server backup [PRIVATE_DESTINATION]
+notible-server backup list
+notible-server backup verify BACKUP_ID
+notible-server backup test BACKUP_ID
+notible-server backup restore BACKUP_ID
+notible-server backup prepare
 ```
 
-Token creation defaults to 30 days. History lists retained revisions. Restore appends a new change using the selected ciphertext. Pause the writer first. The manual backup command copies an online SQLite snapshot and its indexed encrypted files into a new directory. Use only a directory with a COMPLETE marker. If a concurrent prune removes a referenced file, retry. Back up configuration, certificates and server key separately. Automated scheduling, retention and restore drills belong to the backup component.
+Token creation defaults to 30 days. History lists retained revisions. Restore appends a new change using the selected ciphertext. Pause the writer first. See [backups and storage](backups.md) for verified copies, the weekly restore drill, retention, disk moves and full recovery.
 
 ## Recovery decisions
 

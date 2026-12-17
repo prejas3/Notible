@@ -3,36 +3,8 @@ import { config, type Settings, Problem, requireThat } from "./config.ts";
 import { Store } from "./store.ts";
 import { Accounts } from "./accounts.ts";
 import { passwordSource } from "./password.ts";
-import { backup, DatabaseSync } from "node:sqlite";
-import { location } from "./files.ts";
-import { join, dirname, resolve } from "node:path";
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
-
-async function snapshot(db: Store, parent: string) {
-  requireThat(!!parent, 400, "Supply a private backup directory");
-  const dir = join(resolve(parent), randomUUID());
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const path = join(dir, "notible-server.db");
-  await backup(db.db, path);
-  const copy = new DatabaseSync(path, { readOnly: true });
-  try {
-    const files = copy.prepare("SELECT hash FROM files").iterate();
-    for (const row of files) {
-      const hash = String(row.hash),
-        dest = location(join(dir, "blobs"), hash);
-      mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
-      copyFileSync(location(db.root, hash), dest);
-    }
-    writeFileSync(join(dir, "COMPLETE"), "Notible data snapshot v1\n", {
-      flag: "wx",
-      mode: 0o600,
-    });
-    return { dir };
-  } finally {
-    copy.close();
-  }
-}
+import { Backups } from "./backups.ts";
+import { storageLock } from "./storage.ts";
 
 export async function execute(
   c: Settings,
@@ -40,12 +12,26 @@ export async function execute(
   env: NodeJS.ProcessEnv,
 ) {
   const [group, action, id, option] = args;
-  const db = new Store(c, true),
+  const offline = group === "backup" && action === "restore";
+  const db = new Store(c, !offline),
     a = new Accounts(db);
+  const b = new Backups(db);
+  const unlock = group === "backup" ? undefined : storageLock(c);
   try {
+    if (group === "backup") {
+      if (action === "list") return b.list();
+      if (action === "prepare") return b.prepare();
+      if (action === "verify" || action === "test")
+        return await b.verify(id, action === "test");
+      if (action === "restore") return await b.restore(id);
+      requireThat(a.onboarded(), 503, "Onboarding required");
+      return await b.save("cli", action === "create" ? undefined : action);
+    }
+    requireThat(unlock, 409, "Storage busy");
     if (group === "status")
       return {
         ready: db.health(),
+        backups: b.status(),
         onboarded: a.onboarded(),
         devices: a.devices().length,
       };
@@ -114,16 +100,12 @@ export async function execute(
       });
       return result;
     }
-    if (group === "backup") {
-      const result = await snapshot(db, action);
-      a.audit("cli", "backup.created");
-      return result;
-    }
     throw new Problem(
       400,
       "Unknown command or missing arguments. See docs/accounts.md",
     );
   } finally {
+    unlock?.();
     db.close();
   }
 }
