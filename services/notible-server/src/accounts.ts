@@ -99,12 +99,13 @@ export class Accounts {
     db.run("DELETE FROM throttles WHERE until<?", now - day);
     db.run("UPDATE devices SET ip=NULL WHERE seen<?", now - 14 * day);
   }
-  throttle(action: string, ip: string) {
+  throttle(action: string, ip: string, checkOnly = false) {
     const db = this.db,
       bucket = action + ":" + ip,
       now = db.now();
     const b = db.one("SELECT * FROM throttles WHERE bucket=?", bucket);
     if (!b || now >= b.until) {
+      if (checkOnly) return;
       db.run(
         "INSERT OR REPLACE INTO throttles VALUES(?,?,?,?)",
         bucket,
@@ -123,6 +124,7 @@ export class Accounts {
         );
       throw new Problem(429, "Try again later");
     }
+    if (checkOnly) return;
     db.run("UPDATE throttles SET attempts=attempts+1 WHERE bucket=?", bucket);
   }
   recovery(user: string) {
@@ -289,6 +291,35 @@ export class Accounts {
     if (!row || !equal(hash, row.hash)) denied();
     db.run("UPDATE sessions SET seen=? WHERE hash=?", now, hash);
     return { id: row.id, username: row.username, owner: row.owner };
+  }
+  async changePassword(sid: string, current: string, password: string) {
+    const u = this.session(sid);
+    const previous = this.db.one(
+      "SELECT password FROM accounts WHERE id=?",
+      u.id,
+    ).password;
+    requireThat(
+      typeof current === "string" &&
+        (await this.passwords.verify(current, previous)),
+      403,
+      "Incorrect current password",
+    );
+    const hash = await this.passwords.encode(password);
+    this.db.transaction(() => {
+      requireThat(this.session(sid).id === u.id, 403, "Invalid session");
+      requireThat(
+        this.db.run(
+          "UPDATE accounts SET password=? WHERE id=? AND password=?",
+          hash,
+          u.id,
+          previous,
+        ).changes,
+        409,
+        "Password changed",
+      );
+      this.db.run("DELETE FROM sessions WHERE user=?", u.id);
+      this.audit(u.id, "password.changed");
+    });
   }
   async recover(sid: string, password: string) {
     const u = this.session(sid);

@@ -1,14 +1,20 @@
 import type { Backups } from "./backups.ts";
-import { panel, script, css } from "./panel.ts";
+import {
+  page,
+  asset,
+  settings,
+  saveSettings,
+  version,
+  recordRelease,
+  checkRelease,
+  lastCheck,
+} from "./panel.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Accounts, type User } from "./accounts.ts";
 import { requireThat, Problem } from "./config.ts";
+import { connect } from "node:net";
 import { otp } from "./password.ts";
 
-const setupPage =
-  '<!doctype html><meta charset="utf-8"><title>Notible setup</title><main><h1>Set up Notible Server</h1><p>Use the one-time setup code from the server console. Store your workspace key separately. Only your devices have it.</p><form><label>Setup code <input name="code" required autocomplete="off"></label><label>Owner username <input name="username" required autocomplete="username"></label><label>Password <input type="password" minlength="12" name="password" autocomplete="new-password" required></label><button>Create owner</button></form><pre role="status"></pre></main><script src="/setup.js"></script>';
-const setupScript =
-  'document.querySelector("form").onsubmit=async e=>{e.preventDefault();const f=e.target;const r=await fetch("/admin/api/setup",{method:"POST",headers:{"X-Notible-Admin":"1","Content-Type":"application/json"},body:JSON.stringify(Object.fromEntries(new FormData(f))) });const v=await r.json();if(r.ok)f.remove();document.querySelector("pre").textContent=r.ok?"Save these account recovery codes now. They are shown once.\\n"+v.recovery.join("\\n")+"\\nVault: "+v.vault+"\\nUse the accounts guide to enable TOTP and pair your first device.":v.error}';
 const cookie = "__Host-notible=";
 const flags = "; HttpOnly; Secure; SameSite=Strict; Path=/";
 export function adminHandler(
@@ -17,7 +23,14 @@ export function adminHandler(
   read: (req: IncomingMessage) => Promise<any>,
   backups: Backups,
   pause: <T>(fn: () => Promise<T>) => Promise<T>,
+  runtime: {
+    wake: (vault: string) => void;
+    recent: object[];
+    clients: Map<string, string>;
+    info: () => { port?: number; listening: boolean };
+  },
 ) {
+  recordRelease(a);
   return async function (req: IncomingMessage, res: ServerResponse) {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -33,32 +46,24 @@ export function adminHandler(
       const ip = address(req, true);
       const [path, query] = (req.url ?? "").split("?");
       const post = req.method === "POST";
-      if (
-        req.method === "GET" &&
-        a.onboarded() &&
-        ["/", "/backups", "/backups.js", "/backups.css"].includes(path)
-      ) {
-        const style = path === "/backups.css",
-          js = path === "/backups.js";
-        res.writeHead(200, {
-          "Content-Type": style
-            ? "text/css"
-            : js
-              ? "application/javascript"
-              : "text/html; charset=utf-8",
-        });
-        res.end(style ? css : js ? script : panel);
+      requireThat(post || req.method === "GET", 405, "Unsupported method");
+      if (!post && path === "/favicon.ico") {
+        res.writeHead(204).end();
         return;
       }
-      requireThat(post || req.method === "GET", 405, "Unsupported method");
-      if (!post && (path === "/" || path === "/setup.js") && !a.onboarded()) {
-        const js = path === "/setup.js";
+      if (
+        !post &&
+        ["/", "/backups", "/panel.css", "/panel.js"].includes(path)
+      ) {
+        const js = path === "/panel.js",
+          style = path === "/panel.css";
+        const body = js || style ? asset(js) : page(!a.onboarded());
         res.writeHead(200, {
-          "Content-Type": js
-            ? "application/javascript"
-            : "text/html; charset=utf-8",
+          "Content-Type":
+            (style ? "text/css" : js ? "application/javascript" : "text/html") +
+            "; charset=utf-8",
         });
-        res.end(js ? setupScript : setupPage);
+        res.end(body);
         return;
       }
       requireThat(path.startsWith("/admin/api/"), 404, "Unknown route");
@@ -71,7 +76,8 @@ export function adminHandler(
           403,
           "Same-origin request required",
         );
-        if (action === "login" || action === "setup") a.throttle(action, ip);
+        if (action === "setup") a.throttle(action, ip);
+        if (action === "login") a.throttle(action, ip, true);
       }
       const input = post ? await read(req) : {};
       if (post && action === "setup")
@@ -81,7 +87,11 @@ export function adminHandler(
         );
       requireThat(a.onboarded(), 503, "Onboarding required");
       if (post && action === "login") {
-        const value = await a.login(input);
+        const value = await a.login(input).catch((error) => {
+          if (error instanceof Problem && error.status === 401)
+            a.throttle("login", ip);
+          throw error;
+        });
         res.setHeader("Set-Cookie", cookie + value + flags);
         return send({ ok: true });
       }
@@ -124,6 +134,11 @@ export function adminHandler(
       }
       if (post && action === "recovery" && !bearer)
         return send(a.renewCodes(sid));
+      if (post && action === "password/change" && !bearer) {
+        a.throttle("change", ip);
+        await a.changePassword(sid, input.current, input.password);
+        return send({ ok: true });
+      }
       if (post && action === "password" && !bearer)
         return send(await a.recover(sid, input.password));
       if (post && action === "totp/start" && !bearer) {
@@ -161,6 +176,151 @@ export function adminHandler(
         return send({ ok: true });
       }
       requireThat(user.owner, 403, "Owner required");
+      if (
+        bearer &&
+        [
+          "overview",
+          "logs",
+          "events",
+          "settings",
+          "users/reset",
+          "devices/rename",
+          "history",
+          "history/restore",
+          "listener",
+        ].includes(action)
+      )
+        throw new Problem(403, "Owner session required");
+      if (!bearer) {
+        const db = a.db,
+          c = db.c;
+        if (!post && action === "overview")
+          return send({
+            version,
+            release: lastCheck(a),
+            ...runtime.info(),
+            certificateExpiry:
+              (
+                (
+                  req.socket as import("node:tls").TLSSocket
+                ).getCertificate?.() as
+                  import("node:tls").PeerCertificate | undefined
+              )?.valid_to ?? null,
+            host: c.host,
+            adminHost: c.adminHost,
+            tls: c.tls,
+            domain: c.domain,
+            behindProxy: c.behindProxy,
+            name: c.name,
+            atRest: !!db.key,
+            days: c.days,
+            revisions: c.revisions,
+            retention: [c.keepDaily, c.keepWeekly, c.keepMonthly],
+            schema: db.one("PRAGMA user_version").user_version,
+            clients: Object.fromEntries(runtime.clients),
+            ready: db.health(),
+            snapshots: Object.fromEntries(
+              db
+                .all(
+                  "SELECT d.id,h.mtime FROM devices d JOIN heads h ON d.vault=h.vault AND h.name='device-'||d.id||'.json' WHERE h.deleted=0",
+                )
+                .map((row) => [row.id, row.mtime]),
+            ),
+            vaults: db.all(
+              "SELECT v.vault,v.bytes,v.total,o.user FROM vaults v LEFT JOIN ownership o USING(vault)",
+            ),
+            backups: backups.status(),
+          });
+        if (post && action === "updates/check")
+          return send(await checkRelease(a, actor));
+        if (!post && action === "updates")
+          return send(
+            db.all(
+              "SELECT at,event,detail FROM audit WHERE event IN ('release.changed','setting.saved','setting.changed','storage.changed') ORDER BY seq DESC LIMIT 100",
+            ),
+          );
+        if (!post && action === "listener") {
+          const { port, listening } = runtime.info();
+          requireThat(port && listening, 503, "Sync listener unavailable");
+          const reachable = await new Promise<boolean>((resolve) => {
+            const socket = connect({
+              host:
+                c.host === "0.0.0.0"
+                  ? "127.0.0.1"
+                  : c.host === "::"
+                    ? "::1"
+                    : c.host,
+              port,
+            });
+            const finish = (ok: boolean) => {
+              socket.destroy();
+              resolve(ok);
+            };
+            socket.setTimeout(3000, () => finish(false));
+            socket.once("connect", () => finish(true));
+            socket.once("error", () => finish(false));
+          });
+          return send({ listening: reachable, ready: db.health() });
+        }
+        if (!post && action === "logs") return send(runtime.recent);
+        if (!post && action === "events")
+          return send(
+            db.all("SELECT * FROM audit ORDER BY seq DESC LIMIT 500"),
+          );
+        if (action === "settings")
+          return send(post ? saveSettings(a, actor, input) : settings(a));
+        if (post && action === "users/reset") {
+          const member = db.one(
+            "SELECT username FROM accounts WHERE id=? AND owner=0",
+            String(input.id),
+          );
+          requireThat(member, 404, "Unknown member");
+          return send(await a.reset(member.username, input.password, actor));
+        }
+        if (post && action === "devices/rename") {
+          const name = typeof input.name === "string" ? input.name.trim() : "";
+          requireThat(name && name.length <= 64, 400, "Invalid name");
+          db.transaction(() => {
+            requireThat(
+              db.run(
+                "UPDATE devices SET name=? WHERE id=? AND revoked IS NULL",
+                name,
+                String(input.id),
+              ).changes,
+              404,
+              "Unknown device",
+            );
+            a.audit(actor, "device.renamed", { device: input.id });
+          });
+          return send({ ok: true });
+        }
+        if (!post && action === "history")
+          return send(
+            db.all(
+              "SELECT vault,name,revision,size,mtime,retired FROM history WHERE name GLOB 'device-*.json' AND retired>? ORDER BY retired DESC LIMIT 500",
+              db.now() - c.days * 86400000,
+            ),
+          );
+        if (post && action === "history/restore") {
+          const { vault, name, revision, confirm } = input;
+          requireThat(
+            typeof vault === "string" &&
+              typeof name === "string" &&
+              /^device-[a-zA-Z0-9_-]+\.json$/.test(name) &&
+              typeof revision === "string" &&
+              confirm === revision,
+            400,
+            "Confirm device revision",
+          );
+          const result = await pause(() =>
+            backups.exclusive(async () =>
+              db.restore(vault, name, revision, actor),
+            ),
+          );
+          runtime.wake(vault);
+          return send(result);
+        }
+      }
       if (!post && action === "backups")
         return send({ status: backups.status(), items: await backups.list() });
       if (post && action === "backups")

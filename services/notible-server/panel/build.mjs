@@ -1,0 +1,59 @@
+// Run from the repository with both root and service dependencies installed.
+import { build } from "vite";
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+const file = (...parts) => resolve(import.meta.dirname, ...parts);
+const ui = file("../../../src/core/app");
+const tokens = (name) =>
+  readFileSync(resolve(ui, name), "utf8")
+    .match(/--notible-[\w-]+:[^;]+;/g)
+    .filter((x) => !x.includes("url("));
+const outDir = file("../src/panel-dist");
+await build({
+  configFile: false,
+  root: import.meta.dirname,
+  publicDir: false,
+  esbuild: { jsx: "automatic", legalComments: "inline" },
+  build: {
+    outDir,
+    emptyOutDir: false,
+    cssCodeSplit: false,
+    rollupOptions: {
+      input: file("main.jsx"),
+      output: { entryFileNames: "panel.js", assetFileNames: "panel.[ext]" },
+    },
+  },
+});
+const css = resolve(outDir, "panel.css");
+const vars = (name) =>
+  [
+    ...new Map(
+      tokens(name)
+        .map((t) => [t.split(":")[0], t])
+        .reverse(),
+    ).values(),
+  ].join("");
+writeFileSync(
+  css,
+  ":root{" +
+    vars("core-only.css") +
+    "}:root.core-night{" +
+    vars("midnight-theme.css") +
+    "}\n" +
+    readFileSync(css),
+);
+
+const license = ["react", "react-dom", "scheduler", "lucide-react"].map(
+  (pkg) =>
+    pkg +
+    "\n" +
+    readFileSync(file("../../../node_modules", pkg, "LICENSE"), "utf8")
+      .replaceAll("\r", "")
+      .split("\n")
+      .map((line) => line.trimEnd())
+      .join("\n"),
+);
+writeFileSync(
+  resolve(outDir, "NOTICES.txt"),
+  license.join("\n").trimEnd() + "\n",
+);

@@ -1,0 +1,135 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { rmSync, readFileSync } from "node:fs";
+import { temporary } from "./fixture.ts";
+import { start } from "../src/server.ts";
+import { Accounts } from "../src/accounts.ts";
+import { defaults } from "../src/config.ts";
+import { checkRelease, lastCheck } from "../src/panel.ts";
+import { random } from "../src/password.ts";
+
+test("owner routes enforce session, CSRF, locks and audited atomic settings", async (t) => {
+  const data = temporary(),
+    password = random();
+  const app = await start(
+    {
+      ...defaults,
+      data,
+      backupDir: join(data, "backup"),
+      tls: "off",
+      port: 0,
+      adminPort: 0,
+      locked: { port: "environment", dnsTokenFile: "secret" },
+      dnsTokenFile: "private-filename",
+      mdns: false,
+      backupTime: "off",
+    },
+    undefined,
+    { NOTIBLE_ADMIN_PASSWORD: password },
+  );
+  t.after(async () => {
+    await app.stop();
+    rmSync(data, { recursive: true, force: true });
+  });
+  const base = "http://127.0.0.1:" + app.adminPort;
+  let cookie = "";
+  const api = (path: string, body?: object, headers = {}) =>
+    fetch(base + "/admin/api/" + path, {
+      method: body ? "POST" : "GET",
+      headers: { cookie, "X-Notible-Admin": "1", ...headers },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  for (const path of ["overview", "history", "events", "logs", "settings"])
+    assert.equal((await api(path)).status, 401);
+  assert.equal(
+    (await fetch("http://127.0.0.1:" + app.port + "/panel.js")).status,
+    401,
+  );
+  const login = await api("login", { username: "owner", password });
+  cookie = login.headers.get("set-cookie")!.split(";")[0];
+  const a = new Accounts(app.store);
+  assert.equal(
+    app.store.one(
+      "SELECT count(*) n FROM throttles WHERE bucket LIKE 'login:%'",
+    ).n,
+    0,
+  );
+  const fakeRegistry: typeof fetch = async (url, options) => {
+    assert.equal(options?.redirect, "error");
+    return Response.json(
+      String(url).includes("/token?")
+        ? { token: "temporary" }
+        : { tags: ["edge", "v1.9", "v1.10.2", "2.0-beta"] },
+    );
+  };
+  await checkRelease(a, a.users()[0].id, fakeRegistry);
+  assert.equal(lastCheck(a).latest, "1.10.2");
+  assert(lastCheck(a).available);
+  assert(!JSON.stringify(a.events()).includes("temporary"));
+  const admin = a.api(a.users()[0].id, "server:admin", 30);
+  assert.equal(
+    (
+      await api("settings", undefined, {
+        Authorization: "Bearer " + admin.token,
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await api("settings", {}, { "X-Notible-Admin": "" })).status,
+    403,
+  );
+  assert.equal(
+    (await api("settings", {}, { Origin: "https://other.invalid" })).status,
+    403,
+  );
+  const settings = await (await api("settings")).json();
+  assert(!JSON.stringify(settings).includes("private-filename"));
+  const save = (changes: object) =>
+    api("settings", { revision: settings.revision, changes });
+  for (const changes of [
+    { port: 4000 },
+    { storageTargets: "/" },
+    { dnsTokenFile: "/tmp/other" },
+    { unknown: 1 },
+  ])
+    assert.equal((await save(changes)).status, 403);
+  assert.equal((await save({ days: 0 })).status, 400);
+  assert.equal((await save({ days: 18 })).status, 200);
+  assert.equal((await save({ days: 19 })).status, 409);
+  assert.match(
+    readFileSync(join(data, "config.toml"), "utf8"),
+    /days\s*=\s*18/,
+  );
+  assert.equal(app.store.c.days, defaults.days);
+  const events = a.events().filter((e) => e.event === "setting.saved");
+  assert.equal(events.length, 1);
+  assert.equal(events[0].actor, a.users()[0].id);
+  assert.equal(events[0].detail.previous, defaults.days);
+  assert.equal((await api("history/restore", { name: "media/a" })).status, 400);
+  const member = await a.create("member", random(), "test");
+  const password2 = random();
+  assert.equal(
+    (await api("users/reset", { id: member.id, password: password2 })).status,
+    200,
+  );
+  const memberCookie =
+    "__Host-notible=" +
+    (await a.login({ username: "member", password: password2 }));
+  assert.equal(
+    (await api("overview", undefined, { cookie: memberCookie })).status,
+    403,
+  );
+  assert.equal(
+    (await api("password/change", { current: "bad", password: random() }))
+      .status,
+    403,
+  );
+  assert.equal(
+    (await api("password/change", { current: password, password: random() }))
+      .status,
+    200,
+  );
+  assert.equal((await api("me")).status, 401);
+});

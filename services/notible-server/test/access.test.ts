@@ -474,7 +474,7 @@ test("trusted proxy chain and IP buckets, onboarding binding, setup password rec
       .events()
       .some((e) => e.event === "setting.changed" && e.detail.previous === 30),
   );
-  for (let i = 0; i < 7; i++)
+  for (let i = 0; i < 10; i++)
     assert.equal(
       (await admin("login", { username: "absent", password: "bad" }, "", lan))
         .status,

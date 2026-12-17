@@ -349,17 +349,19 @@ export class Store {
   }
 
   // Trusted, in-process rollback only. Never expose historical revisions to a device.
-  restore(vault: string, name: string, revision: string) {
+  restore(vault: string, name: string, revision: string, actor = "cli") {
     return this.commit(
       { device: { vault, id: "" }, name, key: "", match: "", signature: "" },
       undefined,
       revision,
+      actor,
     );
   }
   commit(
     w: Write,
     file?: FileRef & { temp: string },
     restoreRevision?: string,
+    actor = "cli",
   ): Change {
     return this.transaction(() => {
       const {
@@ -379,7 +381,7 @@ export class Store {
         this.run(
           "INSERT INTO audit(at,actor,event,detail) VALUES(?,?,?,?)",
           this.now(),
-          "cli",
+          actor,
           "revision.restored",
           JSON.stringify({ vault, revision: restoreRevision }),
         );

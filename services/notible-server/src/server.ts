@@ -151,15 +151,21 @@ export async function start(
   let stopping = false,
     active = 0,
     reserved = 0;
+  const started = Date.now();
+  const recent: object[] = [];
+  const clients = new Map<string, string>();
   const log = (
     event: string,
     fields: Record<string, unknown> = {},
     error = false,
   ) => {
-    if (error || c.logLevel === "info")
+    if (error || c.logLevel === "info") {
+      recent.push({ time: Date.now(), event, level: error ? "error" : "info", method: fields.method, status: fields.status });
+      if (recent.length > 500) recent.shift();
       console.log(
         JSON.stringify({ time: new Date().toISOString(), event, ...fields }),
       );
+    }
   };
   function limit(id: string, cap: number) {
     const now = Date.now();
@@ -243,6 +249,8 @@ export async function start(
       return send(await auth.pair(code, name, ip));
     }
     const device = principal(auth, req);
+    const version = /^Notible\/([0-9.]{1,32})/.exec(req.headers["user-agent"] ?? "");
+    if (version && !device.readOnly) clients.set(device.id, version[1]);
     const { vault, id } = device;
     if (device.readOnly)
       requireThat(
@@ -471,7 +479,14 @@ export async function start(
       : http.createServer(handler);
     if (pair) fingerprint = new X509Certificate(pair.cert).fingerprint256;
     if (accounts) {
-      const handle = adminHandler(accounts, address, json, backups, pause);
+      const handle = adminHandler(accounts, address, json, backups, pause, {
+        wake, recent, clients,
+        info: () => ({
+          started, fingerprint, listening: server.listening,
+          port: (server.address() as import("node:net").AddressInfo)?.port,
+          adminPort: (admin?.address() as import("node:net").AddressInfo)?.port,
+        }),
+      });
       const dispatch = (
         req: http.IncomingMessage,
         res: http.ServerResponse,

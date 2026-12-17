@@ -1,5 +1,7 @@
 # Accounts, pairing, credentials and recovery
 
+See the [browser owner panel](panel.md) for setup, security, access guides and administration.
+
 ## Ownership and first use
 
 Each account starts with a private vault. The owner manages accounts, policies and device authorization. A member can create additional vaults, pair devices into their vaults and revoke their own devices. A paired credential identifies one device record in one vault. Pair separately for another vault. A vault never contains a server-readable workspace key. **Keep the workspace recovery key separately from the account recovery sheet.**
@@ -59,7 +61,7 @@ API tokens start with `nts_a_` and have the same random length. Choose one scope
 - `server:admin` permits management including user, device and token administration and audit access. Keep it as private as an owner credential. It can issue other tokens. Interactive account actions still require a session.
 - `vault:VAULT_ID:read-ciphertext` permits GET listing, downloads and changes only for the named vault on the sync listener. It cannot pair, write, lease or rotate a device token.
 
-Login, pairing, setup and TOTP confirmation have separate limits of ten attempts per IP per ten minutes with increasing cooldowns. Five consecutive failures lock the account for 15 minutes. An unknown username receives the same login error. Audit records include actor IDs, times, successful and failed access events, credential lifecycle events, manual backup and restore, and nonsecret setting changes with previous values at startup. They are retained for 365 days. Device IPs are cleared after 14 days of inactivity. Protect audit exports as private metadata.
+Login counts failed credentials only. Pairing, setup and TOTP confirmation count attempts. Each has a separate limit of ten per IP per ten minutes with increasing cooldowns. Five consecutive failures lock the account for 15 minutes. An unknown username receives the same login error. Audit records include actor IDs, times, successful and failed access events, credential lifecycle events, manual backup and restore, and nonsecret setting changes at panel save and startup. They are retained for 365 days. Device IPs are cleared after 14 days of inactivity. Protect audit exports as private metadata.
 
 ## Local CLI
 
