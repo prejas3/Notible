@@ -817,21 +817,24 @@ async function renderReport(model, dataUris, measurementHost) {
     }
     let space = available();
     const cut = Number(img.dataset.cut);
-    const columnScale = Math.min(1,(content.clientWidth-48)/(2*width),space/Math.max(cut,natural-cut));
-    if (space<minimum*natural && columnScale>=minimum && cut>0 && cut<natural) {
+    // A folded chain is tried here and again on a fresh sheet, before slicing.
+    function columns() {
+      const columnScale = Math.min(1,(content.clientWidth-48)/(2*width),space/Math.max(cut,natural-cut));
+      if (space>=minimum*natural || columnScale<minimum || !(cut>0 && cut<natural)) return false;
       const pair = el("div",{className:"rp-diagram-columns"});
-      img.style.width = width*columnScale+"px";
-      img.style.height = natural*columnScale+"px";
-      img.style.margin = "0";
       for (const [start,end] of [[0,cut],[cut,natural]]) {
         const picture = img.cloneNode();
+        picture.style.width = width*columnScale+"px";
+        picture.style.height = natural*columnScale+"px";
+        picture.style.margin = "0";
         picture.style.transform = "translateY("+(-start*columnScale)+"px)";
         const column = el("div",{className:"rp-diagram-slice"},[picture]);
         column.style.height = (end-start)*columnScale+"px";
         pair.append(column);
       }
-      if (place(pair)) return;
+      return place(pair);
     }
+    if (columns()) return;
     if (space<minimum*natural) {
       const group = [];
       if (intro) group.unshift(lead);
@@ -843,6 +846,7 @@ async function renderReport(model, dataUris, measurementHost) {
       if (prev) {
         newPage("case").append(...group);
         space = available();
+        if (columns()) return;
       }
     }
     const scale = Math.min(maxScale,Math.max(minimum,space/natural));
@@ -1202,6 +1206,16 @@ function formatDate(date) {
 }
 
 // NO-390: line icons for the side nav and the outlined mark beside each view's title.
+// Popovers sit in the top layer at fixed coordinates taken from their
+// anchor. Place them as they open and again while the window resizes.
+function keepPlaced(menu, place) {
+  menu.addEventListener("beforetoggle", e => { if (e.newState === "open") place(); });
+  menu.addEventListener("toggle", e => {
+    if (e.newState === "open") addEventListener("resize", place);
+    else removeEventListener("resize", place);
+  });
+}
+
 const ICONS = {
   filter: "M3 6h18M6 12h12M9 18h6",
   note: "M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h6",
@@ -1424,12 +1438,12 @@ function mountSurface(context, { container }) {
     const typeDetails = el("div",{className:"ri-search-menu",popover:"auto"},[typeSummary,typeChips]);
     const filter = el("button",{type:"button",className:"ri-filter-button",ariaLabel:t("Filter")},[icon("filter")]);
     filter.popoverTargetElement = typeDetails;
-    filter.onclick = ()=>{
+    keepPlaced(typeDetails,()=>{
       const rect = filterBar.getBoundingClientRect();
       typeDetails.style.right = Math.max(8,innerWidth-rect.right)+"px";
       typeDetails.style.top = rect.bottom+4+"px";
       typeDetails.style.maxHeight = Math.max(100,innerHeight-rect.bottom-16)+"px";
-    };
+    });
     filterBar.append(icon("search"),searchInput,filter,typeDetails);
     const poolCount = el("span", { className: "reportit-count" });
     poolCol.append(
@@ -1888,10 +1902,11 @@ function mountSurface(context, { container }) {
     const step = delta=>chooseZoom(String(Math.max(50,Math.min(200,percent+delta))));
     const menu = el("div",{className:"ri-document-menu",popover:"auto"},presets.map(([value,label])=>
       control(label,label,()=>{menu.hidePopover();chooseZoom(value);scale.focus();})));
-    const scale = control(t("Preview zoom"),"",()=>{
+    const scale = control(t("Preview zoom"),"",()=>{});
+    keepPlaced(menu,()=>{
       const rect = scale.getBoundingClientRect();
       menu.style.top = rect.bottom+4+"px";
-      menu.style.right = innerWidth-rect.right+"px";
+      menu.style.right = Math.max(8,innerWidth-rect.right)+"px";
     });
     scale.popoverTargetElement = menu;
     expand.after(el("div",{className:"ri-zoom"},[control(t("Zoom out"),"−",()=>step(-10)),scale,
@@ -4253,10 +4268,12 @@ export function documentPanel(context, pool) {
       if (event.newState !== "open") return;
       panel.querySelectorAll("details[open].ri-actions").forEach(d=>d.open=false);
       menu.replaceChildren(rename,duplicate,remove);
+    };
+    keepPlaced(menu,()=>{
       const rect = trigger.getBoundingClientRect();
       menu.style.right = Math.max(8,innerWidth-rect.right)+"px";
       menu.style.top = Math.min(innerHeight-190,rect.bottom+5)+"px";
-    };
+    });
     menu.ontoggle = ()=>{ if (menu.matches(":popover-open")) rename.focus(); };
     menu.onkeydown = e=>{
       if (e.key==="Escape") { e.preventDefault(); closeMenu(); }

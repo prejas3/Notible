@@ -150,6 +150,16 @@ try {
       if (height===990 && (doc.children.length!==1 || img.height>=height)) throw Error("Expected in-page scaling");
       if (height===2600 && doc.querySelectorAll(".rp-diagram-slice").length<2) throw Error("Expected continued diagram");
     }
+    // A chain that moves to a fresh sheet with its heading folds there instead of being cut.
+    for (const lines of [8,16,24,32]) {
+      const filler = {title:"Before",properties:[],blocks:renderMarkdown(Array.from({length:lines},(_,i)=>"Reading "+(i+1)+" was logged on time.").join("\n\n"))};
+      const late = reportModel({continuous:true,sections:[filler,{title:"Route",properties:[{label:"Owner",value:"Survey"}],blocks}]});
+      late.parts=["body"];
+      const doc = await renderReport(late,new Map([["diagram:"+source,window.api.asXml(chart)]]),document.body);
+      if (doc.querySelectorAll(".rp-diagram-slice:not(.rp-diagram-columns > *)").length) throw Error("Chain cut across sheets after "+lines+" lines");
+      const sheet = [...doc.children].find(n=>n.querySelector(".rp-diagram"));
+      if (!sheet?.textContent.includes("Follow the route.")) throw Error("Chain detached from intro after "+lines+" lines");
+    }
   });
   const documentStats = await page.evaluate(async () => {
     const { documentModel, renderReport } = window.api;
