@@ -2156,9 +2156,14 @@ const styles = `
 .ri-heading .ri-picker.reportit-chip { min-height:36px; padding:0 12px 0 14px; font-size:14px; }
 .ri-heading .ri-picker:hover { background:var(--notible-hover); }
 .ri-picker svg { width:16px; height:16px; color:var(--notible-muted); }
-.ri-manage summary { list-style:none; display:grid; place-items:center; width:36px; height:36px; border-radius:8px; cursor:pointer; color:var(--notible-muted); }
-.ri-manage summary:hover { background:var(--notible-hover); }
-.ri-manage[open] { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.ri-manage > button.reportit-chip { width:36px; height:36px; padding:0; background:transparent; border:0; }
+.ri-document-menu { position:fixed; inset:auto; margin:0; width:205px; padding:5px; background:var(--notible-raised,var(--notible-surface)); color:var(--notible-text); border:1px solid var(--notible-border); border-radius:10px; box-shadow:0 10px 32px #0002; }
+.ri-document-menu:popover-open { display:grid; }
+.ri-document-menu .rp-note { padding:8px; white-space:normal; }
+.ri-document-menu button.reportit-chip { border:0; background:transparent; text-align:left; justify-content:start; padding:8px 12px; }
+.ri-document-menu button.reportit-chip:hover, .ri-document-menu button.reportit-chip:focus-visible { background:var(--notible-hover); }
+.ri-document-menu button.reportit-chip:last-child { color:var(--notible-danger); }
+.ri-hidden-summary { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
 /* Side nav, as Settings: Find a setting with its Ctrl K hint, icon + name, active outlined. */
 .ri-nav { display:flex; flex-direction:column; gap:2px; min-width:0; }
@@ -2255,6 +2260,7 @@ const styles = `
 .ri-pane > .reportit-bulkrow > .ri-switch.reportit-chip { width:auto; flex:1; padding:0; background:transparent; }
 .ri-pane.ri-profile { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; gap:24px 32px; padding:0; border:0; }
 .ri-pane.ri-profile > .reportit-col { display:flex; flex-direction:column; align-items:stretch; justify-content:start; gap:0; min-height:0; border:0; }
+.ri-choice[aria-pressed=false] .ri-choice-name { color:var(--notible-muted); text-decoration:line-through; }
 .ri-profile .ri-rule-group { margin:22px 0 10px; font-size:15px; font-weight:650; color:var(--notible-text); }
 .ri-profile .ri-rule-menu > .ri-rule-group:first-child { margin-top:0; }
 .ri-profile .ri-card.reportit-typechips { display:flex; flex-direction:column; flex-wrap:nowrap; gap:0; }
@@ -3316,7 +3322,7 @@ export function documentPanel(context, pool) {
   const filters = new Map(), list = col(), tree = col();
   list.classList.add("ri-scroll");
   tree.classList.add("ri-scroll");
-  let notes, lookup, doc, key, version, records, confirming, describe, failed, disposed;
+  let notes, lookup, doc, key, version, records, describe, failed, disposed;
   const uid = () => crypto.randomUUID();
   const updateNotes = rows => {
     pool = rows;
@@ -3362,7 +3368,7 @@ export function documentPanel(context, pool) {
       key = id;
       failed = false;
       editor.inert = library.inert = options.inert = false;
-      confirming = describe = null;
+      describe = null;
       diagnostics.replaceChildren();
       status.replaceChildren();
       if (initial) await save();
@@ -3710,8 +3716,11 @@ export function documentPanel(context, pool) {
     if (!found.size) chips.append(hint(t("None of the notes in this document have a property.")));
     box.append(chips);
   }
-  // NO-390 PROFILE-TOGGLES: every rule is one switch row in its group, on when the
-  // profile uses it, with its match count. Turning it off removes the rule.
+  function blockLabels() {
+    return {code:t("Code blocks"),mermaid:t("Mermaid diagrams"),compare:t("Code comparison"),query:t("Live lists"),
+      image:t("Images"),quote:t("Quotes"),divider:t("Dividers"),table:t("Markdown tables"),task:t("Task lists"),columns:t("Columns")};
+  }
+  // Existing documents store exclusions. Only the displayed state is inverted.
   function drawProfiles(rulesBox, box, catalog, sources) {
     const card = el("div",{className:"ri-card"},[profileRow]);
     box.append(label(t("Active profile")),card);
@@ -3721,35 +3730,36 @@ export function documentPanel(context, pool) {
       doc.profile=id; changed();
     }});
     const active = doc.profile && doc.profiles[doc.profile];
+    rulesBox.append(label(t("What readers of this profile see")));
     if (!active) {
       card.append(add);
       box.append(hint(t("Hide rows, headings, notes, properties or block types for selected readers.")),hint(t("Full shows everything.")));
-      rulesBox.append(label(t("Hiding rules")),hint(t("Choose or create a profile to hide content from its readers.")));
-      return;
-    }
-    const name = input(t("Profile name"),active.name);
-    name.oninput = () => { active.name=name.value; };
-    name.onchange = () => { void save(); mountProfile(); };
-    const nameRow = row(hint(t("Name")),name);
-    nameRow.classList.add("ri-select-row");
-    const remove = el("button",{type:"button",className:"ri-add-row ri-danger",textContent:t("Remove profile"),
-      onclick:()=>{delete doc.profiles[doc.profile];doc.profile="";changed();}});
-    card.append(nameRow,add,remove);
-    box.append(hint(t("Hide rows, headings, notes, properties or block types for selected readers.")));
-    if (active.legacy) {
-      const labels = new Set([...catalog.labels,...active.allow]);
-      const chips = el("div",{className:"reportit-typechips"});
-      for (const value of labels) {
-        const chip = button(value,()=>{
-          active.allow = active.allow.includes(value) ? active.allow.filter(v=>v!==value) : [...active.allow,value];
-          changed();
-        });
-        chip.dataset.on = active.allow.includes(value) ? "yes":"no";
-        chips.append(chip);
+      rulesBox.append(hint(t("Choose or create a profile to hide content from its readers.")));
+    } else {
+      const name = input(t("Profile name"),active.name);
+      name.oninput = () => { active.name=name.value; };
+      name.onchange = () => { void save(); mountProfile(); };
+      const nameRow = row(hint(t("Name")),name);
+      nameRow.classList.add("ri-select-row");
+      const remove = el("button",{type:"button",className:"ri-add-row ri-danger",textContent:t("Remove profile"),
+        onclick:()=>{delete doc.profiles[doc.profile];doc.profile="";changed();}});
+      card.append(nameRow,add,remove);
+      box.append(hint(t("Hide rows, headings, notes, properties or block types for selected readers.")));
+      if (active.legacy) {
+        const labels = new Set([...catalog.labels,...active.allow]);
+        const chips = el("div",{className:"reportit-typechips"});
+        for (const value of labels) {
+          const chip = button(value,()=>{
+            active.allow = active.allow.includes(value) ? active.allow.filter(v=>v!==value) : [...active.allow,value];
+            changed();
+          });
+          chip.dataset.on = active.allow.includes(value) ? "yes":"no";
+          chips.append(chip);
+        }
+        box.append(chips);
       }
-      box.append(chips);
     }
-    const rules = active.rules ??= [];
+    const rules = active ? (active.rules ??= []) : [];
     const placed = [];
     function collect(items) {
       for (const item of items) {
@@ -3760,18 +3770,17 @@ export function documentPanel(context, pool) {
     collect(doc.items);
     const byId = new Map(sources.map(n=>[n.id,n]));
     const targets = placed.map(id=>byId.get(id)).filter(Boolean);
-    const blockNames = {code:t("Code blocks"),mermaid:t("Mermaid diagrams"),compare:t("Code comparison"),query:t("Live lists"),
-      image:t("Images"),quote:t("Quotes"),divider:t("Dividers"),table:t("Markdown tables"),task:t("Task lists"),columns:t("Columns")};
+    const blockNames = blockLabels();
     const fieldNames = documentPropertyKeys(targets);
     // A custom property's own label; plain props keep their saved name.
     const customLabel = name => targets.flatMap(n => Array.isArray(n.fields._customFields) ? n.fields._customFields : [])
       .find(f => f?.key === name && typeof f.label === "string" && f.label.trim())?.label ?? name;
     const labelOf = r => {
-      if (r.type==="heading") return t("Hide heading") + " · " + r.name;
-      if (r.type==="property") return t("Hide note") + " · " + customLabel(r.name) + " = " + r.value;
-      if (r.type==="block") return t("Hide blocks") + " · " + (blockNames[r.block] ?? r.block) + (r.lang ? " · " + r.lang : "");
-      if (r.type==="field") return t("Hide property") + " · " + (fieldNames.get(r.name) ?? propLabelOf(r.name));
-      return t("Hide row") + " · " + r.kind + " · " + (doc.layouts?.[r.kind]?.rows.find(f=>f.id===r.id)?.label ?? r.label);
+      if (r.type==="heading") return t("Heading") + " · " + r.name;
+      if (r.type==="property") return t("Note") + " · " + customLabel(r.name) + " = " + r.value;
+      if (r.type==="block") return t("Blocks") + " · " + (blockNames[r.block] ?? r.block) + (r.lang ? " · " + r.lang : "");
+      if (r.type==="field") return t("Property") + " · " + (fieldNames.get(r.name) ?? propLabelOf(r.name));
+      return t("Row") + " · " + r.kind + " · " + (doc.layouts?.[r.kind]?.rows.find(f=>f.id===r.id)?.label ?? r.label);
     };
     // Heading rules match across spelling variants, so they share one switch.
     const keyOf = r => r.type==="heading" ? "heading:" + headingKey(r.name) : labelOf(r);
@@ -3805,7 +3814,7 @@ export function documentPanel(context, pool) {
     for (const source of sources) for (const [name,raw] of Object.entries(source.fields)) if (!internalField(name))
       for (const value of Array.isArray(raw)?raw:[raw]) if (["number","boolean","string"].includes(typeof value))
         offer({type:"property",name,value:String(value)});
-    // Rules whose target left the document stay listed, on, so they can be turned off.
+    // Rules whose target left the document remain available to switch back on.
     for (const rule of activeKeys.values()) offer(rule);
     // NO-388 RULE-GROUPS: three labelled groups. Block rows show their short name;
     // the accessible name keeps the full rule label.
@@ -3819,15 +3828,17 @@ export function documentPanel(context, pool) {
       for (const [key,rule] of members) {
         const full = labelOf(rule);
         const shown = rule.type === "block" ? (blockNames[rule.block] ?? rule.block) + (rule.lang ? " · " + rule.lang : "") : full;
-        const on = activeKeys.has(key);
+        const inherited = rule.type==="block" && rule.lang && activeKeys.has(keyOf({type:"block",block:rule.block}));
+        const on = !inherited && !activeKeys.has(key);
         const count = counts(rule);
         const matches = hint(count === 1 ? t("{count} match",{count}) : t("{count} matches",{count}));
         if (!count) matches.dataset.empty = "yes";
         const line = el("button",{type:"button",className:"reportit-chip ri-switch ri-choice",title:full,ariaLabel:full,onclick:()=>{
-          if (on) active.rules = rules.filter(r => keyOf(r) !== key);
+          if (!on) active.rules = rules.filter(r => keyOf(r) !== key);
           else rules.push(rule);
           changed();
         }},[el("span",{className:"ri-choice-name",textContent:shown}),matches]);
+        line.disabled = !active || !!inherited;
         line.setAttribute("aria-pressed",String(on));
         line.dataset.on = on ? "yes" : "no";
         list.append(line);
@@ -4008,19 +4019,53 @@ export function documentPanel(context, pool) {
     const documentsButton=button(t("Documents"), async () => { await pending; if (!failed) void open(null); });
     documentsButton.classList.add("ri-picker");
     documentsButton.append(icon("chevron"));
-    const tools = row(documentsButton,
-      button(t("Duplicate"), () => create({...structuredClone(doc), importId:undefined, title: doc.title + " · " + t("Copy")})),
-      button(t("Delete"), () => { confirming = true; render(); }));
-    const manage=el("details",{className:"ri-manage"},[el("summary",{textContent:"⋯",ariaLabel:t("Actions")}),...Array.from(tools.children).slice(1)]);
-    tools.append(manage);
-    if (confirming) tools.replaceChildren(hint(t("Delete this document? Notes stay unchanged.")),
-      button(t("Cancel"), () => { confirming = false; render(); }),
-      button(t("Delete document"), async () => {
-        panel.inert = true;
-        await write(async () => { await data.delete(key,{expectedVersion:version}); records.delete(key); if(doc.importId) imported.delete(doc.importId); });
-        panel.inert = false;
-        if (!failed) await open(null);
-      }));
+    const trigger = button("⋯",()=>{},t("Actions"));
+    const menu = el("div",{className:"ri-document-menu",popover:"auto"});
+    const manage = el("div",{className:"ri-manage"},[trigger,menu]);
+    const tools = row(documentsButton,manage);
+    trigger.popoverTargetElement = menu;
+    function closeMenu() {
+      menu.hidePopover();
+      trigger.focus({preventScroll:true});
+    }
+    const rename = button(t("Rename"),()=>{
+      closeMenu();
+      if (view) navigate(0);
+      panel.querySelector(".ri-title").select();
+    });
+    const duplicate = button(t("Duplicate"),()=>{
+      closeMenu();
+      void create({...structuredClone(doc), importId:undefined, title:doc.title+" · "+t("Copy")});
+    });
+    const remove = button(t("Delete"),()=>{
+      const cancel = button(t("Cancel"),closeMenu);
+      menu.replaceChildren(hint(t("Delete this document? Notes stay unchanged.")),cancel,
+        button(t("Delete document"), async () => {
+          closeMenu();
+          panel.inert = true;
+          await write(async () => { await data.delete(key,{expectedVersion:version}); records.delete(key); if(doc.importId) imported.delete(doc.importId); });
+          panel.inert = false;
+          if (!failed) await open(null);
+        }));
+      cancel.focus();
+    });
+    menu.onbeforetoggle = event=>{
+      if (event.newState !== "open") return;
+      panel.querySelectorAll("details[open].ri-actions").forEach(d=>d.open=false);
+      menu.replaceChildren(rename,duplicate,remove);
+      const rect = trigger.getBoundingClientRect();
+      menu.style.right = Math.max(8,innerWidth-rect.right)+"px";
+      menu.style.top = Math.min(innerHeight-190,rect.bottom+5)+"px";
+    };
+    menu.ontoggle = ()=>{ if (menu.matches(":popover-open")) rename.focus(); };
+    menu.onkeydown = e=>{
+      if (e.key==="Escape") { e.preventDefault(); closeMenu(); }
+      if (["ArrowDown","ArrowUp"].includes(e.key)) {
+        e.preventDefault();
+        const buttons = [...menu.querySelectorAll("button")];
+        buttons[(buttons.indexOf(e.target)+(e.key==="ArrowDown"?1:-1)+buttons.length)%buttons.length].focus();
+      }
+    };
     const chapter = button(t("+ Add chapter"), () => { doc.items.push({uid:uid(),chapter:true,label:t("Chapter"),children:[]}); changed(doc.items.at(-1).uid); });
     tree.replaceChildren();
     numbers.clear();
@@ -4052,6 +4097,20 @@ export function documentPanel(context, pool) {
         [el("span",{textContent:t("Properties")}),el("span",{className:"ri-pill"},[textNode(valueText),icon("next")])]);
       profileRow.classList.add("ri-select-row");
       const output=col(profileRow,propertiesRow,contents);
+      const profile = doc.profiles[doc.profile];
+      if (profile?.rules?.length) {
+        const blocks = blockLabels();
+        const hidden = profile.rules.map(r=>{
+          if (r.type==="block") return [blocks[r.block] ?? r.block,r.lang].filter(Boolean).join(" · ");
+          if (r.type==="field") return placedFields.get(r.name) ?? propLabelOf(r.name);
+          if (r.type==="property") return (placedFields.get(r.name) ?? r.name)+" = "+r.value;
+          return r.name ?? r.label ?? r.kind;
+        });
+        const summary = hint(t("{profile} hides {items}",{profile:profile.name,items:hidden.join(", ")}));
+        summary.classList.add("ri-hidden-summary");
+        summary.title = summary.textContent;
+        profileRow.after(summary);
+      }
       output.classList.add("ri-output");
       chapter.className="ri-add-row";
       tree.append(chapter);

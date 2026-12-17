@@ -125,9 +125,16 @@ try {
   await click("+ Add chapter");
   await click("Reload");
   assert.equal(await entries.count(),4);
-  await page.locator(".ri-manage summary").click();
+  await page.locator(".ri-manage > button").click();
+  const picker = page.locator(".ri-picker");
+  const openBox = await picker.boundingBox();
+  await page.getByText("Rename",{exact:true}).waitFor();
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await picker.boundingBox(),openBox);
+  assert.ok(await page.locator(".ri-manage > button").evaluate(n=>n===document.activeElement));
+  await page.locator(".ri-manage > button").click();
   await click("Duplicate");
-  await page.locator(".ri-manage summary").click();
+  await page.locator(".ri-manage > button").click();
   await click("Delete");
   await click("Delete document");
   await page.getByRole("button",{name:"Garden",exact:true}).waitFor();
@@ -153,8 +160,8 @@ try {
   await page.getByText("Profiles",{exact:true}).click();
   await click("New profile");
 
-  assert.equal(await page.getByRole("button",{name:"Hide heading · Not placed"}).count(),0);
-  await click("Hide row · note · Plant name");
+  assert.equal(await page.getByRole("button",{name:"Heading · Not placed"}).count(),0);
+  await click("Row · note · Plant name");
   await click("Templates");
   assert.doesNotMatch(await page.locator(".ri-sample").innerText(),/Plant name/);
   await page.evaluate(async () => {
@@ -167,11 +174,11 @@ try {
   await click("Add note · Fern");
   await click("Profiles");
 
-  const headingChoice = page.getByRole("button",{name:/^Hide heading · internal/i});
+  const headingChoice = page.getByRole("button",{name:/^Heading · internal/i});
   assert.equal(await headingChoice.count(),1,"one heading choice across spelling variants");
   await headingChoice.click();
-  // Two Bloom placements plus Fern. NO-390: the rule is its switch, on, with the count.
-  assert.equal(await headingChoice.getAttribute("aria-pressed"),"true");
+  // Two Bloom placements plus Fern. NO-390: the rule is its switch, off, with the count.
+  assert.equal(await headingChoice.getAttribute("aria-pressed"),"false");
   assert.equal(await headingChoice.locator(".rp-note").innerText(),"3 matches");
 
   assert.equal(await headingChoice.count(),1,"no duplicate choice after adding the chip");
@@ -263,7 +270,7 @@ try {
   await page.getByText("Profiles",{exact:true}).click();
   await click("New profile");
   await page.getByPlaceholder("Profile name").fill("Visitor");
-  await click("Hide note · season = spring");
+  await click("Note · season = spring");
   await click("Outline");
   assert.match(await entries.last().innerText(),/Hidden in profile Visitor/);
   await page.evaluate(()=>{rows[4].content += "\nRemember Bloom.";});
@@ -294,23 +301,23 @@ try {
   await page.getByPlaceholder("Profile name").fill("Klient");
   await page.getByPlaceholder("Profile name").blur();
 
-  for (const name of ["Hide blocks · Code blocks","Hide blocks · Code blocks · sql","Hide blocks · Code blocks · xml",
-    "Hide blocks · Mermaid diagrams","Hide blocks · Images","Hide blocks · Quotes","Hide blocks · Dividers","Hide blocks · Markdown tables",
-    "Hide blocks · Task lists","Hide blocks · Columns","Hide blocks · Code comparison","Hide blocks · Live lists","Hide property · Scheduled"])
+  for (const name of ["Blocks · Code blocks","Blocks · Code blocks · sql","Blocks · Code blocks · xml",
+    "Blocks · Mermaid diagrams","Blocks · Images","Blocks · Quotes","Blocks · Dividers","Blocks · Markdown tables",
+    "Blocks · Task lists","Blocks · Columns","Blocks · Code comparison","Blocks · Live lists","Property · Scheduled"])
     assert.equal(await page.getByRole("button",{name,exact:true}).count(),1,name);
   assert.deepEqual(await page.locator(".ri-rule-menu .ri-rule-group").allInnerTexts(),["Blocks","Properties","Rows and headings"]);
   assert.equal(await page.locator(".ri-rule-menu .ri-choice-name",{hasText:/^Code blocks · sql$/}).count(),1,"short label inside the Blocks group");
   const ruleSwitch = name => page.getByRole("button",{name,exact:true});
-  await click("Hide blocks · Code blocks");
-  assert.equal(await ruleSwitch("Hide blocks · Code blocks").getAttribute("aria-pressed"),"true");
-  assert.equal(await ruleSwitch("Hide blocks · Code blocks").locator(".rp-note").innerText(),"1 match");
-  await click("Hide blocks · Columns");
-  assert.equal(await ruleSwitch("Hide blocks · Columns").getAttribute("aria-pressed"),"true");
-  assert.equal(await ruleSwitch("Hide blocks · Columns").locator(".rp-note").getAttribute("data-empty"),"yes");
-  // Off removes the rule; on again restores it, without a separate chip.
-  await click("Hide blocks · Columns");
-  assert.equal(await ruleSwitch("Hide blocks · Columns").getAttribute("aria-pressed"),"false");
-  await click("Hide blocks · Columns");
+  await click("Blocks · Code blocks");
+  assert.equal(await ruleSwitch("Blocks · Code blocks").getAttribute("aria-pressed"),"false");
+  assert.equal(await ruleSwitch("Blocks · Code blocks").locator(".rp-note").innerText(),"1 match");
+  await click("Blocks · Columns");
+  assert.equal(await ruleSwitch("Blocks · Columns").getAttribute("aria-pressed"),"false");
+  assert.equal(await ruleSwitch("Blocks · Columns").locator(".rp-note").getAttribute("data-empty"),"yes");
+  // On removes the rule; off again restores it, without a separate chip.
+  await click("Blocks · Columns");
+  assert.equal(await ruleSwitch("Blocks · Columns").getAttribute("aria-pressed"),"true");
+  await click("Blocks · Columns");
   assert.equal(await page.locator(".ri-active-rule").count(),0);
   await click("Preview document");
   const pages = page.locator(".ri-pages");
@@ -321,8 +328,12 @@ try {
   assert.doesNotMatch(shown,/CANARYSQL|CANARYXML/);
   assert.equal(await pages.locator(".rp-section-props dt").count(),1);
   await click("Edit selection");
+  await click("Outline");
+  assert.match(await page.locator(".ri-hidden-summary").innerText(),/Klient hides Code blocks, Columns/);
+  await page.evaluate(()=>{ rows.at(-1).content += "\n\nRevised after placement."; });
   await click("Full");
   await click("Preview document");
+  await pages.getByText("Revised after placement.").waitFor();
   await pages.getByText("SELECT CANARYSQL;").waitFor();
   assert.match(await pages.innerText(),/Scheduled\s*30 min/);
   const saved = await page.evaluate(()=>[...db.values()].map(r=>r.value.doc).find(d=>d.title==="Jobs"));
