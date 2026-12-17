@@ -499,6 +499,7 @@ export function reportModel({ title, description, dateText, sections, footer, co
   const list = Array.isArray(sections) ? sections : [];
   const normalized = list.map((s) => ({
     title: String(s.title ?? "").trim() || t("Untitled"),
+    ...(s.number != null ? {number:s.number} : {}),
     ...(s.depth ? {depth:s.depth} : {}),
     type: String(s.type ?? ""),
     blocks: Array.isArray(s.blocks) ? s.blocks : [],
@@ -2126,8 +2127,7 @@ function mountSurface(context, { container }) {
     const expand = el("button", {type:"button", className:"reportit-chip"});
     const pages = el("div", {className:"ri-pages"}, [outline, preview]);
     const previewWrap = el("div", { className: "reportit-preview-wrap", hidden: true }, [
-      el("div", { className: "reportit-preview-bar" }, [printBtn, exportBtn, exportMenu, editBtn, expand]),
-      el("p", { className: "rp-note reportit-preview-note" }),
+      el("div", { className: "reportit-preview-bar" }, [editBtn, el("p", { className: "rp-note reportit-preview-note" }), expand]),
       pages,
     ]);
     function showOutline(visible) {
@@ -2179,8 +2179,10 @@ function mountSurface(context, { container }) {
       menu.style.right = Math.max(8,innerWidth-rect.right)+"px";
     });
     scale.popoverTargetElement = menu;
-    expand.after(el("div",{className:"ri-zoom"},[control(t("Zoom out"),"−",()=>step(-10)),scale,
-      control(t("Zoom in"),"+",()=>step(10)),menu]));
+    const zoomGroup = el("div",{className:"ri-zoom"});
+    expand.replaceWith(zoomGroup);
+    zoomGroup.append(expand,control(t("Zoom out"),"−",()=>step(-10)),scale,
+      control(t("Zoom in"),"+",()=>step(10)),menu);
     previewWrap.tabIndex=0;
     previewWrap.addEventListener("keydown",e=>{
       if (!e.ctrlKey || !["+","=","-","0"].includes(e.key)) return;
@@ -2275,20 +2277,27 @@ function mountSurface(context, { container }) {
     };
     const hostBack=container.closest(".core-plugin-view-pane")?.parentElement.querySelector(".core-back-button");
     back.onclick=()=>{
+      if (!previewWrap.hidden) return exitPreview();
       if(hostBack) hostBack.click();
       else if(documentMode && documents.hasDocument()) documents.back();
       else {switchMode(false);quickView(0);}
     };
-    quick.onclick = () => switchMode(false);
-    mode.onclick = () => switchMode(true);
+    quick.onclick = () => exitPreview(false);
+    mode.onclick = () => exitPreview(true);
     switchMode(false);
-    const exitPreview = () => {
+    const exitPreview = (active = documentMode) => {
+      if (!previewWrap.hidden) {
+        documents.panel.before(tabs);
+        printBtn.remove();
+        exportBtn.remove();
+        exportMenu.remove();
+      }
       previewWrap.hidden = true;
       tabs.hidden = false;
-      switchMode(documentMode);
+      switchMode(active);
       documents.panel.append(documents.diagnostics);
     };
-    editBtn.addEventListener("click", exitPreview);
+    editBtn.addEventListener("click", () => exitPreview());
     // Core's global Back button unwinds *section* history, which never
     // changes while inside this view — without this guard, Back on the
     // generated-report screen jumps straight past the builder to whatever
@@ -2397,19 +2406,29 @@ function mountSurface(context, { container }) {
       printTitle = model.cover.title;
       preview.style.removeProperty("--ri-zoom");
       outline.replaceChildren();
-      if (documentMode) {
+      if (model.sections.length) {
         outline.append(el("h3", {className:"reportit-col-head", textContent:t("Document outline")}));
         model.sections.forEach((section, index) => {
-          const jump = el("button", {type:"button", className:"reportit-chip", textContent:section.title,
-            onclick: () => preview.querySelector("#rp-section-" + index)?.scrollIntoView({block:"start"})});
-          jump.style.marginInlineStart = Math.min(6, (section.depth || 1) - 1) * 12 + "px";
+          const number = section.number ?? String(index + 1);
+          const title = section.number && section.title.startsWith(number + " ") ? section.title.slice(number.length + 1) : section.title;
+          const jump = el("button", {type:"button", className:"reportit-chip", title:section.title,
+            onclick: () => {
+              outline.querySelector("[aria-current]")?.removeAttribute("aria-current");
+              jump.setAttribute("aria-current","true");
+              preview.querySelector("#rp-section-" + index)?.scrollIntoView({block:"start"});
+            }}, [el("span",{textContent:number}),el("span",{textContent:title})]);
+          if (!index) jump.setAttribute("aria-current","true");
+          jump.style.paddingInlineStart = 10 + Math.min(6, (section.depth || 1) - 1) * 12 + "px";
           outline.append(jump);
         });
       }
-      expand.hidden = !documentMode || !model.sections.length;
-      showOutline(!expand.hidden && shell.clientWidth >= 820);
+      expand.hidden = !model.sections.length;
+      showOutline(documentMode && !expand.hidden && shell.clientWidth >= 820);
       if (documentMode) pages.before(documents.diagnostics);
-      tabs.hidden = documents.panel.hidden = builder.hidden = true;
+      documents.panel.hidden = builder.hidden = true;
+      generateBtn.hidden = documents.status.hidden = documents.generate.hidden = true;
+      tabs.append(exportBtn, exportMenu, printBtn);
+      previewWrap.prepend(tabs);
       previewWrap.hidden = false;
       updateZoom();
       previewWrap.focus({preventScroll:true});
@@ -2573,8 +2592,8 @@ const styles = `
 .reportit-logo-preview { max-height: 26px; max-width: 90px; object-fit: contain; border: 1px solid var(--notible-border-subtle, var(--notible-border)); border-radius: 4px; }
 .reportit-preview-wrap { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .ri-zoom { display:flex; gap:4px; align-items:center; }
-.reportit-preview-bar .ri-export { display:inline-flex; align-items:center; gap:4px; }
-.reportit-preview-bar .ri-export svg { width:14px; height:14px; }
+.ri-bar .ri-export { display:inline-flex; align-items:center; gap:4px; }
+.ri-bar .ri-export svg { width:14px; height:14px; }
 .ri-export-menu { width:200px; }
 .ri-document-menu.ri-export-menu button.reportit-chip:last-child { color:inherit; }
 .ri-zoom .ri-document-menu { width:150px; max-height:50vh; overflow:auto; }
@@ -2769,7 +2788,20 @@ const styles = `
 .ri-footer-card .reportit-select-mount { min-width:180px; }
 
 .ri-required { color:var(--notible-danger); }
-.ri-outline .reportit-chip { min-height:36px; padding:8px; }
+.ri-outline .reportit-chip { display:flex; align-items:center; gap:10px; min-height:38px; padding:8px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--notible-text); font-size:14px; }
+.ri-outline .reportit-chip span:first-child { color:var(--notible-muted); font-variant-numeric:tabular-nums; min-width:2ch; }
+.ri-outline .reportit-chip span:last-child { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ri-outline .reportit-chip:hover, .ri-zoom > button:hover { background:var(--notible-hover); }
+.ri-outline .reportit-chip[aria-current] { border-color:var(--notible-accent); font-weight:600; }
+.ri-bar .reportit-print { align-self:center; min-height:36px; padding:0 16px; border-radius:8px; font-size:14px; }
+.ri-bar .ri-export { border-color:var(--notible-border); padding:0 12px; }
+.reportit-preview-note { flex:1 1 200px; color:var(--notible-muted); font-size:12px; margin:0; }
+.reportit-preview-bar { padding:2px 0 6px; gap:16px; }
+.reportit-preview-bar .reportit-edit { color:var(--notible-text); font-size:13px; font-weight:600; }
+.ri-zoom { background:var(--ri-fill); border-radius:10px; padding:3px; gap:2px; margin-left:auto; }
+.ri-zoom > button.reportit-chip { border:none; background:transparent; color:var(--notible-text); min-height:30px; padding:0 10px; font-size:13px; font-weight:600; }
+.ri-zoom > button.reportit-chip:hover { background:var(--notible-background); }
+.ri-zoom > button:first-child { border-right:1px solid var(--notible-border); border-radius:6px 0 0 6px; }
 
 @container (max-width:1000px) {
   .reportit-shell .reportit-builder:not(.ri-library) { grid-template-columns:196px minmax(0,1fr) minmax(0,1.15fr); gap:20px 24px; }

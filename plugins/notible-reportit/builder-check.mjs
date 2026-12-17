@@ -202,6 +202,37 @@ try {
   await page.keyboard.press("Escape");
   assert.equal(await filters.isVisible(),false);
   await searchBar.locator("input[type=search]").fill("");
+  async function checkPreview(mode) {
+    const wrap = page.locator(".reportit-preview-wrap");
+    const bar = wrap.locator(".ri-bar");
+    await bar.locator(".reportit-print").waitFor();
+    assert.equal(await bar.locator(".ri-segment [aria-pressed=true]").innerText(),mode);
+    assert.equal(await bar.locator(".ri-export").count(),1);
+    assert.equal(await wrap.locator(".ri-zoom > button").count(),4);
+    const theme = await page.addStyleTag({ content:
+      readFileSync(new URL("../../src/core/app/core-only.css",import.meta.url),"utf8").match(/:root\s*\{[^}]*\}/)[0] +
+      readFileSync(new URL("../../src/core/app/midnight-theme.css",import.meta.url),"utf8") +
+      "body{background:var(--notible-background);color:var(--notible-text);font:14px system-ui;padding:16px}" });
+    for (const width of [1024,1920]) {
+      await page.setViewportSize({width,height:width===1024?768:1080});
+      for (const night of [false,true]) {
+        await page.evaluate(n=>document.documentElement.classList.toggle("core-night",n),night);
+        assert.ok(await bar.evaluate(n=>n.scrollWidth<=n.clientWidth));
+        assert.equal(await wrap.locator(".rp-page").first().evaluate(n=>getComputedStyle(n).backgroundColor),"rgb(255, 255, 255)");
+        if (process.env.REPORTIT_SHOTS) await page.screenshot({path:join(process.env.REPORTIT_SHOTS,mode+"-"+width+(night?"-Night":"-Paper")+".png")});
+      }
+    }
+    await page.evaluate(()=>document.documentElement.classList.remove("core-night"));
+    await theme.evaluate(n=>n.remove());
+    await page.setViewportSize({width:1450,height:960});
+  }
+  await page.locator(".ri-field input").fill("Garden notes");
+  await click("Generate report");
+  await checkPreview("Quick report");
+  await click("Show outline");
+  await page.locator(".ri-outline [aria-current=true]").waitFor();
+  await page.locator(".ri-bar .ri-back").click();
+  await page.locator(".ri-field input").fill("");
   await click("Clear selection");
   await page.locator(".ri-field input").fill("Garden notes");
   assert.equal(await page.locator(".ri-required").isVisible(),false);
@@ -234,6 +265,11 @@ try {
   assert.equal(await logos.locator("img").first().isVisible(),false);
   await click("Preview document");
   await page.locator(".ri-pages").getByText("Read the gauge at noon.").first().waitFor();
+  await checkPreview("Document");
+  assert.deepEqual(await page.locator(".ri-outline button").first().locator("span").allTextContents(),["1","Observations"]);
+  await click("Export");
+  await page.locator(".ri-export-menu [data-format=markdown]").waitFor();
+  await page.keyboard.press("Escape");
   await page.evaluate(()=>{window.print = () => {window.printRequested = true;};});
   await click("Print / Save as PDF");
   await page.waitForFunction(()=>window.printRequested);
