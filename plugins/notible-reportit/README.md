@@ -114,7 +114,7 @@ This repo is the source; the market pulls `plugin.json` + `notible.reportit.zip`
 
 ## Quick report
 
-Choose notes, tasks or issues, set a title, then choose Generate report and check the pages before printing to PDF.
+Open the filter in search to choose types and select all matching results. Choose notes, tasks or issues, set a title, then choose Generate report and check the pages before printing to PDF.
 
 ## Document Builder v2
 
@@ -141,7 +141,7 @@ For a 0.2 or 0.3 document, expand Document notes and choose Import beside its na
 
 ## Szybki raport
 
-Wybierz notatki, zadania lub zgłoszenia, podaj tytuł i wygeneruj raport. Sprawdź strony przed wydrukiem do PDF.
+Filtr w wyszukiwarce pozwala wybrać typy i zaznaczyć wszystkie wyniki. Wybierz notatki, zadania lub zgłoszenia, podaj tytuł i wygeneruj raport. Sprawdź strony przed wydrukiem do PDF.
 
 ## Kreator dokumentów v2
 

@@ -1203,6 +1203,7 @@ function formatDate(date) {
 
 // NO-390: line icons for the side nav and the outlined mark beside each view's title.
 const ICONS = {
+  filter: "M3 6h18M6 12h12M9 18h6",
   note: "M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h6",
   outline: "M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1",
   profiles: "M4 21v-3q0-5 8-5t8 5v3M16 6a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
@@ -1383,8 +1384,10 @@ function mountSurface(context, { container }) {
       chip.addEventListener("click", () => {
         if (filters.types.has(type)) { filters.types.delete(type); chip.dataset.on = "no"; }
         else { filters.types.add(type); chip.dataset.on = "yes"; }
+        chip.setAttribute("aria-pressed", String(filters.types.has(type)));
         renderPool();
       });
+      chip.setAttribute("aria-pressed", String(filters.types.has(type)));
       typeChips.append(chip);
     }
     // Container / tag filters use the host's themed Select (`context.ui.mountSelect`,
@@ -1417,20 +1420,29 @@ function mountSurface(context, { container }) {
     const searchInput = el("input", { className: "reportit-search", type: "search", placeholder: t("Search titles…") });
     searchInput.value = filters.search;
     searchInput.addEventListener("input", () => { filters.search = searchInput.value.trim().toLowerCase(); renderPool(); });
-    const typeDetails = el("details", { className: "reportit-type-filter" }, [el("summary", { textContent: t("Types") }), typeChips]);
-    filterBar.append(searchInput, containerMount, tagMount, typeDetails);
+    const typeSummary = el("strong");
+    const typeDetails = el("div",{className:"ri-search-menu",popover:"auto"},[typeSummary,typeChips]);
+    const filter = el("button",{type:"button",className:"ri-filter-button",ariaLabel:t("Filter")},[icon("filter")]);
+    filter.popoverTargetElement = typeDetails;
+    filter.onclick = ()=>{
+      const rect = filterBar.getBoundingClientRect();
+      typeDetails.style.right = Math.max(8,innerWidth-rect.right)+"px";
+      typeDetails.style.top = rect.bottom+4+"px";
+      typeDetails.style.maxHeight = Math.max(100,innerHeight-rect.bottom-16)+"px";
+    };
+    filterBar.append(icon("search"),searchInput,filter,typeDetails);
     const poolCount = el("span", { className: "reportit-count" });
     poolCol.append(
       el("h3", { className: "reportit-col-head reportit-pool-head" }, [textNode(t("Choose content")), poolCount]),
-      filterBar,
     );
 
     const poolList = el("div", { className: "reportit-list" });
     const selectAll = el("input", { type: "checkbox", className: "nb-check" });
     const selectAllText = el("span", { textContent: t("Select all results") });
-    poolCol.append(el("label", { className: "reportit-select-all" }, [selectAll, selectAllText]), poolList);
+    typeDetails.append(el("label", { className: "reportit-select-all" }, [selectAll, selectAllText]));
+    poolCol.append(el("div",{className:"ri-results"},[filterBar,poolList]));
     const clearBtn = el("button", { type: "button", className: "reportit-bulk", textContent: t("Clear selection") });
-    poolCol.append(el("div", { className: "reportit-bulkrow" }, [clearBtn]));
+
 
     const matchesFilters = (o) => {
       if (filters.types.size && !filters.types.has(o.type)) return false;
@@ -1466,7 +1478,9 @@ function mountSurface(context, { container }) {
       selectAll.checked = rows.length > 0 && unpicked === 0;
       selectAll.indeterminate = unpicked > 0 && unpicked < rows.length;
       selectAllText.textContent = t("Select all results ({count})", { count: rows.length });
-      typeDetails.querySelector("summary").textContent = filters.types.size ? `Types (${filters.types.size})` : t("Types · All");
+      typeSummary.textContent = filters.types.size ? t("Types")+" · "+filters.types.size : t("Types · All");
+      filter.title = typeSummary.textContent;
+      filter.classList.toggle("ri-active",!!filters.types.size);
       clearBtn.disabled = selectedIds.length === 0;
       for (const o of rows) {
         const row = el("label", { className: "reportit-poolrow" });
@@ -1930,9 +1944,10 @@ function mountSurface(context, { container }) {
 
     function quickView(i){
 
-      containerMount.classList.add("ri-side");
+      // The host portals Select options outside the browser's popover layer.
+      const scopes = el("div",{className:"reportit-bulkrow ri-side"},[containerMount,tagMount]);
       const heading=el("div",{className:"ri-heading"},[
-        mark(i ? QUICK_ICONS[i] : "quick"),el("strong",{className:"ri-title",textContent:i ? quickNames[i] : t("Quick report")}),containerMount,
+        mark(i ? QUICK_ICONS[i] : "quick"),el("strong",{className:"ri-title",textContent:i ? quickNames[i] : t("Quick report")}),scopes,
         el("span",{className:"rp-note ri-sub",textContent:[t("Choose notes and arrange them in print order."),t("Page breaks, numbering and properties."),t("Cover logos and the page footer.")][i]})
       ]);
       builder.replaceChildren(heading,navigation(quickNames,i,quickView));
@@ -2225,7 +2240,16 @@ const styles = `
 .reportit-pickrow:hover .reportit-move,
 .reportit-pickrow:focus-within .reportit-move { opacity: 1; }
 .reportit-move:disabled { opacity: .3; cursor: default; }
-.reportit-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ri-results { min-width:0; border:1px solid var(--notible-border); border-radius:12px; overflow:hidden; }
+.reportit-shell .ri-results .reportit-list { border:0; border-radius:0; }
+.reportit-filters { display:flex; align-items:center; gap:8px; padding:6px 10px 6px 16px; border-bottom:1px solid var(--notible-border); color:var(--notible-muted); }
+.reportit-filters:focus-within { box-shadow:inset 0 -2px var(--notible-accent); }
+.reportit-filters input.reportit-search { flex:1; border:0; background:transparent; padding:0 4px; font-size:14px; outline:none; }
+.reportit-filters .ri-filter-button { display:grid; place-items:center; width:34px; height:34px; border:0; border-radius:7px; color:inherit; background:transparent; cursor:pointer; }
+.ri-filter-button:hover, .ri-filter-button.ri-active, .reportit-filters:has(:popover-open) .ri-filter-button { background:var(--notible-hover); color:var(--notible-accent); }
+.ri-search-menu { position:fixed; inset:auto; margin:0; box-sizing:border-box; width:min(300px,90vw); padding:14px; border:1px solid var(--notible-border); border-radius:12px; background:var(--notible-raised,var(--notible-surface)); color:var(--notible-text); box-shadow:0 10px 32px #0002; }
+.ri-search-menu:popover-open { display:grid; gap:12px; }
+.ri-search-menu .reportit-select-all { border:0; border-top:1px solid var(--notible-border); font-size:14px; padding:12px 0 0; }
 .reportit-typechips { display: flex; flex-wrap: wrap; gap: 6px; }
 .reportit-chip { border: 1px solid var(--notible-border); border-radius: 7px; background: transparent; color: var(--notible-muted); font: inherit; font-size: 12px; padding: 3px 9px; cursor: pointer; }
 .reportit-chip:hover { border-color: var(--notible-accent); color: var(--notible-text); }
@@ -2237,7 +2261,7 @@ const styles = `
    themed Select (context.ui.mountSelect), not a native select — this
    wrapper just sizes the mount point, the control paints itself. */
 .reportit-select-mount { min-width: 140px; }
-.reportit-filters > .reportit-select-mount { flex: 1; }
+
 .reportit-title-input { min-height: 36px; box-sizing: border-box; }
 .reportit-list { display: flex; flex-direction: column; gap: 2px; max-height: 46vh; overflow-y: auto; border: 1px solid var(--notible-border-subtle, var(--notible-border)); border-radius: 8px; padding: 4px; }
 .reportit-poolrow { display: flex; align-items: center; gap: 8px; padding: 9px 6px; border-radius: 6px; cursor: pointer; }
@@ -2584,7 +2608,7 @@ export default {
   manifest: {
     id: "notible.reportit",
     name: "ReportIt",
-    version: "0.10.0",
+    version: "0.10.1",
     apiVersion: "1.31",
     description: "Create a quick PDF report or build a reusable document from notes, templates and reader profiles.",
     author: "Notible",
@@ -3363,7 +3387,7 @@ export function builderModel(doc, rows, coverLogos, numbers) {
   fields.version = doc.version || fields.history?.at(-1)?.version;
   if (diagnostics.some(d=>d.code !== "mention")) return { diagnostics, blocked: true };
   const result = documentModel(root, notes, { tree, coverLogos });
-  if (result.model) result.model.pdfLinks = doc.pdfLinks !== false;
+  if (result.model && doc.pdfLinks===false) result.model.pdfLinks = false;
   result.diagnostics.push(...diagnostics);
   return result;
 }
