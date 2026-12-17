@@ -1,6 +1,6 @@
 // Puts the pinned Node runtime at mcp-server/runtime/node.exe, where the
-// installer bundle (tauri.conf.json bundle.resources) and src-tauri/src/ai.rs
-// expect it. The file is git-ignored; version and hash live in
+// installer bundle (tauri.conf.json bundle.resources) expects it.
+// The file is git-ignored; version and hash live in
 // mcp-server/runtime/README.md and must be changed together with these lines.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";

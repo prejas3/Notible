@@ -117,6 +117,5 @@ the Tauri updater key.
 ## 0.23.0 changes included
 
 - Desktop “Check for updates” is enabled and reports provider errors.
-- AI provider status checks are cached, moved off the UI path and capped at two seconds.
-- Optional direct OpenAI and Anthropic API connections work without installing their CLIs; API keys are stored in Windows Credential Manager.
+- Version 0.23.0 added provider status checks and optional cloud connections. These integrations have since been removed.
 - The editor floating toolbar is wider and preserves the selected text while changing the font.

@@ -1,5 +1,4 @@
 mod calendar_oauth;
-mod ai;
 mod db;
 mod files;
 mod locales;
@@ -3514,6 +3513,12 @@ pub fn run() {
     builder
         .setup(move |app| {
             let dir = app_data_dir(app.handle()).expect("no app data dir");
+            // Older versions could leave a cloud assistant response in this profile.
+            if let Err(err) = std::fs::remove_file(dir.join("ai-last-response.json")) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("Could not remove legacy AI response: {err}");
+                }
+            }
             std::fs::create_dir_all(&dir)?;
             let db_path = dir.join("notible.db");
             let conn = db::open(db_path.to_str().expect("db path not utf8"))
@@ -3740,13 +3745,6 @@ pub fn run() {
             calendar_oauth::calendar_disconnect,
             calendar_oauth::calendar_list_sources,
             calendar_oauth::calendar_sync_project,
-            ai::ai_provider_status,
-            ai::ai_set_api_key,
-            ai::ai_clear_api_key,
-            ai::ai_provider_login,
-            ai::ai_provider_install,
-            ai::ai_configure_mcp,
-            ai::ai_run_turn,
             mcp_info,
             list_plugin_registry,
             upsert_plugin_registry,

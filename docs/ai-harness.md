@@ -154,6 +154,6 @@ Each proposal contains all schema keys. Use JSON `null` for fields that do not a
 ## Failure handling
 
 - If MCP startup or a tool fails, report the specific failure without pretending the workspace was inspected.
-- If authentication is missing, direct the user to Settings > AI models.
+- If authentication is missing, direct the user to sign in through their MCP client.
 - If the record changed after retrieval, do not reconstruct or force the update; ask Notible to refresh and prepare a new proposal.
 - If evidence is insufficient, ask one focused follow-up question or give a clearly labeled partial answer.
