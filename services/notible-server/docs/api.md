@@ -1,0 +1,66 @@
+# HTTP API v1
+
+Use HTTPS and send `X-Notible-Protocol: 1` and `User-Agent: Notible/<version>`. The major version is in the path. An omitted protocol header defaults to 1. An incompatible header returns 426 with an upgrade instruction. Metadata is UTF-8 JSON. Blobs are binary. Responses are marked no-store. All timestamps are Unix milliseconds.
+
+After onboarding the following routes are available. Paths beginning with `/v1/vaults/{vault}` are abbreviated below as `V`. Use the exact vault ID in the authenticated device record. Every device request needs `Authorization: Bearer <token>`. Wrong vault paths return 404.
+
+| Method | Path | Authorization and result |
+|---|---|---|
+| GET | /health | Public. 200 with `{"ready":true}` if a SQLite write succeeds and the disk floor is met, otherwise 503 |
+| GET | /v1/info | Public. name, version, protocol with min and max, SHA-256 fingerprint or null, onboarded |
+| POST | /v1/pair | `{"code":"…"}`, delegated to the pairing adapter, ten attempts per socket IP per minute |
+| GET | /v1/devices/me | Device. `{"id":"A","vault":"demo"}` |
+| POST | /v1/devices/me/rotate | Device. Delegated to the rotation adapter |
+| GET | V/blobs | Paged metadata for live names |
+| GET | V/blobs/{name} | Download a current encrypted object |
+| PUT | V/blobs/{name} | Conditional create or replace |
+| DELETE | V/blobs/{name} | Conditional soft delete of the caller's snapshot |
+| GET | V/changes | Ordered changes after a cursor |
+| POST | V/leases | Request an exclusive name lease |
+| DELETE | V/leases/{id} | Release your lease |
+
+### Names and mutations
+
+Names are case-sensitive ASCII with 1–200 letters, digits, dots, underscores, slashes or hyphens. Leading slashes and consecutive dots are rejected. The complete name may be percent-encoded once. Names never become filesystem paths. Each device owns `device-<id>.json`. Media uses `media/<lowercase-hyphenated-uuid>` with an optional 1–16 character alphanumeric extension. Any device in the vault can create media once. Media cannot be overwritten or deleted by a device.
+
+For PUT send the encrypted bytes, an exact `Content-Length` and **one** condition. Use `If-None-Match: *` for creation or `If-Match: "<revision>"` for replacement. DELETE requires If-Match. Use the revision UUID from a listing or ETag. Bare UUIDs are accepted. Reread after 412. A successful write returns 200 with e.g.
+
+```json
+{"seq":12,"name":"device-A.json","revision":"12345678-9abc-4def-8123-456789abcdef","size":8192,"mtime":1797500000000,"deleted":0}
+```
+
+`deleted` is 0 or 1. Deletes report zero bytes. The sequence belongs to the vault. Each committed change advances it exactly once.
+
+- Optional `X-Content-SHA256` is the lowercase 64-digit hex SHA-256 of the uploaded ciphertext. A mismatch fails before indexing.
+- Optional `Idempotency-Key` is 1–128 printable non-space ASCII characters. Generate a fresh random value per operation. For 24 hours a retry by that device with the same method, name, condition, length and declared hash gets the original success result. Reusing the key with different metadata returns 409. On replay the body is not compared. Send the digest to bind retries to specific bytes.
+- PUT and JSON bodies require Content-Length. Pairing and lease JSON is limited to 4096 bytes.
+
+### Download and discovery
+
+GET returns 200, `ETag: "<revision>"`, Content-Length and `application/octet-stream`. One inclusive byte range is supported, including `bytes=0-63`, `bytes=100-` and `bytes=-4096`. Expect 206 with Content-Range, or 416 with `bytes */<size>`. Compare the ETag when resuming.
+
+`GET V/blobs?prefix=media%2F&cursor=&limit=100` returns `{items,cursor,seq}`. Items contain name, revision, size and mtime in binary name order. The cursor is the last returned name, exclusive, or null when done. URL-encode it for the next page. Limit is 1–1000, default 100. Save the **first** page's seq and replay changes since that point after the last page to cover concurrent writes.
+
+`GET V/changes?since=12&wait=25` returns `{items,cursor}` with up to 500 change objects in sequence order. Since defaults to zero. Wait defaults to zero and is capped at 30 seconds. On timeout the items array is empty and the cursor is unchanged. Drain pages without waiting until caught up. A future cursor is invalid. If the server has pruned part of the requested feed it returns 410. Rebuild the listing, including removal of local index entries no longer listed, and resume from its seq.
+
+### Leases
+
+POST `{"name":"sync","ttl":30}` to obtain 201 with `{id,expires}`. TTL is 1–60 whole seconds and defaults to 30. A competing acquisition returns 409. A lease blocks other devices' mutations to that exact name. A generic name is a cooperative lock for clients that agree to use it. It grants no write permission. Peer snapshots cannot be leased. DELETE the returned ID to release early and receive `{"ok":true}`. Missing, foreign and expired IDs return 404.
+
+### Example
+
+With the disposable adapter in [installation](install.md), supply a file already encrypted on the client. Never pass a source note to this command.
+
+```sh
+base=http://127.0.0.1:7443/v1/vaults/demo
+auth="Authorization: Bearer $LOCAL_TOKEN"
+curl -f -H "$auth" -H 'If-None-Match: *' -H 'Idempotency-Key: demo-1' \
+  -T encrypted.bin "$base/blobs/device-A.json"
+curl -f -H "$auth" "$base/changes?since=0"
+curl -f -H "$auth" "$base/blobs/device-A.json" -o received.bin
+cmp encrypted.bin received.bin
+```
+
+### Errors
+
+Most failures return `{"error":"…"}`. Invalid requests use 400, invalid tokens 401, denied operations 403, missing resources 404, unsupported blob methods 405, lease or retry conflicts 409, expired feed 410, missing length 411, precondition failure 412, oversized upload 413, unsatisfiable range 416, digest mismatch 422, version mismatch 426, missing precondition 428, rate or poll limit 429, adapter feature unavailable 501, unavailable service 503 and quota or free-space refusal 507. On an interrupted response retry with the original idempotency key. Back off after 429 or transient server errors. Do not retry a rejected write unconditionally.

@@ -1,0 +1,428 @@
+import * as http from "node:http";
+import * as https from "node:https";
+import { X509Certificate } from "node:crypto";
+
+import { open, rm } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
+import { Problem, requireThat, validate, type Settings } from "./config.ts";
+import { Store, authorize, validName, type Device } from "./store.ts";
+import { location, readRange, stage } from "./files.ts";
+import { listen, material } from "./tls.ts";
+
+export type Auth = {
+  onboarded: () => boolean;
+  authenticate: (token: string) => Device | undefined;
+  pair?: (code: string) => Promise<unknown>;
+  rotate?: (device: Device) => Promise<unknown>;
+};
+function integer(
+  s: string | null,
+  fallback: number,
+  min = 0,
+  max = Number.MAX_SAFE_INTEGER,
+) {
+  if (s === null) return fallback;
+  const n = Number(s);
+  requireThat(
+    /^\d+$/.test(s) && Number.isSafeInteger(n) && n >= min && n <= max,
+    400,
+    "Invalid integer",
+  );
+  return n;
+}
+export function range(header: string | undefined, size: number) {
+  if (header === undefined) return [0, size - 1];
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header);
+  requireThat(m && (m[1] || m[2]), 416, "Invalid range");
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(size - 1, Number(m[2])) : size - 1;
+  requireThat(start <= end, 416, "Unsatisfiable range");
+  return [start, end];
+}
+function length(req: http.IncomingMessage, max: number) {
+  requireThat(
+    req.headers["content-length"] !== undefined,
+    411,
+    "Content-Length required",
+  );
+  const size = integer(req.headers["content-length"], 0);
+  requireThat(size <= max, 413, "Too large");
+  return size;
+}
+async function json(req: http.IncomingMessage) {
+  length(req, 4096);
+  const chunks: Buffer[] = [];
+  for await (const buf of req) chunks.push(buf);
+  try {
+    const result = JSON.parse(Buffer.concat(chunks).toString());
+    if (result && typeof result === "object") return result;
+  } catch {}
+  throw new Problem(400, "Invalid JSON");
+}
+const identity = /^[a-zA-Z0-9_-]{1,128}$/;
+function principal(auth: Auth, req: http.IncomingMessage) {
+  const token = /^Bearer ([!-~]{1,1024})$/.exec(
+    req.headers.authorization ?? "",
+  )?.[1];
+  const d = token && auth.authenticate(token);
+  requireThat(
+    d && identity.test(d.id) && identity.test(d.vault),
+    401,
+    "Device token required",
+  );
+  return d;
+}
+
+export async function start(c: Settings, auth: Auth) {
+  validate(c);
+  requireThat(
+    typeof auth.authenticate === "function" && auth.onboarded() === true,
+    503,
+    "Onboarding required",
+  );
+  const store = new Store(c);
+  const pending = new Map<string, Set<() => void>>();
+  const counts = new Map<string, number>();
+  const rates = new Map<string, { until: number; count: number }>();
+  let stopping = false,
+    active = 0,
+    reserved = 0;
+  const log = (
+    event: string,
+    fields: Record<string, unknown> = {},
+    error = false,
+  ) => {
+    if (error || c.logLevel === "info")
+      console.log(
+        JSON.stringify({ time: new Date().toISOString(), event, ...fields }),
+      );
+  };
+  function limit(id: string, cap: number) {
+    const now = Date.now();
+    let item = rates.get(id);
+    if (!item || item.until <= now)
+      rates.set(id, (item = { until: now + 60000, count: 0 }));
+    requireThat(++item.count <= cap, 429, "Slow down");
+  }
+  function wake(vault: string) {
+    for (const finish of pending.get(vault) ?? []) finish();
+  }
+  function wait(d: Device, res: http.ServerResponse, seconds: number) {
+    const key = d.vault + ":" + d.id;
+    requireThat((counts.get(key) ?? 0) < c.polls, 429, "Too many polls");
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    return new Promise<void>((resolve) => {
+      const set = pending.get(d.vault) ?? new Set();
+      pending.set(d.vault, set);
+      const timer = setTimeout(done, seconds * 1000);
+      function done() {
+        clearTimeout(timer);
+        res.off("close", done);
+        set.delete(done);
+        if (!set.size) pending.delete(d.vault);
+        const n = counts.get(key)! - 1;
+        if (n) counts.set(key, n);
+        else counts.delete(key);
+        resolve();
+      }
+      set.add(done);
+      res.once("close", done);
+    });
+  }
+  let fingerprint: string | null = null;
+  async function route(req: http.IncomingMessage, res: http.ServerResponse) {
+    const method = req.method;
+    const send = (data: unknown, status = 200) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(data));
+    };
+    requireThat(!stopping && auth.onboarded() === true, 503, "Unavailable");
+    const [path, query] = (req.url ?? "").split("?");
+    const params = new URLSearchParams(query);
+    if (method === "GET" && path === "/health") {
+      let ready = false;
+      try {
+        ready = store.health();
+      } catch {
+        log("health_failed", {}, true);
+      }
+      return send({ ready }, ready ? 200 : 503);
+    }
+    const protocol = req.headers["x-notible-protocol"];
+    if (protocol !== undefined && protocol !== "1")
+      throw new Problem(
+        426,
+        Number(protocol) > 1 ? "Update the server" : "Update Notible",
+      );
+    if (method === "GET" && path === "/v1/info")
+      return send({
+        name: c.name,
+        version: "0.1.0",
+        protocol: { min: 1, max: 1 },
+        fingerprint,
+        onboarded: true,
+      });
+    if (path === "/v1/pair" && method === "POST") {
+      limit("pair/" + req.socket.remoteAddress, 10);
+      requireThat(auth.pair, 501, "Pairing unavailable");
+      const { code } = await json(req);
+      requireThat(typeof code === "string", 400, "Missing code");
+      return send(await auth.pair(code));
+    }
+    const device = principal(auth, req);
+    const { vault, id } = device;
+    const check = () => {
+      const fresh = principal(auth, req);
+      requireThat(
+        !stopping &&
+          auth.onboarded() === true &&
+          fresh.id === id &&
+          fresh.vault === vault,
+        403,
+        "Access changed",
+      );
+    };
+    limit(vault + ":" + id, c.requestsPerMinute);
+    if (path === "/v1/devices/me" && method === "GET")
+      return send({ id, vault });
+    if (path === "/v1/devices/me/rotate" && method === "POST") {
+      requireThat(auth.rotate, 501, "Rotation unavailable");
+      return send(await auth.rotate(device));
+    }
+    const base = "/v1/vaults/" + vault + "/";
+    requireThat(path.startsWith(base), 404, "Unknown route");
+    const route = path.slice(base.length);
+    if (route === "changes" && method === "GET") {
+      const since = integer(params.get("since"), 0),
+        seconds = Math.min(30, integer(params.get("wait"), 0));
+      const result = store.changes(vault, since);
+      if (result.items.length || !seconds) return send(result);
+      await wait(device, res, seconds);
+      if (!res.destroyed) {
+        check();
+        send(store.changes(vault, since));
+      }
+      return;
+    }
+    if (route === "leases" && method === "POST") {
+      const { name, ttl = 30 } = await json(req);
+      requireThat(
+        typeof name === "string" &&
+          Number.isInteger(ttl) &&
+          ttl >= 1 &&
+          ttl <= 60,
+        400,
+        "Invalid lease",
+      );
+      check();
+      return send(store.lease(device, name, ttl), 201);
+    }
+    if (route.startsWith("leases/") && method === "DELETE") {
+      store.release(device, route.slice(7));
+      return send({ ok: true });
+    }
+    if (route === "blobs" && method === "GET") {
+      const prefix = params.get("prefix") ?? "",
+        cursor = params.get("cursor") ?? "";
+      requireThat(
+        (!prefix || validName(prefix)) && (!cursor || validName(cursor)),
+        400,
+        "Invalid filter",
+      );
+      return send(
+        store.list(
+          vault,
+          prefix,
+          cursor,
+          integer(params.get("limit"), 100, 1, 1000),
+        ),
+      );
+    }
+    requireThat(route.startsWith("blobs/"), 404, "Unknown route");
+    let name: string;
+    try {
+      name = decodeURIComponent(route.slice(6));
+    } catch {
+      throw new Problem(400, "Invalid encoding");
+    }
+    requireThat(validName(name), 400, "Invalid name");
+    if (method === "GET") {
+      const file = store.head(vault, name);
+      requireThat(file && !file.deleted, 404, "Missing blob");
+      const partial = req.headers.range !== undefined;
+      if (partial) res.setHeader("Content-Range", "bytes */" + file.size);
+      const [start, end] = range(req.headers.range, file.size);
+      const fd = await open(location(store.root, file.hash), "r");
+      if (partial)
+        res.setHeader(
+          "Content-Range",
+          "bytes " + start + "-" + end + "/" + file.size,
+        );
+      res.writeHead(partial ? 206 : 200, {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": end - start + 1,
+        "Accept-Ranges": "bytes",
+        ETag: '"' + file.revision + '"',
+      });
+      try {
+        await pipeline(readRange(fd, file, start, end, store.key), res);
+      } finally {
+        await fd.close();
+      }
+      return;
+    }
+    requireThat(
+      method === "PUT" || method === "DELETE",
+      405,
+      "Unsupported method",
+    );
+    const none = req.headers["if-none-match"],
+      prior = req.headers["if-match"];
+    requireThat(
+      !(prior && none) && (!none || none === "*"),
+      400,
+      "Invalid conditions",
+    );
+    requireThat(
+      !prior || /^(?:"[a-f0-9-]{36}"|[a-f0-9-]{36})$/.test(prior),
+      400,
+      "Invalid revision",
+    );
+    const match = none ?? prior?.replace(/^"([^"]+)"$/, "$1") ?? "";
+    requireThat(match, 428, "Use a revision or If-None-Match: *");
+    const key = req.headers["idempotency-key"] ?? "";
+    requireThat(
+      typeof key === "string" && (!key || /^[!-~]{1,128}$/.test(key)),
+      400,
+      "Invalid key",
+    );
+    const size = method === "PUT" ? length(req, c.maxBytes) : 0;
+    const hash = req.headers["x-content-sha256"];
+    requireThat(
+      hash === undefined ||
+        (typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash)),
+      400,
+      "Invalid digest",
+    );
+    const write = {
+      name,
+      device,
+      key,
+      match,
+      signature: JSON.stringify([method, name, match, size, hash]),
+    };
+    authorize(write, method === "DELETE");
+    const cached = store.replay(write);
+    if (cached) {
+      req.resume();
+      return send(cached);
+    }
+    if (method === "DELETE") {
+      const result = store.commit(write);
+      wake(vault);
+      return send(result);
+    }
+    const bytes = size + (store.key ? Math.ceil(size / 65536) * 16 : 0);
+    requireThat(store.ready(reserved + bytes), 507, "Low disk space");
+    reserved += bytes;
+    try {
+      const file = await stage(store.root, req, size, store.key);
+      try {
+        requireThat(!hash || file.hash === hash, 422, "Digest mismatch");
+        check();
+        const result = store.commit(write, file);
+        wake(vault);
+        send(result);
+      } finally {
+        await rm(file.temp, { force: true });
+      }
+    } finally {
+      reserved -= bytes;
+    }
+  }
+
+  function handler(req: http.IncomingMessage, res: http.ServerResponse) {
+    active++;
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    route(req, res)
+      .catch((error) => {
+        const known = error instanceof Problem;
+        if (!known) log("request_failed", {}, true);
+        if (res.headersSent || res.destroyed) {
+          res.destroy();
+          return;
+        }
+        if (!req.complete) res.setHeader("Connection", "close");
+        res.writeHead(known ? error.status : 500, {
+          "Content-Type": "application/json",
+        });
+        res.end(
+          JSON.stringify({ error: known ? error.message : "Internal error" }),
+        );
+      })
+      .finally(() => {
+        active--;
+        log("request", { method: req.method, status: res.statusCode });
+      });
+  }
+  let pair;
+  try {
+    pair = c.tls === "off" ? undefined : await material(c);
+  } catch (e) {
+    store.close();
+    throw e;
+  }
+  let server: http.Server | https.Server;
+  try {
+    server = pair
+      ? https.createServer({ ...pair, minVersion: "TLSv1.2" }, handler)
+      : http.createServer(handler);
+    if (pair) fingerprint = new X509Certificate(pair.cert).fingerprint256;
+    await listen(server, c.host, c.port);
+  } catch (e) {
+    store.close();
+    throw e;
+  }
+  const addr = server.address() as import("node:net").AddressInfo;
+  log("listening", { port: addr.port, fingerprint });
+  let renewal: Promise<void> | undefined;
+  const maintenance = setInterval(() => {
+    try {
+      store.prune();
+    } catch {
+      log("prune_failed", {}, true);
+    }
+    for (const [key, value] of rates)
+      if (value.until <= Date.now()) rates.delete(key);
+    if (c.tls === "acme" && !renewal)
+      renewal = material(c)
+        .then((next) => {
+          if (server instanceof https.Server) {
+            server.setSecureContext(next);
+            fingerprint = new X509Certificate(next.cert).fingerprint256;
+          }
+        })
+        .catch(() => log("renewal_failed", {}, true))
+        .finally(() => {
+          renewal = undefined;
+        });
+  }, 3600000);
+  return {
+    store,
+    port: addr.port,
+    fingerprint,
+    async stop() {
+      stopping = true;
+      clearInterval(maintenance);
+      for (const vault of pending.keys()) wake(vault);
+      const timer = setTimeout(() => server.closeAllConnections(), 10000);
+      await new Promise<void>((ok) => server.close(() => ok()));
+      clearTimeout(timer);
+      while (active) await new Promise((r) => setTimeout(r, 10));
+      await renewal;
+      store.close();
+      log("stopped");
+    },
+  };
+}
