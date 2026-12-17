@@ -24,6 +24,8 @@ Follow [installation](docs/install.md) to start and provision a persistent insta
 
 - [Backups, storage, and disaster recovery](docs/backups.md)
 - [Installation and lifecycle](docs/install.md)
+- [Running with Docker: variants, upgrade and rollback](docs/docker.md)
+- [Running on Proxmox VE](docs/proxmox.md)
 - [Configuration and HTTPS](docs/configuration.md)
 - [HTTP API and client examples](docs/api.md)
 - [Security, storage, and recovery](docs/security.md)

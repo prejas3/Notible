@@ -12,7 +12,8 @@ import { listen, material } from "./tls.ts";
 import { advertise, lanAddresses } from "./mdns.ts";
 
 import { Accounts } from "./accounts.ts";
-import { addresses, local } from "./network.ts";
+import { addresses, local, wildcard } from "./network.ts";
+import { statSync } from "node:fs";
 import { adminHandler } from "./admin.ts";
 import { passwordSource, random } from "./password.ts";
 
@@ -114,8 +115,10 @@ export async function start(
             true,
           );
         else {
+          // In a container the published port decides who can reach setup;
+          // the admin listener still answers LAN addresses only.
           requireThat(
-            local(c.host) || c.behindProxy,
+            local(c.host) || c.behindProxy || (c.container && wildcard(c.host)),
             503,
             "Onboarding required on a LAN interface",
           );
@@ -536,6 +539,47 @@ export async function start(
         });
   }, 60000);
   let renewal: Promise<void> | undefined;
+  // NO-381: an own certificate (Caddy, certbot, a NAS) is reloaded in place
+  // when its files change, or on reload() (SIGHUP). A half-written pair
+  // fails to load and is tried again a minute later.
+  const stamp = () => {
+    try {
+      return [c.certFile, c.keyFile]
+        .map((f) => {
+          const s = statSync(f);
+          return s.mtimeMs + ":" + s.size;
+        })
+        .join("|");
+    } catch {
+      return "";
+    }
+  };
+  let loaded = c.tls === "own" ? stamp() : "";
+  let reloading: Promise<boolean> | undefined;
+  function reload(force = false): Promise<boolean> {
+    if (c.tls !== "own" || !(server instanceof https.Server)) return Promise.resolve(false);
+    const now = stamp();
+    if (reloading || !now || (!force && now === loaded)) return reloading ?? Promise.resolve(false);
+    reloading = material(c)
+      .then((next) => {
+        (server as https.Server).setSecureContext(next);
+        if (admin instanceof https.Server) admin.setSecureContext(next);
+        fingerprint = new X509Certificate(next.cert).fingerprint256;
+        loaded = now;
+        log("certificate_reloaded", { fingerprint });
+        return true;
+      })
+      .catch(() => {
+        log("certificate_reload_failed", {}, true);
+        return false;
+      })
+      .finally(() => {
+        reloading = undefined;
+      });
+    return reloading;
+  }
+  const watchCertificate =
+    c.tls === "own" ? setInterval(() => void reload(), 60000) : undefined;
   const maintenance = setInterval(() => {
     try {
       store.prune();
@@ -565,10 +609,14 @@ export async function start(
     adminPort: admin
       ? (admin.address() as import("node:net").AddressInfo).port
       : undefined,
-    fingerprint,
+    get fingerprint() {
+      return fingerprint;
+    },
+    reload,
     async stop() {
       stopping = true;
       mdns?.stop();
+      clearInterval(watchCertificate);
       clearInterval(maintenance);
       clearInterval(timerBackup);
       for (const vault of pending.keys()) wake(vault);
@@ -585,6 +633,7 @@ export async function start(
       while (active) await new Promise((r) => setTimeout(r, 10));
       await scheduled;
       await renewal;
+      await reloading;
       store.close();
       log("stopped");
     },

@@ -15,8 +15,15 @@ export function local(ip: string) {
     "carrierGradeNat",
   ].includes(ipaddr.process(ip).range());
 }
+/** 0.0.0.0 or ::, which a container binds; its published ports decide exposure. */
+export function wildcard(ip: string) {
+  return ip === "0.0.0.0" || ip === "::";
+}
 export function addresses(c: Settings) {
-  if (!local(c.adminHost) || c.adminPort > 65535)
+  if (
+    !(local(c.adminHost) || (c.container && wildcard(c.adminHost))) ||
+    c.adminPort > 65535
+  )
     throw Error("Admin requires a LAN address");
   if (
     c.tls === "off" &&

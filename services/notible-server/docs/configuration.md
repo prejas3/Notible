@@ -15,7 +15,7 @@ Use the environment name in lowercase for a secret filename. For example, `/run/
 | name | NOTIBLE_NAME | Notible | Public name in info |
 | host | NOTIBLE_HOST | 127.0.0.1 | Literal IPv4 or IPv6 bind address |
 | port | NOTIBLE_PORT | 7443 | Sync port, 0 selects a free port |
-| adminHost | NOTIBLE_ADMIN_HOST | 127.0.0.1 | Management bind address: LAN, Tailscale (100.64.0.0/10) or loopback only |
+| adminHost | NOTIBLE_ADMIN_HOST | 127.0.0.1 | Management bind address: LAN, Tailscale (100.64.0.0/10) or loopback only. A wildcard only in container mode |
 | adminPort | NOTIBLE_ADMIN_PORT | 7444 | Management port, 0 selects a free port |
 | behindProxy | NOTIBLE_BEHIND_PROXY | false | Enable proxy checks on both ports. Accepts true or 1 |
 | trustedProxies | NOTIBLE_TRUSTED_PROXIES | empty | Comma-separated literal IP addresses or CIDRs of proxy hops |
@@ -48,6 +48,7 @@ Use the environment name in lowercase for a secret filename. For example, `/run/
 | polls | NOTIBLE_POLLS | 4 | Concurrent waiting polls per device |
 | days | NOTIBLE_DAYS | 30 | Revision, soft delete and feed retention in days, 1–36500 |
 | revisions | NOTIBLE_REVISIONS | 50 | Prior revisions retained per name, 1–50 |
+| container | NOTIBLE_CONTAINER | false | Set by the Docker image. Lets both listeners bind `0.0.0.0` or `::`, also before onboarding, because the published ports decide exposure. The admin panel still answers LAN clients only. Never set it outside a container. See [Docker](docker.md#exposure-and-the-bind-address) |
 | mdns | NOTIBLE_MDNS | true | Answer `_notible._tcp` mDNS questions so Notible lists the server on the same network. Only when the sync listener is on a LAN address or a wildcard, never behind a proxy. In Docker it needs `network_mode: host`. It reveals the server name, port and LAN addresses, never a fingerprint or a code. |
 
 See [backup and storage operations](backups.md) before changing any volume.
@@ -63,7 +64,7 @@ domain = "studio.home.arpa"
 tls = "self-signed"
 ```
 
-Self-signed material is generated under `tls/` and reused across restarts. It is valid for 20 years, because devices pin its fingerprint and an expiry would only break pairing. It changes when `domain` changes or the `tls/` directory is lost. Compare the SHA-256 fingerprint with the one from the server console over a trusted channel. Re-pair after a certificate change. For an existing certificate set `tls = "own"`, `certFile` and `keyFile`. Restart to pick up replacements.
+Self-signed material is generated under `tls/` and reused across restarts. It is valid for 20 years, because devices pin its fingerprint and an expiry would only break pairing. It changes when `domain` changes or the `tls/` directory is lost. Compare the SHA-256 fingerprint with the one from the server console over a trusted channel. Re-pair after a certificate change. For an existing certificate set `tls = "own"`, `certFile` and `keyFile`. Replacements are loaded without a restart: the server checks both files every minute and on SIGHUP, loads a changed pair, and keeps serving the old one while the new certificate and key do not match. The log shows `certificate_reloaded` or `certificate_reload_failed`.
 
 Behind a reverse proxy on the same host, use `tls = "off"`, `host = "127.0.0.1"` or `"::1"`. The proxy must terminate HTTPS. Forward Authorization, Range, conditional headers and Content-Length unchanged. Set its upload limit at least as high as maxBytes and its read timeout above 30 seconds. Forwarded IP headers are ignored by default.
 

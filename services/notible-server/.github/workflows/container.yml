@@ -1,0 +1,187 @@
+# Build, test, scan, publish and sign the container image.
+#
+# Prepared for the server's own public repository (prejas3/notible-server),
+# where this package is the repository root. It does nothing inside the
+# Notible monorepo: GitHub only runs workflows from the root .github folder.
+#
+# - Every push and pull request: tests, a two-architecture build, the smoke
+#   test inside the amd64 image, a non-root and secrets check, a Trivy scan.
+# - A tag v1.3.0: the same, then push to GHCR as 1.3.0, 1.3, 1 and latest,
+#   with an SBOM and provenance attached and a keyless cosign signature.
+# - Pre-release tags (v1.3.0-rc.1) publish only their own tag.
+name: container
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/notible-server
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.16.0
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm test
+
+  image:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write          # cosign keyless signing
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: v
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            test "${GITHUB_REF_NAME#v}" = "$version" || {
+              echo "Tag $GITHUB_REF_NAME does not match package.json $version"; exit 1; }
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      # 1. Both architectures must build.
+      - name: Build amd64 and arm64
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            VERSION=${{ steps.v.outputs.version }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ steps.v.outputs.created }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # 2. Load each architecture and test it.
+      - name: Load amd64
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: notible-server:test
+          build-args: VERSION=${{ steps.v.outputs.version }}
+          cache-from: type=gha
+
+      - name: Smoke test (amd64)
+        run: |
+          printf 'smoke-test-password-%s' "$RANDOM$RANDOM" > "$RUNNER_TEMP/password"
+          chmod 0644 "$RUNNER_TEMP/password"
+          docker run -d --name notible-smoke \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+            -p 127.0.0.1:7443:7443 \
+            -v "$RUNNER_TEMP/password:/run/secrets/admin_password:ro" \
+            -e NOTIBLE_ADMIN_PASSWORD_FILE=/run/secrets/admin_password \
+            -e NOTIBLE_MDNS=false \
+            notible-server:test
+          node test/smoke.ts https://127.0.0.1:7443 -- docker exec notible-smoke
+          for i in $(seq 1 30); do
+            s=$(docker inspect -f '{{.State.Health.Status}}' notible-smoke)
+            [ "$s" = healthy ] && break; sleep 2; done
+          test "$s" = healthy
+          docker stop -t 20 notible-smoke
+          docker logs notible-smoke | tail -n 20
+          test "$(docker inspect -f '{{.State.ExitCode}}' notible-smoke)" = 0
+
+      - name: Non-root, labels and no secrets in the layers
+        run: |
+          test "$(docker image inspect -f '{{.Config.User}}' notible-server:test)" = "10001:10001"
+          docker image inspect -f '{{json .Config.Healthcheck}}' notible-server:test | grep -q healthcheck.ts
+          docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' notible-server:test \
+            | grep -qx "${{ steps.v.outputs.version }}"
+          # Only the allow-listed files reached /app.
+          docker run --rm --entrypoint sh notible-server:test -c \
+            'cd /app && ls -A | sort | tr "\n" " "' | tee /dev/stderr \
+            | grep -qx "LICENSE node_modules package-lock.json package.json src "
+          docker save notible-server:test -o "$RUNNER_TEMP/image.tar"
+
+      - name: Secret scan of the image layers
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          input: ${{ runner.temp }}/image.tar
+          scanners: secret
+          exit-code: "1"
+
+      - name: Vulnerability scan
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          input: ${{ runner.temp }}/image.tar
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Smoke test (arm64 under QEMU)
+        run: |
+          docker buildx build --platform linux/arm64 --load -t notible-server:arm64 \
+            --cache-from type=gha .
+          docker run --rm --platform linux/arm64 --entrypoint node notible-server:arm64 \
+            -e "require('node:sqlite'); console.log(process.arch, process.version)" | grep -q '^arm64 v24'
+
+      # 3. Publish on a version tag only.
+      - name: Tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
+            type=semver,pattern={{major}},enable=${{ !contains(github.ref_name, '-') }}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push
+        if: startsWith(github.ref, 'refs/tags/v')
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.v.outputs.version }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ steps.v.outputs.created }}
+          cache-from: type=gha
+
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: cosign sign --yes "${IMAGE}@${{ steps.push.outputs.digest }}"

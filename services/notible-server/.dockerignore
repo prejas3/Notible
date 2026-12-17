@@ -1,0 +1,8 @@
+# Allow-list: the image gets the package manifest, the license and the code.
+# Tests, docs, deploy examples, local data, certificates and secrets stay out.
+*
+!package.json
+!package-lock.json
+!LICENSE
+!src/
+!src/**

@@ -1,5 +1,7 @@
 # Installation and lifecycle
 
+This page installs the server directly with Node.js. For the container image see [Docker](docker.md), and for a Proxmox VM [Proxmox](proxmox.md).
+
 ## Start a private instance
 
 1. Copy the complete package, including `package-lock.json`, to a dedicated directory. Use Node.js 24.16+ and `npm ci --ignore-scripts`. A deployment that omits test tools can use `npm ci --omit=dev --ignore-scripts`.
@@ -15,6 +17,6 @@ For unattended initialization, use a password file or `admin set-password` as de
 
 ## Operation
 
-Run one service per data directory. The CLI can connect to the same SQLite database while the server runs. On startup the service holds an exclusive writer lock, applies numbered migrations, checks the volume key marker and removes abandoned staging files. Migration errors or a newer schema stop startup. Keep an offline copy before upgrading. Keep secrets separate.
+Run one service per data directory. The CLI can connect to the same SQLite database while the server runs. On startup the service holds an exclusive writer lock, applies numbered migrations, checks the volume key marker and removes abandoned staging files. Before migrating an existing database the service writes a consistent copy to `pre-migration/` in the data directory (the newest three are kept) and refuses to start if it cannot. Migration errors or a newer schema stop startup. Rolling back one version means putting that copy back, as described in [Docker, upgrade and roll back](docker.md#upgrade-and-roll-back); the steps are the same without Docker. Keep secrets separate.
 
 SIGINT and SIGTERM stop new work and wake long polls. The service allows ten seconds for open HTTP connections, then closes remaining sockets, waits for handlers and any certificate renewal, and closes SQLite. Allow extra time for an ACME order. Request logs are JSON lines on stdout. Startup errors go to stderr. Limit access and configure rotation in the supervisor. Restarting before setup invalidates the previous code.

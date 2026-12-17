@@ -1,0 +1,70 @@
+# Notible server behind Caddy with automatic public HTTPS (Let's Encrypt).
+# Needs a public DNS name pointing at this host and ports 80 and 443
+# reachable from the internet. Guide: ../docs/docker.md.
+#
+# The server itself speaks plain HTTP on a private Docker network and
+# trusts forwarded client addresses only from Caddy's fixed address. The
+# admin panel goes through Caddy too, on the LAN address only.
+name: notible
+
+services:
+  notible-server:
+    image: ${NOTIBLE_IMAGE:-ghcr.io/prejas3/notible-server:1.3}
+    restart: unless-stopped
+    environment:
+      NOTIBLE_NAME: ${NOTIBLE_SERVER_NAME:-Notible}
+      NOTIBLE_DOMAIN: ${PUBLIC_DOMAIN:?set PUBLIC_DOMAIN in .env}
+      NOTIBLE_TLS: "off"
+      NOTIBLE_BEHIND_PROXY: "true"
+      NOTIBLE_TRUSTED_PROXIES: 172.31.71.2
+      NOTIBLE_MDNS: "false"
+    networks:
+      proxy:
+        ipv4_address: 172.31.71.3
+    volumes:
+      - notible-data:/data
+      - ${BACKUP_PATH:?set BACKUP_PATH in .env}:/backups
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [notible-server]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+      - "${HOST_IP:?set HOST_IP in .env}:7444:7444"
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+      HOST_IP: ${HOST_IP}
+    networks:
+      proxy:
+        ipv4_address: 172.31.71.2
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  proxy:
+    ipam:
+      config:
+        - subnet: 172.31.71.0/24
+
+volumes:
+  notible-data:
+  caddy-data:
+  caddy-config:

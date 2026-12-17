@@ -1,0 +1,30 @@
+# Caddy in front of the Notible server (compose.caddy.yaml).
+# Guide: ../docs/docker.md, "Public HTTPS with Caddy".
+{
+	email {$ACME_EMAIL}
+	# No trusted_proxies here on purpose: Caddy then drops any
+	# X-Forwarded-For a client sends and writes the address it sees. The
+	# Notible server trusts that header only from Caddy's fixed address.
+}
+
+# Sync API on the public name, certificate from Let's Encrypt.
+{$PUBLIC_DOMAIN} {
+	reverse_proxy notible-server:7443 {
+		# Long polls on the change feed wait up to 30 s: never buffer.
+		flush_interval -1
+		transport http {
+			read_timeout 90s
+		}
+	}
+}
+
+# Admin panel: LAN clients only, on the host's LAN address, with Caddy's own
+# internal certificate (your browser will ask you to trust it once).
+https://{$HOST_IP}:7444 {
+	tls internal
+	@lan remote_ip private_ranges 100.64.0.0/10
+	handle @lan {
+		reverse_proxy notible-server:7444
+	}
+	respond 403
+}

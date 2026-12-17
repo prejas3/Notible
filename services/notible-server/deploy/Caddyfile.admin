@@ -1,0 +1,10 @@
+# LAN-only admin panel in front of a Notible server that runs behind a
+# tunnel (compose.cloudflared.yaml). No public site, no Let's Encrypt.
+https://{$HOST_IP}:7444 {
+	tls internal
+	@lan remote_ip private_ranges 100.64.0.0/10
+	handle @lan {
+		reverse_proxy notible-server:7444
+	}
+	respond 403
+}

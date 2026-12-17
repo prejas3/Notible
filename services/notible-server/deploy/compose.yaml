@@ -1,0 +1,45 @@
+# Notible server on a LAN, bridge networking (the default variant).
+# Guide: ../docs/docker.md. Needs .env (copy .env.example).
+#
+# The sync port is published on the host's LAN address only. Devices pin the
+# server's own self-signed certificate when they pair. For discovery by name
+# (mDNS) use compose.host-network.yaml instead.
+name: notible
+
+services:
+  notible-server:
+    image: ${NOTIBLE_IMAGE:-ghcr.io/prejas3/notible-server:1.3}
+    restart: unless-stopped
+    ports:
+      - "${HOST_IP:?set HOST_IP in .env}:7443:7443"   # sync API
+      - "${HOST_IP:?set HOST_IP in .env}:7444:7444"   # admin panel, LAN only
+    environment:
+      NOTIBLE_NAME: ${NOTIBLE_SERVER_NAME:-Notible}
+      NOTIBLE_DOMAIN: ${NOTIBLE_DOMAIN:?set NOTIBLE_DOMAIN in .env}
+      # Multicast does not leave a bridge network.
+      NOTIBLE_MDNS: "false"
+      # NOTIBLE_AT_REST: "true"
+      # NOTIBLE_AT_REST_KEY_FILE: /run/secrets/at_rest_key
+    volumes:
+      - notible-data:/data
+      - ${BACKUP_PATH:?set BACKUP_PATH in .env}:/backups
+    # Optional at-rest encryption, decided before the first start
+    # (docs/docker.md, "Secrets"): uncomment the two variables above, this
+    # line and the secrets block at the end.
+    # secrets: [at_rest_key]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+volumes:
+  notible-data:
+
+# secrets:
+#   at_rest_key:
+#     file: ./secrets/at-rest.key

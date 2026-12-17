@@ -41,6 +41,9 @@ export const defaults = {
   days: 30,
   revisions: 50,
   mdns: true,
+  // NO-381: set by the container image. The listeners may bind a wildcard
+  // address before onboarding, because the port publishing decides exposure.
+  container: false,
 };
 type Key = keyof typeof defaults;
 export type Settings = typeof defaults & {

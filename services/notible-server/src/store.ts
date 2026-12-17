@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { location, type FileRef } from "./files.ts";
 import { requireThat, type Settings, volumeKey } from "./config.ts";
+import { snapshotBeforeMigration } from "./upgrade.ts";
 
 export type Device = {
   vault: string;
@@ -116,6 +117,7 @@ export class Store {
         );
         const version = Number(this.one("PRAGMA user_version").user_version);
         if (version > migrations.length) throw Error("Newer schema");
+        snapshotBeforeMigration(this.db, c.data, version, migrations.length);
         migrations
           .slice(version)
           .forEach((sql, i) =>
