@@ -529,7 +529,22 @@ Core stores the token, origin, pin and vault in Windows Credential Manager.
 `blobs`, `changes` and `leases` routes. Bodies in both directions are base64.
 Use `*` for create-only and the returned ETag for replacement.
 `forget(id)` deletes the local credential. Revoke devices on the server
-to invalidate tokens. The user-facing server transport is still pending.
+to invalidate tokens.
+
+`probe(origin, access?)` reads `/v1/info` before anything secret is sent.
+It returns `trusted: true` when a public authority vouches for the
+certificate. Otherwise it returns the leaf's SHA-256 as `fingerprint`
+(`AB:CD:…`) for the user to compare with the server's, and the probe
+carried no token. Pass that fingerprint as `pin` to `pair`. `access` is a
+Cloudflare Access service token (`{id, secret}`), stored with the
+credential and sent as `CF-Access-Client-Id` and `CF-Access-Client-Secret`.
+`device(id, op, key?)` reads the device's own record (`me`), removes the
+device from the server (`leave`) or creates a pairing code (`invite`).
+With `key`, `invite` also returns the `notible://pair` link, with the key
+in its fragment, and its QR modules (`size`, row-major `cells` of 0 and 1).
+`discover()` lists servers announced over mDNS. Treat them as suggestions.
+Rejections start with a stable code: `certificate-changed`,
+`certificate-untrusted`, `unreachable` or `pair-failed`.
 
 `context.data.sync.sandboxFolder?` (`available`, `list`, `read`, `write`,
 `remove`) is for agent sandboxes only: a local folder that two sandboxes

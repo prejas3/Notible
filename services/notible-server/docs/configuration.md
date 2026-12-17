@@ -48,6 +48,7 @@ Use the environment name in lowercase for a secret filename. For example, `/run/
 | polls | NOTIBLE_POLLS | 4 | Concurrent waiting polls per device |
 | days | NOTIBLE_DAYS | 30 | Revision, soft delete and feed retention in days, 1–36500 |
 | revisions | NOTIBLE_REVISIONS | 50 | Prior revisions retained per name, 1–50 |
+| mdns | NOTIBLE_MDNS | true | Answer `_notible._tcp` mDNS questions so Notible lists the server on the same network. Only when the sync listener is on a LAN address or a wildcard, never behind a proxy. In Docker it needs `network_mode: host`. It reveals the server name, port and LAN addresses, never a fingerprint or a code. |
 
 See [backup and storage operations](backups.md) before changing any volume.
 

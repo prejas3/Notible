@@ -9,7 +9,9 @@ Health and info are available during setup. The remaining routes require onboard
 | GET | /health | Public. 200 with `{"ready":true}` if a SQLite write succeeds and the disk floor is met, otherwise 503 |
 | GET | /v1/info | Public. name, version, protocol with min and max, SHA-256 fingerprint or null, onboarded |
 | POST | /v1/pair | `{"code":"…"}`, optional name, one-time code, ten attempts per IP per ten minutes |
-| GET | /v1/devices/me | Device. `{"id":"A","vault":"demo"}` |
+| GET | /v1/devices/me | Device. `{"id":"A","vault":"demo","name":"Device 2"}` |
+| DELETE | /v1/devices/me | Device. Removes this device, as the app's Disconnect does. Every credential of the device stops working at once |
+| POST | /v1/devices/me/pair | Device. 201 with `{code,vault,expires}`: a one-time pairing code for this vault, for "Add a device". Five per minute per device |
 | POST | /v1/devices/me/rotate | Device. Returns a replacement token with five minutes of overlap |
 | GET | V/blobs | Paged metadata for live names |
 | GET | V/blobs/{name} | Download a current encrypted object |

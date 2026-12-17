@@ -1,0 +1,423 @@
+// Scenario (NO-383): two sandboxes sync through a real notible-server on
+// loopback with its own self-signed certificate, pinned at pairing.
+//
+//   NODE_PATH="$TEMP/notible-pw/node_modules" node scripts/cdp/scenarios/sync-server.cjs
+//
+// Covers: moving A from a folder to the server and back, B moving from Drive
+// (its default) by pasting A's "Add a device" link (key in the fragment),
+// both directions, a conflict, plugin_data, the change feed waking B, offline
+// with backoff and a server restart, a revoked device pairing again (its old
+// snapshot never overrides the new one), a changed certificate, Disconnect,
+// mDNS discovery over loopback, and that no token reaches the webview.
+// SYNC_THEME=night|paper (default paper) and SYNC_SHOTS=<dir> for screenshots
+// at SYNC_SIZE (default 1024x700). Needs a fresh `npm run sandbox:build` and
+// the server's dependencies (services/notible-server `npm ci`).
+const { execFileSync, spawn } = require("node:child_process");
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
+const { randomBytes } = require("node:crypto");
+const os = require("node:os");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { chromium } = require("playwright-core");
+
+const repo = path.resolve(__dirname, "../../..");
+const serverDir = path.join(repo, "services/notible-server");
+const pluginDir = path.join(repo, "plugins/notible-sync");
+const ROOT = process.env.NOTIBLE_SANDBOX_ROOT || path.join(os.tmpdir(), "notible-sandboxes");
+const RUN = `${process.pid.toString(36)}-${randomBytes(3).toString("hex")}`;
+const folderPath = path.join(ROOT, ".shared", `claude-server-${RUN}`);
+const exchange = path.join(folderPath, "Notible Sync");
+const SIZE = process.env.SYNC_SIZE || "1024x700";
+const SHOTS = process.env.SYNC_SHOTS;
+const THEME = process.env.SYNC_THEME || "paper";
+const owned = new Map();
+const failures = [];
+const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${message}${ok || !detail ? "" : `\n     ${detail}`}`); if (!ok) failures.push(message); };
+const sandboxCli = (...args) => execFileSync(process.execPath, [path.join(repo, "scripts/cdp/sandbox.cjs"), ...args], { encoding: "utf8" });
+const CREATE = { name: /^(Create a note, folder or project|Utwórz notatkę, folder lub projekt)$/ };
+const doc = (text) => JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// ------------------------------------------------------------------ server
+
+const temp = mkdtempSync(path.join(os.tmpdir(), "claude-notible-server-"));
+const data = path.join(temp, "data");
+const secret = path.join(temp, "admin-password");
+writeFileSync(secret, randomBytes(18).toString("base64url"));
+const ports = { sync: 0, admin: 0 };
+const env = () => ({
+  ...process.env,
+  NOTIBLE_DATA: data,
+  NOTIBLE_HOST: "127.0.0.1",
+  NOTIBLE_ADMIN_HOST: "127.0.0.1",
+  NOTIBLE_PORT: String(ports.sync),
+  NOTIBLE_ADMIN_PORT: String(ports.admin),
+  NOTIBLE_DOMAIN: "127.0.0.1",
+  NOTIBLE_BACKUP_DIR: path.join(temp, "backups"),
+  NOTIBLE_BACKUP_TIME: "off",
+  NOTIBLE_ADMIN_PASSWORD_FILE: secret,
+  NOTIBLE_NAME: "Scenario server",
+});
+let child = null;
+let fingerprint = null;
+
+async function freePort() {
+  const net = require("node:net");
+  return new Promise((resolve) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+}
+
+async function startServer() {
+  child = spawn(process.execPath, ["src/main.ts"], { cwd: serverDir, env: env(), stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`server did not start:\n${out}`)), 30000);
+    const read = (chunk) => {
+      out += chunk;
+      for (const line of out.split("\n")) {
+        try {
+          const event = JSON.parse(line);
+          if (event.event === "listening") {
+            clearTimeout(timer);
+            fingerprint = event.fingerprint;
+            resolve(event);
+          }
+        } catch { /* partial line */ }
+      }
+    };
+    child.stdout.on("data", read);
+    child.stderr.on("data", (chunk) => { out += chunk; });
+    child.once("exit", (code) => { clearTimeout(timer); reject(new Error(`server exited ${code}:\n${out}`)); });
+  });
+}
+
+async function stopServer() {
+  if (!child || child.exitCode !== null) return;
+  const done = new Promise((resolve) => child.once("exit", resolve));
+  child.kill("SIGTERM");
+  await Promise.race([done, sleep(15000)]);
+  if (child.exitCode === null) child.kill("SIGKILL");
+  child = null;
+}
+
+const cli = (...args) => JSON.parse(execFileSync(process.execPath, ["src/cli.ts", ...args], { cwd: serverDir, env: env(), encoding: "utf8" }));
+
+// ------------------------------------------------------------------ sandboxes
+
+async function open(name) {
+  if (existsSync(path.join(ROOT, name))) throw new Error(`sandbox ${name} already exists; not this run's, left alone`);
+  owned.set(name, null);
+  const info = JSON.parse(sandboxCli("start", name, "--size", SIZE));
+  owned.set(name, info.pid);
+  const browser = await chromium.connectOverCDP(info.cdp);
+  const page = browser.contexts()[0].pages()[0];
+  await page.getByRole("button", CREATE).first().waitFor({ timeout: 30000 });
+  return { name, browser, page };
+}
+
+async function install({ name, page }) {
+  sandboxCli("pick", name, pluginDir.split(path.sep).join("/"));
+  const manifest = readFileSync(path.join(pluginDir, "plugin.json"), "utf8");
+  await page.evaluate(async ([manifest, theme]) => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const picked = await invoke("pick_folder");
+    const parsed = JSON.parse(manifest);
+    await invoke("upsert_plugin_registry", { pluginId: parsed.id, version: parsed.version, source: "local-file", installPath: picked, manifest: JSON.stringify(parsed), verified: false });
+    await invoke("grant_plugin_trust", { pluginId: parsed.id, version: parsed.version });
+    await invoke("set_plugin_registry_state", { pluginId: parsed.id, version: parsed.version, pluginState: "active" });
+    localStorage.setItem("notible-core-theme", theme);
+  }, [manifest, THEME]);
+  await page.reload();
+  await page.getByRole("button", CREATE).first().waitFor({ timeout: 30000 });
+}
+
+const invoke = (page, command, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [command, args]);
+
+async function panel({ page }) {
+  if (await page.locator(".nsync").count()) return;
+  await page.getByRole("button", { name: "Settings", exact: true }).last().click();
+  await page.locator(".core-settings-nav button", { hasText: /^Sync$/ }).click();
+  await page.locator(".nsync").waitFor({ timeout: 15000 });
+}
+
+/** Turn automatic sync on or off through the panel's own switch. */
+async function setAuto(s, on) {
+  await panel(s);
+  await s.page.evaluate((on) => {
+    const input = document.querySelector("#nsync-auto-toggle");
+    if (input.checked !== on) { input.checked = on; input.dispatchEvent(new Event("change", { bubbles: true })); }
+  }, on);
+}
+
+const state = (page) => page.evaluate(() => document.querySelector(".nsync-status .status")?.dataset.state ?? "");
+
+/** "Synchronise now"; waits for that run to finish and returns its status. */
+async function syncNow(s) {
+  const { page } = s;
+  await panel(s);
+  const now = page.getByRole("button", { name: "Synchronise now" });
+  if (!await now.isVisible()) await page.getByText("Synchronise", { exact: true }).click({ timeout: 5000 });
+  await now.waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector(".nsync-status .status")?.dataset.state !== "busy", null, { timeout: 120000 });
+  await page.evaluate(() => {
+    window.__sawBusy = false;
+    const el = document.querySelector(".nsync-status .status");
+    window.__busyWatch?.disconnect();
+    window.__busyWatch = new MutationObserver(() => { if (el.dataset.state === "busy") window.__sawBusy = true; });
+    window.__busyWatch.observe(el, { attributes: true });
+  });
+  await now.click();
+  await page.waitForFunction(() => window.__sawBusy && ["ok", "error"].includes(document.querySelector(".nsync-status .status")?.dataset.state), null, { timeout: 120000 });
+  return { state: await state(page), text: await page.locator(".nsync-status .status").innerText() };
+}
+
+const serverRow = (page, label) => page.evaluate((label) => {
+  for (const row of document.querySelectorAll(".nsync-server-row")) {
+    if (row.querySelector(".nsync-server-row__label")?.textContent === label) return row.querySelector(".nsync-server-row__value")?.textContent ?? "";
+  }
+  return null;
+}, label);
+
+async function shoot(page, file) {
+  if (!SHOTS) return;
+  mkdirSync(SHOTS, { recursive: true });
+  await page.evaluate(() => document.querySelector(".nsync-server-step")?.scrollIntoView({ block: "start" }));
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(SHOTS, `${SIZE}-${THEME}-${file}.png`) });
+}
+
+async function setName({ page }, name) {
+  await page.evaluate((name) => {
+    const input = document.querySelector(".nsync-device-name");
+    input.value = name;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, name);
+}
+
+/** Fill "Own server" and check the server; returns the fingerprint shown. */
+async function checkServer(s, address, code) {
+  const { page } = s;
+  await panel(s);
+  if (!await page.locator("#nsync-server-address").count()) await page.getByRole("button", { name: "Use own server" }).click();
+  await page.locator("#nsync-server-address").fill(address);
+  await page.locator("#nsync-server-code").fill(code);
+  await page.getByRole("button", { name: "Check server" }).click();
+  await page.locator(".nsync-fingerprint code, .nsync-server > .nsync-error:not(:empty)").first().waitFor({ timeout: 20000 });
+  return page.locator(".nsync-fingerprint code").textContent().catch(() => null);
+}
+
+async function pairNow(s) {
+  await s.page.getByRole("button", { name: "Pair this device" }).click();
+  await s.page.waitForFunction(() => document.querySelector(".nsync-server-rows") || document.querySelector(".nsync-server .nsync-error")?.textContent, null, { timeout: 30000 });
+}
+
+async function until(label, test, timeout = 30000) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    try { if ((last = await test())) return last; } catch (error) { last = error.message; }
+    await sleep(500);
+  }
+  check(false, label, `last: ${JSON.stringify(last)}`);
+  return null;
+}
+
+const title = async (page, id) => (await invoke(page, "get_object", { id }))?.title;
+const content = async (page, id) => (await invoke(page, "get_object", { id }))?.content;
+
+(async () => {
+  let a;
+  let b;
+  let ownFolder = false;
+  let responder = null;
+  try {
+    ports.sync = await freePort();
+    ports.admin = await freePort();
+    await startServer();
+    const original = fingerprint;
+    const origin = `https://127.0.0.1:${ports.sync}`;
+    const vault = cli("user", "list")[0].vaults[0];
+    check(/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(original ?? ""), "server started with a self-signed certificate");
+
+    if (existsSync(folderPath)) throw new Error(`${folderPath} already exists; not this run's`);
+    mkdirSync(folderPath, { recursive: true });
+    ownFolder = true;
+    a = await open(`claude-srv-a-${RUN}`);
+    b = await open(`claude-srv-b-${RUN}`);
+    await install(a);
+    await install(b);
+    for (const s of [a, b]) await setAuto(s, false);
+    await setName(a, "Desk");
+    await setName(b, "Laptop");
+
+    // 1. A starts on a folder, with a key and some data.
+    sandboxCli("pick", a.name, folderPath);
+    await a.page.getByRole("button", { name: "Choose sync folder" }).click({ timeout: 10000 });
+    await a.page.getByRole("button", { name: "Create a new key" }).click();
+    const record = { pluginId: "example.probe", key: "shared:server" };
+    await invoke(a.page, "plugin_data_request", { ...record, op: "set", expectedVersion: 0, value: "from A" });
+    const n1 = await invoke(a.page, "create_object", { type: "note", title: "Made on A in a folder", content: doc("first"), props: "{}", parentId: null });
+    check((await syncNow(a)).state === "ok", "A synchronises through its folder first");
+    const folderSnapshot = readdirSync(exchange).find((f) => /^device-.+\.json$/.test(f));
+    const folderTime = statSync(path.join(exchange, folderSnapshot)).mtimeMs;
+
+    // 2. Folder -> own server. The fingerprint shown is the server's; Core asks once.
+    if (process.env.SYNC_DISCOVER !== "0") {
+      try {
+        const { advertise } = await import(pathToFileURL(path.join(serverDir, "src/mdns.ts")).href);
+        const errors = [];
+        responder = advertise({ name: "Scenario server", port: ports.sync, addresses: ["127.0.0.1"] }, (e) => errors.push(e), { interfaces: ["127.0.0.1"] });
+        await sleep(300);
+        await panel(a);
+        await a.page.getByRole("button", { name: "Use own server" }).click();
+        await a.page.getByRole("button", { name: "Find on this network" }).click();
+        const found = a.page.getByRole("button", { name: `Scenario server · 127.0.0.1:${ports.sync}` });
+        const seen = await found.waitFor({ timeout: 8000 }).then(() => true, () => false);
+        if (errors.length) console.log(`SKIP mDNS discovery: the loopback responder could not bind 5353 (${errors.join(", ")})`);
+        else check(seen, "Find on this network lists the server announced over mDNS");
+        if (seen) await found.click();
+      } catch (error) {
+        console.log(`SKIP mDNS discovery: ${error.message}`);
+      }
+    }
+    const firstCode = cli("device", "pair", vault).code;
+    const shown = await checkServer(a, origin, firstCode);
+    check(shown === original, "the panel shows the server's certificate fingerprint before pairing", `${shown} vs ${original}`);
+    await shoot(a.page, "1-check-server");
+    await pairNow(a);
+    check(sandboxCli("dialogs", a.name).includes("approve\tNotible Sync"), "Core asked once before pairing");
+    check(await a.page.locator(".nsync-server-rows").count() === 1, "A is paired with the server");
+    await until("A's first run on the server finishes", async () => (await state(a.page)) === "ok" || (await syncNow(a)).state === "ok", 60000);
+    check(existsSync(path.join(exchange, folderSnapshot)) && statSync(path.join(exchange, folderSnapshot)).mtimeMs === folderTime, "leaving the folder leaves its files as they were");
+    check(await title(a.page, n1.id) === "Made on A in a folder", "A keeps its notes through the move");
+    check(await until("A's device name comes from the server", async () => (await serverRow(a.page, "This device on the server")) === "Desk"), "the panel shows this device's name on the server");
+    const stored = await a.page.evaluate(() => JSON.stringify({ ...localStorage }));
+    check(!stored.includes("nts_d_"), "no device token in the webview's storage");
+    await shoot(a.page, "2-connected");
+
+    // 3. "Add a device" on A: link with the key after #, and a QR code.
+    await a.page.getByRole("button", { name: "Add a device" }).click();
+    const link = await a.page.locator(".nsync-invite code").textContent({ timeout: 15000 });
+    check(/^notible:\/\/pair\?u=.+&fp=sha256:[0-9A-F:]+&c=[A-Z0-9-]+#k=[0-9A-Z-]+$/.test(link), "Add a device makes a notible://pair link with the key in its fragment", link?.replace(/#k=.*/, "#k=…"));
+    check(await a.page.locator("canvas.nsync-qr").count() === 1, "and draws its QR code");
+    await shoot(a.page, "3-add-a-device");
+
+    // 4. B moves from Drive (its default) with local data; a cancelled confirm pairs nothing.
+    const n2 = await invoke(b.page, "create_object", { type: "note", title: "Made on B before the server", content: doc("b local"), props: "{}", parentId: null });
+    sandboxCli("dialogs", b.name, "cancel");
+    await checkServer(b, "", link);
+    check(await b.page.getByText("Its own certificate matches the pairing link:").isVisible(), "B checks the fingerprint against the link");
+    await shoot(b.page, "4-pair-from-link");
+    await b.page.getByRole("button", { name: "Pair this device" }).click();
+    await b.page.locator(".nsync-server .nsync-error", { hasText: /Cancelled/ }).waitFor({ timeout: 15000 });
+    check(await b.page.locator(".nsync-server-rows").count() === 0, "a cancelled confirmation pairs nothing");
+    sandboxCli("dialogs", b.name, "approve");
+    await pairNow(b);
+    check(await b.page.locator(".nsync-server-rows").count() === 1, "B pairs with the link (code used once)");
+    check(await b.page.locator(".nsync-key code").first().textContent() !== "", "B took the workspace key from the link");
+    await until("B's first run", async () => (await state(b.page)) === "ok" || (await syncNow(b)).state === "ok", 60000);
+    check(await until("A's note reaches B", async () => (await title(b.page, n1.id)) === "Made on A in a folder"), "A → B through the server");
+    check((await invoke(b.page, "plugin_data_request", { ...record, op: "get" }))?.value === "from A", "plugin_data arrived on B");
+    await syncNow(a);
+    check(await title(a.page, n2.id) === "Made on B before the server", "B's Drive-era note reaches A (B → A)");
+
+    // 5. Both edit one note: B keeps both versions and says so.
+    await invoke(a.page, "update_object", { id: n1.id, content: doc("A's edit") });
+    await invoke(b.page, "update_object", { id: n1.id, content: doc("B's edit") });
+    await syncNow(a);
+    await syncNow(b);
+    const notice = b.page.locator(".core-plugin-notice", { hasText: /./ }).first();
+    check(await notice.waitFor({ timeout: 10000 }).then(() => true, () => false), "B shows a merge notice for the conflict");
+    const all = JSON.stringify(await invoke(b.page, "list_objects", {}).catch(() => []));
+    check(/A's edit/.test(await content(b.page, n1.id)) || /A's edit/.test(all), "A's conflicting edit is kept on B");
+
+    // 6. The change feed wakes B without a click.
+    await setAuto(b, true);
+    await sleep(2000);
+    await invoke(a.page, "update_object", { id: n1.id, title: "Feed edit" });
+    await syncNow(a);
+    check(await until("B pulls by itself", async () => (await title(b.page, n1.id)) === "Feed edit", 30000), "the change feed brings A's edit to B within seconds");
+    await setAuto(b, false);
+
+    // 7. Offline: work goes on, waits, and goes out by itself after the server is back.
+    await setAuto(a, true);
+    await stopServer();
+    await invoke(a.page, "update_object", { id: n2.id, title: "Edited offline" });
+    // What the app's own save sends; a raw invoke does not.
+    await a.page.evaluate(() => window.dispatchEvent(new Event("notible:workspace-changed")));
+    const offline = await syncNow(a);
+    check(offline.state === "error" && /reach the server/.test(offline.text), "offline sync says the server is unreachable", offline.text);
+    check(/^Changes since/.test(await serverRow(a.page, "Waiting to send") ?? ""), "the panel shows changes waiting to be sent");
+    check((await serverRow(a.page, "Connection")) === "Not reachable, retrying", "and the server as not reachable");
+    await shoot(a.page, "5-offline");
+    await sleep(6000);
+    await startServer();
+    check(fingerprint === original, "a restart keeps the certificate");
+    check(await until("A sends what waited after the restart", async () => (await serverRow(a.page, "Waiting to send")) === "Nothing", 90000), "after the restart A sends its offline edit by itself (backoff)");
+    await setAuto(a, false);
+    await syncNow(b);
+    check(await title(b.page, n2.id) === "Edited offline", "the offline edit reaches B");
+
+    // 8. A revoked device: a clear message, then pairing again starts a fresh feed.
+    const bDevice = cli("device", "list").find((d) => d.name === "Laptop" && d.revoked == null);
+    cli("device", "revoke", bDevice.id);
+    const revoked = await syncNow(b);
+    check(revoked.state === "error" && /removed from the server/.test(revoked.text), "B says it was removed from the server", revoked.text);
+    await shoot(b.page, "6-revoked");
+    await b.page.getByRole("button", { name: "Pair again" }).click();
+    await checkServer(b, origin, cli("device", "pair", vault).code);
+    await pairNow(b);
+    await until("B's run after pairing again", async () => (await state(b.page)) === "ok" || (await syncNow(b)).state === "ok", 60000);
+    await invoke(b.page, "update_object", { id: n1.id, content: doc("B after re-pair") });
+    check((await syncNow(b)).state === "ok", "B syncs after pairing again");
+    await syncNow(a);
+    check(/B after re-pair/.test(await content(a.page, n1.id)), "A takes B's newest file, not the one left by its old pairing");
+    await syncNow(a);
+    check(/B after re-pair/.test(await content(a.page, n1.id)), "and keeps it on the next run");
+
+    // 9. A changed certificate stops sync with a clear message; the right one resumes it.
+    await stopServer();
+    const certFile = path.join(data, "tls", "self-signed.json");
+    renameSync(certFile, `${certFile}.kept`);
+    await startServer();
+    check(fingerprint !== original, "the server now has a different certificate");
+    const changed = await syncNow(a);
+    check(changed.state === "error" && /certificate has changed/.test(changed.text), "A refuses the changed certificate and says why", changed.text);
+    check((await serverRow(a.page, "Connection")) === "Certificate changed", "the panel marks the certificate as changed");
+    await shoot(a.page, "7-certificate-changed");
+    await stopServer();
+    rmSync(certFile);
+    renameSync(`${certFile}.kept`, certFile);
+    await startServer();
+    await a.page.getByRole("button", { name: "Check connection" }).click();
+    await a.page.getByRole("button", { name: "Add a device" }).waitFor({ timeout: 15000 });
+    check((await serverRow(a.page, "Connection")) === "Reachable", "Check connection accepts the original certificate again");
+    check((await syncNow(a)).state === "ok", "and sync resumes");
+
+    // 10. Disconnect: the device leaves the server; back to a folder without loss.
+    await panel(a);
+    await a.page.getByRole("button", { name: "Disconnect" }).click();
+    await a.page.getByRole("button", { name: "Use own server" }).waitFor({ timeout: 15000 });
+    const aDevice = cli("device", "list").find((d) => d.name === "Desk");
+    check(aDevice?.revoked != null, "Disconnect removed A from the server");
+    sandboxCli("pick", a.name, folderPath);
+    await a.page.getByRole("button", { name: "Choose sync folder" }).click({ timeout: 10000 });
+    check((await syncNow(a)).state === "ok", "A synchronises through the folder again");
+    check(statSync(path.join(exchange, folderSnapshot)).mtimeMs > folderTime, "the folder has A's current snapshot");
+    for (const id of [n1.id, n2.id]) check(Boolean(await title(a.page, id)), `A still has ${id.slice(0, 8)} after moving back`);
+  } catch (error) {
+    check(false, "scenario ran to the end", error.stack);
+  } finally {
+    responder?.stop();
+    for (const s of [a, b]) await s?.browser.close().catch(() => {});
+    for (const [name, started] of owned) {
+      let pid = started;
+      try { pid ??= JSON.parse(readFileSync(path.join(ROOT, name, "state.json"), "utf8")).pid; } catch { /* never launched */ }
+      try { sandboxCli("stop", name, ...(pid ? ["--pid", String(pid)] : [])); } catch { /* not started */ }
+    }
+    await stopServer().catch(() => {});
+    if (ownFolder) rmSync(folderPath, { recursive: true, force: true });
+    rmSync(temp, { recursive: true, force: true });
+  }
+  console.log(failures.length ? `\n${failures.length} failure(s)` : "\nAll checks passed.");
+  process.exit(failures.length ? 1 : 0);
+})();

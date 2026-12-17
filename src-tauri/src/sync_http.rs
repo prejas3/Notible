@@ -9,6 +9,7 @@ use rustls::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::sync::{Arc, Mutex};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use uuid::Uuid;
 
@@ -65,32 +66,140 @@ impl ServerCertVerifier for Leaf {
     }
 }
 
-fn client(pin: Option<&str>) -> Result<reqwest::Client, String> {
+/// Probe only: accepts any certificate and remembers its SHA-256, so the user
+/// can compare it with the server's. Nothing secret is sent over it.
+#[derive(Debug)]
+struct Capture(Arc<Mutex<Option<String>>>);
+
+impl ServerCertVerifier for Capture {
+    fn verify_server_cert(
+        &self,
+        leaf: &CertificateDer<'_>,
+        _: &[CertificateDer<'_>],
+        _: &ServerName<'_>,
+        _: &[u8],
+        _: UnixTime,
+    ) -> Result<ServerCertVerified, Error> {
+        *self.0.lock().unwrap() = Some(format!("{:x}", Sha256::digest(leaf.as_ref())));
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        msg: &[u8],
+        cert: &CertificateDer<'_>,
+        sig: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        Leaf(String::new()).verify_tls12_signature(msg, cert, sig)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        msg: &[u8],
+        cert: &CertificateDer<'_>,
+        sig: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        Leaf(String::new()).verify_tls13_signature(msg, cert, sig)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        Leaf(String::new()).supported_verify_schemes()
+    }
+}
+
+/// A Cloudflare Access service token, sent on every request when the server
+/// sits behind Access. Kept with the device credential.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct Access {
+    id: String,
+    secret: String,
+}
+
+fn header(value: &str) -> Result<reqwest::header::HeaderValue, String> {
+    if value.is_empty() || value.len() > 512 || !value.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("Invalid Cloudflare Access token".into());
+    }
+    let mut value =
+        reqwest::header::HeaderValue::from_str(value).map_err(|_| "Invalid Cloudflare Access token")?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+fn builder(access: Option<&Access>) -> Result<reqwest::ClientBuilder, String> {
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(
         "x-notible-protocol",
         reqwest::header::HeaderValue::from_static("1"),
     );
-    let mut builder = reqwest::Client::builder()
+    if let Some(access) = access {
+        headers.insert("cf-access-client-id", header(&access.id)?);
+        headers.insert("cf-access-client-secret", header(&access.secret)?);
+    }
+    Ok(reqwest::Client::builder()
         .user_agent(concat!("Notible/", env!("CARGO_PKG_VERSION")))
         .default_headers(headers)
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(90));
-    if let Some(pin) = pin {
-        let hex = pin.replace(':', "").to_ascii_lowercase();
-        if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("Expected SHA-256 certificate fingerprint".into());
-        }
-        let config = rustls::ClientConfig::builder_with_provider(default_provider().into())
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(90)))
+}
+
+fn tls(verifier: Arc<dyn ServerCertVerifier>) -> Result<rustls::ClientConfig, String> {
+    Ok(
+        rustls::ClientConfig::builder_with_provider(default_provider().into())
             .with_safe_default_protocol_versions()
             .map_err(|e| e.to_string())?
             .dangerous()
-            .with_custom_certificate_verifier(std::sync::Arc::new(Leaf(hex)))
-            .with_no_client_auth();
-        builder = builder.use_preconfigured_tls(config);
+            .with_custom_certificate_verifier(verifier)
+            .with_no_client_auth(),
+    )
+}
+
+fn pin_hex(pin: &str) -> Result<String, String> {
+    let hex = pin
+        .trim_start_matches("sha256:")
+        .replace(':', "")
+        .to_ascii_lowercase();
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Expected SHA-256 certificate fingerprint".into());
+    }
+    Ok(hex)
+}
+
+/// `AB:CD:…`, the way the server's log and admin page print it.
+fn display(hex: &str) -> String {
+    hex.as_bytes()
+        .chunks(2)
+        .map(|pair| String::from_utf8_lossy(pair).to_ascii_uppercase())
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+fn client(pin: Option<&str>, access: Option<&Access>) -> Result<reqwest::Client, String> {
+    let mut builder = builder(access)?;
+    if let Some(pin) = pin {
+        builder = builder.use_preconfigured_tls(tls(Arc::new(Leaf(pin_hex(pin)?)))?);
     }
     builder.build().map_err(|e| e.to_string())
+}
+
+/// A stable code first, for the app to translate: `certificate-changed`,
+/// `certificate-untrusted` or `unreachable`, then the detail.
+fn failure(error: &reqwest::Error) -> String {
+    let mut chain = Vec::new();
+    let mut source: Option<&dyn std::error::Error> = Some(error);
+    while let Some(e) = source {
+        chain.push(e.to_string());
+        source = e.source();
+    }
+    let text = chain.join(": ");
+    if text.contains("Server certificate changed") {
+        "certificate-changed".into()
+    } else if text.contains("certificate") || text.contains("UnknownIssuer") {
+        format!("certificate-untrusted: {text}")
+    } else {
+        format!("unreachable: {text}")
+    }
 }
 
 fn origin_url(input: &str) -> Result<String, String> {
@@ -114,6 +223,64 @@ struct Credential {
     pin: Option<String>,
     vault: String,
     token: String,
+    #[serde(default)]
+    access: Option<Access>,
+}
+
+fn stored(id: &str) -> Result<Credential, String> {
+    serde_json::from_str(&entry(id)?.get_password().map_err(|e| e.to_string())?)
+        .map_err(|_| "Invalid sync credential".into())
+}
+
+fn server_info(bytes: &[u8]) -> Value {
+    let raw: Value = serde_json::from_slice(bytes).unwrap_or(Value::Null);
+    let text = |key: &str| {
+        raw[key]
+            .as_str()
+            .map(|s| s.chars().filter(|c| !c.is_control()).take(80).collect::<String>())
+    };
+    if text("version").is_none() {
+        return Value::Null;
+    }
+    json!({
+        "name": text("name"),
+        "version": text("version"),
+        "protocol": {"min": raw["protocol"]["min"].as_u64(), "max": raw["protocol"]["max"].as_u64()},
+        "onboarded": raw["onboarded"].as_bool(),
+    })
+}
+
+/// NO-383: what is at this address, before anything secret is sent. A
+/// certificate a trusted authority vouches for needs no pin. Otherwise the
+/// certificate's SHA-256 comes back for the user to compare with the
+/// server's, and the probe that saw it carried no token and no Access secret.
+#[tauri::command]
+pub async fn sync_probe(origin: String, access: Option<Access>) -> Result<Value, String> {
+    let origin = origin_url(&origin)?;
+    let info = format!("{origin}/v1/info");
+    match client(None, access.as_ref())?.get(&info).send().await {
+        Ok(response) => {
+            let status = response.status().as_u16();
+            let info = server_info(&bounded(response, 16384).await?);
+            return Ok(json!({"origin":origin,"trusted":true,"fingerprint":null,"status":status,"info":info}));
+        }
+        Err(error) => {
+            let reason = failure(&error);
+            if !reason.starts_with("certificate") {
+                return Err(reason);
+            }
+        }
+    }
+    let seen = Arc::new(Mutex::new(None));
+    let http = builder(None)?
+        .use_preconfigured_tls(tls(Arc::new(Capture(seen.clone())))?)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let response = http.get(&info).send().await.map_err(|e| failure(&e))?;
+    let status = response.status().as_u16();
+    let info = server_info(&bounded(response, 16384).await?);
+    let hex = seen.lock().unwrap().take().ok_or("certificate-untrusted")?;
+    Ok(json!({"origin":origin,"trusted":false,"fingerprint":display(&hex),"status":status,"info":info}))
 }
 
 fn entry(id: &str) -> Result<keyring::Entry, String> {
@@ -143,15 +310,19 @@ pub async fn sync_pair(
     pin: Option<String>,
     code: String,
     name: String,
+    access: Option<Access>,
 ) -> Result<Value, String> {
     let origin = origin_url(&origin)?;
-    let http = client(pin.as_deref())?;
+    let pin = pin.map(|p| pin_hex(&p)).transpose()?;
+    let http = client(pin.as_deref(), access.as_ref())?;
     let approved = crate::sandbox::dialog_answer("Notible Sync").unwrap_or_else(|| {
+        let trust = match pin.as_deref() {
+            Some(hex) => format!("Certificate SHA-256 (compare it with the server's):\n{}", display(hex)),
+            None => "Certificate checked by a trusted authority.".into(),
+        };
         app.dialog()
-            .message(format!(
-                "Notible Sync\n{origin}\n{}",
-                pin.as_deref().unwrap_or("HTTPS")
-            ))
+            .message(format!("Pair this device with the Notible server at\n{origin}?\n\n{trust}"))
+            .title("Notible Sync")
             .buttons(MessageDialogButtons::OkCancel)
             .blocking_show()
     });
@@ -163,9 +334,13 @@ pub async fn sync_pair(
         .json(&json!({"code":code,"name":name}))
         .send()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| failure(&e))?;
     if !response.status().is_success() {
-        return Err(format!("Pairing failed ({})", response.status()));
+        let status = response.status().as_u16();
+        let body: Value = serde_json::from_slice(&bounded(response, 16384).await.unwrap_or_default())
+            .unwrap_or(Value::Null);
+        let reason: String = body["error"].as_str().unwrap_or("").chars().take(200).collect();
+        return Err(format!("pair-failed: {status} {reason}"));
     }
     #[derive(serde::Deserialize)]
     struct Pair {
@@ -189,6 +364,7 @@ pub async fn sync_pair(
         pin,
         vault,
         token,
+        access,
     };
     entry(&id)?
         .set_password(&serde_json::to_string(&secret).map_err(|e| e.to_string())?)
@@ -231,10 +407,8 @@ pub async fn sync_request(
     if !route(&method, &path) {
         return Err("Invalid sync route".into());
     }
-    let secret: Credential =
-        serde_json::from_str(&entry(&id)?.get_password().map_err(|e| e.to_string())?)
-            .map_err(|_| "Invalid sync credential")?;
-    let mut req = client(secret.pin.as_deref())?
+    let secret = stored(&id)?;
+    let mut req = client(secret.pin.as_deref(), secret.access.as_ref())?
         .request(
             method.parse().map_err(|_| "Invalid method")?,
             format!("{}/v1/vaults/{}/{}", secret.origin, secret.vault, path),
@@ -253,7 +427,7 @@ pub async fn sync_request(
             req.header("If-Match", rev)
         };
     }
-    let response = req.send().await.map_err(|e| e.to_string())?;
+    let response = req.send().await.map_err(|e| failure(&e))?;
     let status = response.status().as_u16();
     let tag = response
         .headers()
@@ -263,6 +437,73 @@ pub async fn sync_request(
     Ok(
         json!({"status":status,"revision":tag,"data":STANDARD.encode(bounded(response,64*1024*1024).await?)}),
     )
+}
+
+fn pairing_key(key: &str) -> bool {
+    (16..=200).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// `notible://pair?u=…&fp=…&c=…#k=…` (design §4.3). The workspace key rides
+/// in the fragment, device to device: it is never sent to the server.
+fn pair_link(origin: &str, pin: Option<&str>, code: &str, key: Option<&str>) -> String {
+    let enc = |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
+    let mut link = format!("notible://pair?u={}", enc(origin));
+    if let Some(pin) = pin {
+        link += &format!("&fp=sha256:{}", display(pin));
+    }
+    link += &format!("&c={}", enc(code));
+    if let Some(key) = key {
+        link += &format!("#k={key}");
+    }
+    link
+}
+
+fn qr(text: &str) -> Result<Value, String> {
+    let code = qrcode::QrCode::with_error_correction_level(text.as_bytes(), qrcode::EcLevel::M)
+        .map_err(|e| e.to_string())?;
+    let cells: String = code
+        .to_colors()
+        .iter()
+        .map(|c| if *c == qrcode::Color::Dark { '1' } else { '0' })
+        .collect();
+    Ok(json!({"size": code.width(), "cells": cells}))
+}
+
+/// The device's own record (`me`), leaving the server on Disconnect
+/// (`leave`), and a pairing code for another device (`invite`). With `key`,
+/// `invite` also returns the pairing link and its QR modules.
+#[tauri::command]
+pub async fn sync_device(id: String, op: String, key: Option<String>) -> Result<Value, String> {
+    let secret = stored(&id)?;
+    let (method, path) = match op.as_str() {
+        "me" => (reqwest::Method::GET, "me"),
+        "leave" => (reqwest::Method::DELETE, "me"),
+        "invite" => (reqwest::Method::POST, "me/pair"),
+        _ => return Err("Invalid device operation".into()),
+    };
+    if key.as_deref().is_some_and(|k| op != "invite" || !pairing_key(k)) {
+        return Err("Invalid pairing key".into());
+    }
+    let mut req = client(secret.pin.as_deref(), secret.access.as_ref())?
+        .request(method.clone(), format!("{}/v1/devices/{path}", secret.origin))
+        .bearer_auth(&secret.token);
+    if method == reqwest::Method::POST {
+        req = req.header("Content-Length", "0");
+    }
+    let response = req.send().await.map_err(|e| failure(&e))?;
+    let status = response.status().as_u16();
+    let data: Value = serde_json::from_slice(&bounded(response, 16384).await?).unwrap_or(Value::Null);
+    let mut result = json!({"status": status, "data": data});
+    if op == "invite" && status == 201 {
+        let code = data["code"].as_str().unwrap_or("");
+        if code.is_empty() || code.len() > 32 || !code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return Err("Invalid pairing code".into());
+        }
+        let link = pair_link(&secret.origin, secret.pin.as_deref(), code, key.as_deref());
+        result["qr"] = qr(&link)?;
+        result["link"] = json!(link);
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -304,9 +545,45 @@ mod tests {
         let name = ServerName::try_from("nas.test").unwrap();
         let verify = |hash| Leaf(hash).verify_server_cert(&der, &[], &name, &[], UnixTime::now());
         let hash = format!("{:x}", Sha256::digest(b"leaf"));
-        assert!(client(Some(&hash)).is_ok());
-        assert!(client(Some("bad")).is_err());
+        assert!(client(Some(&hash), None).is_ok());
+        assert!(client(Some("bad"), None).is_err());
+        assert_eq!(pin_hex(&format!("sha256:{}", display(&hash))).unwrap(), hash);
         assert!(verify(hash).is_ok());
         assert!(verify("0".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn pairing_link_keeps_the_key_out_of_the_query() {
+        let pin = "ab".repeat(32);
+        let link = pair_link("https://nas.local:7443", Some(&pin), "K7QX-2M9D", Some("4N8P-Q2ZT-AAAA-BBBB"));
+        assert_eq!(
+            link,
+            format!("notible://pair?u=https%3A%2F%2Fnas.local%3A7443&fp=sha256:{}&c=K7QX-2M9D#k=4N8P-Q2ZT-AAAA-BBBB", display(&pin))
+        );
+        let (query, fragment) = link.split_once('#').unwrap();
+        assert!(!query.contains("4N8P") && fragment == "k=4N8P-Q2ZT-AAAA-BBBB");
+        assert!(pair_link("https://x", None, "C", None).ends_with("&c=C"));
+        assert!(!pairing_key("short") && !pairing_key("a b c d e f g h i j") && pairing_key("ABCD-EFGH-JKMN-PQRS"));
+        let modules = qr(&link).unwrap();
+        let size = modules["size"].as_u64().unwrap() as usize;
+        assert_eq!(modules["cells"].as_str().unwrap().len(), size * size);
+    }
+
+    #[test]
+    fn access_tokens_are_header_safe() {
+        let ok = Access { id: "abc.access".into(), secret: "s3cr3t".into() };
+        assert!(client(None, Some(&ok)).is_ok());
+        for bad in ["", "two words", "line\nbreak"] {
+            let access = Access { id: "id".into(), secret: bad.into() };
+            assert!(client(None, Some(&access)).is_err());
+        }
+        assert_eq!(display("abcd"), "AB:CD");
+    }
+
+    #[test]
+    fn info_is_reduced_to_known_fields() {
+        let info = server_info(br#"{"name":"Home\u0007","version":"0.1.0","protocol":{"min":1,"max":1},"onboarded":true,"extra":"x"}"#);
+        assert_eq!(info, json!({"name":"Home","version":"0.1.0","protocol":{"min":1,"max":1},"onboarded":true}));
+        assert_eq!(server_info(b"<html>"), Value::Null);
     }
 }

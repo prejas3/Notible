@@ -1153,6 +1153,9 @@ function scopedDataApi(dataApi: DataApi, manifest: PluginManifest, onTypeUpsert?
       },
       server: permissions.has("network") && dataApi.sync?.server ? {
         pair: guard("data.sync", dataApi.sync.server.pair),
+        probe: guard("data.sync", dataApi.sync.server.probe),
+        device: guard("data.sync", dataApi.sync.server.device),
+        discover: guard("data.sync", dataApi.sync.server.discover),
         request: guard("data.sync", dataApi.sync.server.request),
         forget: guard("data.sync", dataApi.sync.server.forget),
       } : undefined,

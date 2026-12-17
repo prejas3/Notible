@@ -40,6 +40,7 @@ export const defaults = {
   polls: 4,
   days: 30,
   revisions: 50,
+  mdns: true,
 };
 type Key = keyof typeof defaults;
 export type Settings = typeof defaults & {

@@ -16,5 +16,5 @@
   "locales": {
     "pl": "locales/pl.json"
   },
-  "guide": "Open **Settings → Plugins → Notible Sync** and sign in with Google.\n\nOn your first computer, start syncing. On the next one, sign in with the same Google account and pair it with the first: the key stays on your computers, never on Drive.\n\nSync runs in the background; **Secure Sync: sync now** in Hotkeys runs it at once. Nothing is merged or deleted behind your back: a change made on two computers at once keeps both copies."
+  "guide": "Open **Settings → Plugins → Notible Sync** and sign in with Google, choose a sync folder, or use your own Notible server.\n\nOn your first computer, start syncing. On the next one, sign in with the same Google account and pair it with the first: the key stays on your computers, never on Drive.\n\nSync runs in the background; **Secure Sync: sync now** in Hotkeys runs it at once. Nothing is merged or deleted behind your back: a change made on two computers at once keeps both copies."
 }

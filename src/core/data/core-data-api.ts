@@ -396,7 +396,10 @@ export const coreDataApi: DataApi & { media: DataApi["media"] & { readOwned: (pl
       forget: (id) => invoke("sync_folder", { id, op: "forget" }),
     },
     server: {
-      pair: (origin, pin, code, name) => invoke("sync_pair", { origin, pin, code, name }),
+      pair: (origin, pin, code, name, access) => invoke("sync_pair", { origin, pin, code, name, access: access ?? null }),
+      probe: (origin, access) => invoke("sync_probe", { origin, access: access ?? null }),
+      device: (id, op, key) => invoke("sync_device", { id, op, key: key ?? null }),
+      discover: () => invoke("sync_discover"),
       request: (id, method, path, data, revision) => invoke("sync_request", { id, method, path, data, revision }),
       forget: (id) => invoke("sync_unpair", { id }),
     },

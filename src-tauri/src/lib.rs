@@ -12,6 +12,7 @@ mod cloud_oauth;
 mod sandbox;
 mod sync_target;
 mod sync_http;
+mod sync_discover;
 #[cfg(all(windows, debug_assertions))]
 mod dev_monitor;
 mod mcp_cleanup;
@@ -3718,6 +3719,9 @@ pub fn run() {
             sync_media_read,
             sync_media_write,
             sync_http::sync_pair,
+            sync_http::sync_probe,
+            sync_http::sync_device,
+            sync_discover::sync_discover,
             sync_http::sync_request,
             sync_http::sync_unpair,
             sync_target::sync_pick,

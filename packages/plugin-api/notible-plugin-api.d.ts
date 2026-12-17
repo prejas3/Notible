@@ -953,6 +953,9 @@ export interface MediaApi {
  * product decision, not something replication should do behind the user's
  * back.
  */
+/** A Cloudflare Access service token for a server behind Access. */
+export interface SyncServerAccess { id: string; secret: string }
+
 export interface SyncApi {
   export(): Promise<SyncSnapshot>;
   apply(request: SyncApplyRequest): Promise<SyncApplyResult>;
@@ -971,7 +974,13 @@ export interface SyncApi {
   };
   /** HTTPS origins and optional SHA-256 leaf pins are bound at pairing. */
   server?: {
-    pair(origin: string, pin: string | null, code: string, name: string): Promise<{ id: string; vault: string; device: string }>;
+    pair(origin: string, pin: string | null, code: string, name: string, access?: SyncServerAccess | null): Promise<{ id: string; vault: string; device: string }>;
+    /** What answers at an origin, before anything secret is sent. `fingerprint` is set when no trusted authority vouches for the certificate. */
+    probe(origin: string, access?: SyncServerAccess | null): Promise<{ origin: string; trusted: boolean; fingerprint: string | null; status: number; info: { name: string | null; version: string; protocol: { min: number | null; max: number | null }; onboarded: boolean | null } | null }>;
+    /** `me`: this device's record. `leave`: remove this device from the server. `invite`: a pairing code; with `key`, also the `notible://pair` link and its QR modules. */
+    device(id: string, op: "me" | "leave" | "invite", key?: string): Promise<{ status: number; data: unknown; link?: string; qr?: { size: number; cells: string } }>;
+    /** Notible servers announced over mDNS on this network. Suggestions only. */
+    discover(): Promise<{ name: string; origin: string }[]>;
     request(id: string, method: "GET" | "PUT" | "DELETE" | "POST", path: string, data?: string, revision?: string): Promise<{ status: number; data: string; revision: string | null }>;
     forget(id: string): Promise<void>;
   };

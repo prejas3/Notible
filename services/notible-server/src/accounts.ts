@@ -591,6 +591,18 @@ export class Accounts {
       return result;
     });
   }
+  describe(device: Device) {
+    const row = this.db.one("SELECT name FROM devices WHERE id=?", device.id);
+    return { name: row?.name as string | undefined };
+  }
+  /** Disconnect in the app: a device removes itself. */
+  leave(device: Device) {
+    this.revoke(device.id, device.id);
+  }
+  /** "Add a device" on a paired device: a code for its own vault. */
+  invite(device: Device) {
+    return this.issuePair(device.id, device.vault);
+  }
   devices(user?: string) {
     return this.db.all(
       "SELECT id,user,vault,name,seen,paired,ip,revoked FROM devices WHERE (? IS NULL OR user=?)",

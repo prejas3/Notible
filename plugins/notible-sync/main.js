@@ -2241,13 +2241,213 @@ export class SharedFolder {
   async delete(id) { await this.folder.remove(id); }
 }
 
-export const serverTarget = {
-  kind: "notible-server",
-  capabilities: { conditionalWrite: true, changeFeed: true, leases: true },
-  connect() { throw new Error("Server sync is not available yet."); },
-};
+// ------------------------------------------------------------ own server (NO-383)
+
+// A server rejection or a Core error, turned into what the user can act on.
+// `code` is stable: revoked, certificate-changed, certificate-untrusted,
+// unreachable, version, http.
+export class ServerProblem extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export function serverProblem(error) {
+  if (error instanceof ServerProblem) return error;
+  const text = String(error?.message ?? error);
+  if (text.startsWith("certificate-changed")) {
+    return new ServerProblem("certificate-changed", t("The server's certificate has changed, so sync is paused. If you renewed it on purpose, disconnect and pair again. Otherwise someone may be intercepting the connection."));
+  }
+  if (text.startsWith("certificate-untrusted")) {
+    return new ServerProblem("certificate-untrusted", t("The server's certificate is not trusted. Pair again to check its fingerprint."));
+  }
+  if (text.startsWith("unreachable")) {
+    return new ServerProblem("unreachable", t("Can't reach the server. Your changes are kept here and sync when it is back."));
+  }
+  if (text.startsWith("pair-failed: 401") || text.startsWith("pair-failed: 404")) {
+    return new ServerProblem("http", t("The server did not accept this pairing code. Codes work once and for 10 minutes: make a new one."));
+  }
+  if (text.startsWith("pair-failed: 429")) {
+    return new ServerProblem("http", t("Too many attempts. Wait a few minutes and try again."));
+  }
+  return new ServerProblem("http", text);
+}
+
+/** `notible://pair?u=…&fp=…&c=…#k=…` (design §4.3), or null. */
+export function parsePairLink(text) {
+  const value = String(text ?? "").trim();
+  if (!/^notible:\/\/pair\?/i.test(value)) return null;
+  const [head, fragment = ""] = value.split("#");
+  const query = new URLSearchParams(head.slice(head.indexOf("?") + 1));
+  const origin = query.get("u") ?? "";
+  if (!/^https:\/\//i.test(origin)) return null;
+  const fingerprint = (query.get("fp") ?? "").replace(/^sha256:/i, "").toUpperCase() || null;
+  return {
+    origin,
+    fingerprint: fingerprint && /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(fingerprint) ? fingerprint : null,
+    badFingerprint: Boolean(fingerprint) && !/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(fingerprint),
+    code: query.get("c") ?? "",
+    key: new URLSearchParams(fragment).get("k") ?? "",
+  };
+}
+
+/** "nas.local:7443" -> "https://nas.local:7443". Plain HTTP is refused by Core. */
+export function serverOrigin(text) {
+  let value = String(text ?? "").trim();
+  if (!value) return "";
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) value = "https://" + value;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.origin : "";
+  } catch {
+    return "";
+  }
+}
+
+const SNAPSHOT_NAME = /^device-[A-Za-z0-9_-]{1,128}\.json$/;
+// Core's route filter takes names as they are ("media/<uuid>.png"); the
+// server's names are already this safe, so they are never percent-encoded.
+
+// The engine's view of a Notible server: the same calls as Google and
+// SharedFolder, on the server's blob API through Core (which holds the
+// token). Snapshots are `device-<server device id>.json`, media
+// `media/<uuid>.<ext>`; every write is conditional on the listed revision.
+export class ServerRemote {
+  kind = "notible-server";
+  capabilities = { conditionalWrite: true, changeFeed: true, leases: true };
+  constructor(api, target) {
+    this.api = api;
+    this.target = target;
+    this.revisions = new Map();
+    this.problem = null;
+    this.reachable = null;
+    this.contact = 0;
+  }
+  signedIn() { return !["revoked", "certificate-changed"].includes(this.problem?.code); }
+  async signIn() {}
+  async signOut() {}
+  async folderId() { return ""; }
+  async mediaFolderId() { return "media/"; }
+  ownName() { return `device-${this.target.device}.json`; }
+
+  async call(method, path, data, revision) {
+    let response;
+    try {
+      response = await this.api.request(this.target.id, method, path, data, revision);
+    } catch (error) {
+      const problem = serverProblem(error);
+      this.note(problem);
+      throw problem;
+    }
+    if (response.status === 401) {
+      const reason = (() => { try { return JSON.parse(atob(response.data)).error; } catch { return ""; } })();
+      const problem = new ServerProblem("revoked", /removed/i.test(reason ?? "")
+        ? t("This device was removed from the server. Pair it again to keep syncing.")
+        : t("The server no longer accepts this device's token. Pair it again to keep syncing."));
+      this.note(problem);
+      throw problem;
+    }
+    if (response.status === 426) {
+      const problem = new ServerProblem("version", t("Notible and the server do not speak the same version. Update the older one."));
+      this.note(problem);
+      throw problem;
+    }
+    this.note(null);
+    return response;
+  }
+
+  note(problem) {
+    this.problem = problem;
+    this.reachable = problem ? problem.code !== "unreachable" && problem.code !== "certificate-changed" : true;
+    if (!problem || this.reachable) this.contact = Date.now();
+  }
+
+  fail(response, what) {
+    let reason = "";
+    try { reason = JSON.parse(atob(response.data)).error ?? ""; } catch { /* not JSON */ }
+    if (response.status === 507) return new ServerProblem("http", t("The server is out of space or over its quota."));
+    return new ServerProblem("http", `${what}: ${response.status}${reason ? ` ${reason}` : ""}`);
+  }
+
+  async list(prefix = "") {
+    const filter = prefix || "device-";
+    const out = [];
+    let cursor = "";
+    for (let page = 0; page < 1000; page++) {
+      const response = await this.call("GET", `blobs?prefix=${encodeURIComponent(filter)}&limit=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+      if (response.status !== 200) throw this.fail(response, "list");
+      const body = JSON.parse(new TextDecoder().decode(fromBase64(response.data)));
+      if (page === 0) this.listedSeq = body.seq;
+      for (const item of body.items ?? []) {
+        this.revisions.set(item.name, item.revision);
+        if (prefix === "media/") out.push({ id: item.name, name: `${item.name.slice(6)}.bin`, modifiedTime: item.revision });
+        else if (SNAPSHOT_NAME.test(item.name)) out.push({ id: item.name, name: item.name, modifiedTime: item.revision });
+      }
+      cursor = body.cursor ?? "";
+      if (!cursor) break;
+    }
+    return out;
+  }
+
+  async download(id) {
+    const response = await this.call("GET", `blobs/${id}`);
+    if (response.status !== 200) throw this.fail(response, "download");
+    if (response.revision) this.revisions.set(id, response.revision.replace(/"/g, ""));
+    return fromBase64(response.data);
+  }
+
+  async upload(name, bytes, existingId, prefix = "") {
+    const id = prefix === "media/" ? `media/${name.replace(/\.bin$/, "")}` : existingId ?? name;
+    const data = toBase64(bytes);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const revision = this.revisions.get(id);
+      const response = await this.call("PUT", `blobs/${id}`, data, revision ? `"${revision}"` : "*");
+      if (response.status === 200) {
+        this.revisions.set(id, JSON.parse(new TextDecoder().decode(fromBase64(response.data))).revision);
+        return id;
+      }
+      // Media is named by its content's UUID: already there is done.
+      if (response.status === 412 && prefix === "media/") return id;
+      // Our snapshot changed under us (a restore on the server, a lost
+      // response): read its revision again and replace it once.
+      if (response.status === 412 && attempt === 0) {
+        this.revisions.delete(id);
+        await this.list(prefix);
+        continue;
+      }
+      throw this.fail(response, "upload");
+    }
+    throw new ServerProblem("http", "upload: conflict");
+  }
+
+  async delete(id) {
+    const revision = this.revisions.get(id);
+    if (!revision) return;
+    const response = await this.call("DELETE", `blobs/${id}`, undefined, `"${revision}"`);
+    if (response.status !== 200 && response.status !== 404) throw this.fail(response, "delete");
+    this.revisions.delete(id);
+  }
+
+  /** Long-poll. `{reset: true}` when the cursor is no longer valid: a pruned feed (410) or a restored server (400). */
+  async changes(since, wait) {
+    const response = await this.call("GET", `changes?since=${since}&wait=${wait}`);
+    if (response.status === 410 || response.status === 400) return { reset: true };
+    if (response.status !== 200) throw this.fail(response, "changes");
+    return JSON.parse(new TextDecoder().decode(fromBase64(response.data)));
+  }
+
+  /** The newest seq, so a fresh cursor starts at "now". */
+  async head() {
+    const response = await this.call("GET", "blobs?prefix=device-&limit=1");
+    if (response.status !== 200) throw this.fail(response, "list");
+    return JSON.parse(new TextDecoder().decode(fromBase64(response.data))).seq ?? 0;
+  }
+}
+
 function transport(context, target) {
   if (!target) return new Google(context.storage, context.oauth);
+  if (target.kind === "server") return new ServerRemote(context.data.sync.server, target);
   const api = context.data.sync.folder;
   const { id } = target;
   return new SharedFolder({
@@ -2258,52 +2458,419 @@ function transport(context, target) {
   });
 }
 
-function targetControls(sync, container, render) {
+/** Feed cursors live per pairing: a new pairing (after a server restore too) starts over. */
+const cursorKey = (target) => `serverCursor:${target.id}`;
+
+/**
+ * Leave the old target and make `next` (null = Google Drive) the one in use.
+ * Local data is never touched: the first run on the new target uploads it.
+ */
+async function switchTarget(sync, next) {
   const { data, storage } = sync.context;
-  const api = data.sync.folder;
-  if (!api && !sync.target) return;
+  const previous = sync.target;
+  sync.switching = true;
+  try {
+    await sync.forgetLineage();
+    for (const id of Object.keys(storage.get("peers") ?? {})) {
+      storage.delete("bases:" + id);
+      storage.delete("tableBases:" + id);
+    }
+    for (const key of ["peers", "lastSync", "lastPush"]) storage.delete(key);
+    sync.pendingNotices?.clear();
+    sync.seen = new Map();
+    sync.seenTypes = sync.pushedDigest = undefined;
+    storage.delete("syncFolder");
+    storage.delete("syncServer");
+    if (next?.kind === "server") storage.set("syncServer", next);
+    else if (next) storage.set("syncFolder", next);
+    sync.target = next;
+    sync.remote = transport(sync.context, next);
+    sync.setStatus("idle", t("Never synchronised."));
+  } finally {
+    sync.switching = false;
+  }
+  sync.watchFolder?.();
+  if (previous?.kind === "server") await leaveServer(sync, previous);
+  else if (previous && data.sync.folder) await data.sync.folder.forget(previous.id).catch(() => {});
+}
+
+/**
+ * Disconnect: remove this device's snapshot and the device itself from the
+ * server while it answers, then forget the credential here. Offline, only
+ * the local credential goes; the server's admin can remove the device.
+ */
+async function leaveServer(sync, target) {
+  const api = sync.context.data.sync.server;
+  if (!api) return false;
+  let left = false;
+  try {
+    const remote = new ServerRemote(api, target);
+    const own = remote.ownName();
+    await remote.list().catch(() => []);
+    await remote.delete(own).catch(() => {});
+    const result = await api.device(target.id, "leave");
+    left = result.status === 200 || result.status === 401;
+  } catch { /* offline: forget locally only */ }
+  sync.context.storage.delete(cursorKey(target));
+  await api.forget(target.id).catch(() => {});
+  return left;
+}
+
+function row(label, value) {
+  return element("div", { className: "nsync-server-row" }, [
+    element("span", { className: "nsync-server-row__label", textContent: label }),
+    element("span", { className: "nsync-server-row__value", textContent: value }),
+  ]);
+}
+
+function drawQr(qr) {
+  const scale = Math.max(3, Math.floor(196 / (qr.size + 8)));
+  const canvas = element("canvas", { className: "nsync-qr", width: (qr.size + 8) * scale, height: (qr.size + 8) * scale });
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", t("QR code for pairing"));
+  const g = canvas.getContext("2d");
+  if (!g) return canvas;
+  // A QR code needs real black on white to scan, in either theme.
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.fillStyle = "#000";
+  for (let i = 0; i < qr.cells.length; i++) {
+    if (qr.cells[i] === "1") g.fillRect((4 + (i % qr.size)) * scale, (4 + Math.floor(i / qr.size)) * scale, scale, scale);
+  }
+  return canvas;
+}
+
+function serverStatus(sync, container, render) {
+  const { storage, data } = sync.context;
+  const target = sync.target;
+  const remote = sync.remote;
+  const box = element("div", { className: "nsync-server" });
+  const rows = element("div", { className: "nsync-server-rows" });
+  const when = (ms) => ms ? new Date(ms).toLocaleString() : t("never");
+  // Repainted on every status change, so "reachable" and "waiting to send"
+  // follow the feed and the runs without rebuilding the panel.
+  const paintRows = () => {
+    const reach = remote.problem?.code === "unreachable"
+      ? t("Not reachable, retrying")
+      : remote.problem?.code === "certificate-changed"
+        ? t("Certificate changed")
+        : remote.problem?.code === "revoked"
+          ? t("Removed from the server")
+          : remote.reachable ? t("Reachable") : t("Not checked yet");
+    const pending = storage.get("pendingSince");
+    const certificate = row(t("Certificate"), target.fingerprint ? t("Pinned, SHA-256 {fingerprint}", { fingerprint: `${target.fingerprint.slice(0, 23)}…` }) : t("Checked by a trusted authority"));
+    if (target.fingerprint) certificate.title = target.fingerprint;
+    rows.replaceChildren(
+      row(t("Server"), `${target.name || t("Notible server")}${target.version ? ` ${target.version}` : ""} · ${target.origin}`),
+      row(t("This device on the server"), sync.serverDeviceName || target.deviceName || "…"),
+      row(t("Connection"), reach),
+      row(t("Last sync"), when(storage.get("lastSync"))),
+      row(t("Waiting to send"), pending ? t("Changes since {when}", { when: when(pending) }) : t("Nothing")),
+      certificate,
+    );
+    rows.dataset.connection = remote.problem?.code ?? (remote.reachable ? "ok" : "unknown");
+    if (remote.problem) {
+      const alert = element("p", { className: "nsync-error", textContent: remote.problem.message });
+      alert.setAttribute("role", "alert");
+      rows.append(alert);
+    }
+  };
+  // A revoked token or a changed certificate swaps the actions for "Pair
+  // again", so that flip rebuilds the panel; anything else repaints the rows.
+  const blocked = !remote.signedIn();
+  sync.serverRowsOff?.();
+  sync.serverRowsOff = sync.onStatus(() => {
+    if (!rows.isConnected || sync.remote !== remote) return void sync.serverRowsOff?.();
+    if (!remote.signedIn() !== blocked && !sync.serverSetup) render();
+    else paintRows();
+  });
+  paintRows();
+  box.append(rows);
+  if (sync.serverDeviceName === undefined) {
+    sync.serverDeviceName = null;
+    data.sync.server.device(target.id, "me").then((me) => {
+      if (me.status === 200) sync.serverDeviceName = me.data?.name ?? "";
+      if (rows.isConnected) paintRows();
+    }, () => { sync.serverDeviceName = undefined; });
+  }
+  const actions = element("div", { className: "nsync-actions" });
+  const invite = element("button", { type: "button", textContent: t("Add a device") });
+  const check = element("button", { type: "button", textContent: t("Check connection") });
+  const leave = element("button", { type: "button", className: "nsync-button--danger", textContent: t("Disconnect") });
+  const failure = element("p", { className: "nsync-error" });
+  failure.setAttribute("role", "alert");
+  const invitation = element("div", { className: "nsync-invite" });
+  check.onclick = async () => {
+    check.disabled = true;
+    failure.textContent = "";
+    const blocked = !remote.signedIn();
+    try {
+      const me = await data.sync.server.device(target.id, "me");
+      if (me.status === 401) remote.note(new ServerProblem("revoked", t("This device was removed from the server. Pair it again to keep syncing.")));
+      else remote.note(null);
+      if (me.status === 200) sync.serverDeviceName = me.data?.name ?? "";
+    } catch (error) {
+      remote.note(serverProblem(error));
+    } finally {
+      check.disabled = false;
+      // The right certificate is back (or the device was restored): resume.
+      if (blocked && remote.signedIn()) {
+        sync.setStatus("idle", t("Never synchronised."));
+        sync.watchFolder?.();
+      }
+      render();
+    }
+  };
+  invite.onclick = async () => {
+    invite.disabled = true;
+    failure.textContent = "";
+    try {
+      const key = storage.get("key");
+      const result = await data.sync.server.device(target.id, "invite", key || undefined);
+      if (result.status !== 201) throw new ServerProblem("http", t("The server would not make a pairing code ({status}).", { status: result.status }));
+      const link = element("code", { textContent: result.link });
+      const copy = element("button", { type: "button", textContent: t("Copy link") });
+      copy.onclick = async () => {
+        try { await navigator.clipboard.writeText(result.link); copy.textContent = t("Copied"); } catch { copy.textContent = t("Copy unavailable"); }
+      };
+      invitation.replaceChildren(
+        drawQr(result.qr),
+        element("div", { className: "nsync-invite__text" }, [
+          element("p", { textContent: t("On the new device, choose Own server and paste this link, or scan the code. It works once, for 10 minutes.") }),
+          element("p", { className: "nsync-hint", textContent: key ? t("The link carries the workspace key after the #. Share it only with your own device.") : t("This device has no workspace key yet, so the new device will ask for it.") }),
+          row(t("Pairing code"), result.data.code),
+          element("div", { className: "nsync-key" }, [link, copy]),
+        ]),
+      );
+    } catch (error) {
+      failure.textContent = serverProblem(error).message;
+    } finally {
+      invite.disabled = false;
+    }
+  };
+  leave.onclick = async () => {
+    leave.disabled = true;
+    failure.textContent = "";
+    try {
+      await switchTarget(sync, null);
+      render();
+    } catch (error) {
+      failure.textContent = String(error?.message ?? error);
+      leave.disabled = false;
+    }
+  };
+  if (remote.problem?.code === "revoked" || remote.problem?.code === "certificate-changed") {
+    const again = element("button", { type: "button", className: "nsync-button--primary", textContent: t("Pair again") });
+    again.onclick = () => { sync.serverSetup = { origin: target.origin }; render(); };
+    actions.append(again, check);
+  } else {
+    actions.append(invite, check);
+  }
+  actions.append(leave);
+  box.append(actions, failure, invitation);
+  container.append(box);
+}
+
+/** "Own server": find or type the address, check the certificate, pair. */
+function serverSetup(sync, container, render) {
+  const { data, storage } = sync.context;
+  const api = data.sync.server;
+  const state = sync.serverSetup;
+  const form = element("div", { className: "nsync-server" });
+  form.append(element("p", { textContent: t("Connect to a Notible server you run yourself. It stores only encrypted data; the key stays on your devices.") }));
+
+  const address = element("input", { id: "nsync-server-address", type: "text", placeholder: "https://notible.local:7443", value: state.origin ?? "", spellcheck: false, autocomplete: "off" });
+  const code = element("input", { id: "nsync-server-code", type: "text", placeholder: t("Pairing code or notible://pair link"), value: state.code ?? "", spellcheck: false, autocomplete: "off" });
+  const accessId = element("input", { id: "nsync-access-id", type: "text", placeholder: t("Client ID"), value: state.access?.id ?? "", spellcheck: false, autocomplete: "off" });
+  const accessSecret = element("input", { id: "nsync-access-secret", type: "password", placeholder: t("Client secret"), value: state.access?.secret ?? "", autocomplete: "off" });
+  const found = element("div", { className: "nsync-actions" });
+  const failure = element("p", { className: "nsync-error" });
+  failure.setAttribute("role", "alert");
+  const check = element("div", { className: "nsync-server-check" });
+
+  const read = () => {
+    const link = parsePairLink(code.value);
+    if (link) {
+      if (link.badFingerprint) throw new ServerProblem("http", t("The link's certificate fingerprint is damaged. Copy the link again."));
+      address.value = link.origin;
+      code.value = link.code;
+      state.linkFingerprint = link.fingerprint;
+      if (link.key) state.key = link.key;
+    }
+    state.origin = serverOrigin(address.value);
+    state.code = code.value.trim();
+    state.access = accessId.value.trim() || accessSecret.value ? { id: accessId.value.trim(), secret: accessSecret.value } : null;
+    if (!state.origin) throw new ServerProblem("http", t("Enter the server's address, for example https://notible.local:7443."));
+  };
+
+  const pair = element("button", { type: "button", className: "nsync-button--primary", textContent: t("Pair this device") });
+  pair.onclick = async () => {
+    pair.disabled = true;
+    failure.textContent = "";
+    try {
+      read();
+      if (!state.probe || state.probe.origin !== state.origin) throw new ServerProblem("http", t("Check the server first."));
+      if (!state.code) throw new ServerProblem("http", t("Enter the pairing code from the server's admin page or another device."));
+      const name = sync.deviceName() || t("Notible device");
+      const grant = await api.pair(state.origin, state.probe.fingerprint, state.code, name, state.access);
+      const next = {
+        kind: "server",
+        id: grant.id,
+        vault: grant.vault,
+        device: grant.device,
+        origin: state.origin,
+        fingerprint: state.probe.fingerprint,
+        name: state.probe.info?.name ?? "",
+        version: state.probe.info?.version ?? "",
+        deviceName: name,
+      };
+      if (state.key && !storage.get("key")) sync.usePairingKey(state.key);
+      sync.serverSetup = null;
+      await switchTarget(sync, next);
+      sync.serverDeviceName = name;
+      render();
+      if (storage.get("key")) sync.run().catch(() => {});
+    } catch (error) {
+      failure.textContent = serverProblem(error).message;
+    } finally {
+      pair.disabled = false;
+    }
+  };
+
+  const probe = element("button", { type: "button", textContent: t("Check server") });
+  probe.onclick = async () => {
+    probe.disabled = true;
+    failure.textContent = "";
+    check.replaceChildren();
+    try {
+      read();
+      const result = await api.probe(state.origin, state.access);
+      const info = result.info;
+      if (!info) throw new ServerProblem("http", result.status === 302 || result.status === 403
+        ? t("Something in front of the server answered instead ({status}). If it is Cloudflare Access, add a service token below.", { status: result.status })
+        : t("No Notible server answered at this address ({status}).", { status: result.status }));
+      if ((info.protocol.min ?? 1) > 1) throw new ServerProblem("version", t("This server needs a newer Notible. Update Notible first."));
+      if ((info.protocol.max ?? 1) < 1) throw new ServerProblem("version", t("This server is too old for this Notible. Update the server first."));
+      if (info.onboarded === false) throw new ServerProblem("http", t("Finish setting up the server on its admin page first."));
+      if (state.linkFingerprint && result.fingerprint !== state.linkFingerprint) {
+        throw new ServerProblem("certificate-changed", t("The server's certificate does not match the pairing link. Do not pair: check the address and the link."));
+      }
+      state.probe = result;
+      check.append(row(t("Server"), `${info.name || t("Notible server")} ${info.version}`));
+      if (result.trusted) {
+        check.append(element("p", { className: "nsync-hint", textContent: t("Its certificate is checked by a trusted authority.") }));
+      } else {
+        check.append(
+          element("p", { textContent: state.linkFingerprint
+            ? t("Its own certificate matches the pairing link:")
+            : t("This server uses its own certificate. Compare this fingerprint with the one on the server's admin page or in its log. Pair only if they match:") }),
+          element("div", { className: "nsync-key nsync-fingerprint" }, [element("code", { textContent: result.fingerprint })]),
+          element("p", { className: "nsync-hint", textContent: t("Notible remembers it and stops syncing if it ever changes.") }),
+        );
+      }
+      check.append(element("div", { className: "nsync-actions" }, [pair]));
+    } catch (error) {
+      state.probe = null;
+      failure.textContent = serverProblem(error).message;
+    } finally {
+      probe.disabled = false;
+    }
+  };
+
+  const discover = element("button", { type: "button", textContent: t("Find on this network") });
+  discover.onclick = async () => {
+    discover.disabled = true;
+    found.replaceChildren(element("span", { className: "nsync-hint", textContent: t("Looking…") }));
+    try {
+      const servers = await api.discover();
+      found.replaceChildren(...(servers.length
+        ? servers.map((server) => {
+          const choose = element("button", { type: "button", textContent: `${server.name} · ${server.origin.replace(/^https:\/\//, "")}` });
+          choose.onclick = () => { address.value = server.origin; address.focus(); };
+          return choose;
+        })
+        : [element("span", { className: "nsync-hint", textContent: t("No server answered. Type its address instead. In Docker, discovery needs host networking.") })]));
+    } catch (error) {
+      found.replaceChildren(element("span", { className: "nsync-hint", textContent: String(error?.message ?? error) }));
+    } finally {
+      discover.disabled = false;
+    }
+  };
+
+  const cancel = element("button", { type: "button", textContent: t("Cancel") });
+  cancel.onclick = () => { sync.serverSetup = null; render(); };
+  const advanced = element("details", { className: "nsync-advanced", open: Boolean(state.access) });
+  advanced.append(
+    element("summary", { textContent: t("Behind Cloudflare Access") }),
+    element("p", { className: "nsync-hint", textContent: t("A service token for this device. It is stored with the device's credential in Windows Credential Manager.") }),
+    element("div", { className: "nsync-pairing-entry" }, [accessId, accessSecret]),
+  );
+  form.append(
+    element("div", { className: "nsync-actions" }, [discover]),
+    found,
+    element("label", { className: "nsync-hint", htmlFor: "nsync-server-address", textContent: t("Server address") }),
+    address,
+    element("label", { className: "nsync-hint", htmlFor: "nsync-server-code", textContent: t("Pairing code, or paste the whole link") }),
+    code,
+    advanced,
+    element("div", { className: "nsync-actions" }, [probe, cancel]),
+    failure,
+    check,
+  );
+  container.append(form);
+}
+
+function targetControls(sync, container, render) {
+  const { data } = sync.context;
+  const folders = data.sync.folder;
+  const server = data.sync.server;
+  if (!folders && !server && !sync.target) return;
   const controls = element("div", { className: "nsync-actions" });
   const failure = element("span", { role: "alert" });
   async function change(pick) {
     if (sync.switching) return;
-    sync.switching = true;
     try {
-      const next = pick ? await api.pick(false) : null;
+      const next = pick ? await folders.pick(false) : null;
       if (pick && !next) return;
-      const previous = sync.target;
-      await sync.forgetLineage();
-      for (const id of Object.keys(storage.get("peers") ?? {})) {
-        storage.delete("bases:" + id);
-        storage.delete("tableBases:" + id);
-      }
-      for (const key of ["peers", "lastSync", "lastPush"]) storage.delete(key);
-      sync.pendingNotices?.clear();
-      sync.seenTypes = sync.pushedDigest = undefined;
-      if (next) storage.set("syncFolder", next);
-      else storage.delete("syncFolder");
-      sync.target = next;
-      sync.watchFolder?.();
-      sync.remote = transport(sync.context, next);
-      sync.setStatus("idle", t("Never synchronised."));
+      await switchTarget(sync, next);
       render();
-      if (previous && api) await api.forget(previous.id);
     } catch (error) {
       failure.textContent = String(error);
       sync.setStatus("error", String(error));
-    } finally {
-      sync.switching = false;
     }
   }
+  if (sync.target && sync.target.kind !== "server") container.append(element("p", { textContent: t("Folder") + " · " + sync.target.path }));
+  if (sync.target?.kind === "server" || sync.serverSetup) {
+    // Step 01, where Google's account step sits on Drive.
+    const connected = sync.target?.kind === "server";
+    const step = element("details", { className: "nsync-step nsync-server-step", open: true });
+    step.dataset.step = "1";
+    step.append(element("summary", { className: "nsync-step__header" }, [
+      element("div", { className: "nsync-step__heading" }, [
+        element("span", { className: "nsync-step__number", textContent: "01" }),
+        element("h4", { textContent: t("Own server") }),
+      ]),
+      element("span", { className: "nsync-step__badge", textContent: !connected ? t("Not connected") : sync.remote.signedIn() ? t("Connected") : t("Needs attention") }),
+    ]));
+    if (connected) serverStatus(sync, step, render);
+    if (sync.serverSetup) serverSetup(sync, step, render);
+    container.append(step);
+    if (sync.serverSetup || connected) return;
+  }
   if (sync.target) {
-    container.append(element("p", { textContent: t("Folder") + " · " + sync.target.path }));
     const drive = element("button", { type: "button", textContent: t("Use Google Drive") });
     drive.onclick = () => change(false);
     controls.append(drive);
   }
-  if (api) {
+  if (folders) {
     const pick = element("button", { type: "button", textContent: t("Choose sync folder") });
     pick.onclick = () => change(true);
     controls.append(pick);
+  }
+  if (server) {
+    const own = element("button", { type: "button", textContent: t("Use own server") });
+    own.onclick = () => { sync.serverSetup = {}; render(); };
+    controls.append(own);
   }
   controls.append(failure);
   container.append(controls);
@@ -2314,7 +2881,10 @@ function targetControls(sync, container, render) {
 export class Sync {
   constructor(context) {
     this.context = context;
-    this.target = context.storage.get("syncFolder");
+    // NO-383: an own-server pairing wins over a folder; without Core's server
+    // API (an older Notible) the plugin falls back to what it can reach.
+    const server = context.storage.get("syncServer");
+    this.target = server?.kind === "server" && context.data.sync.server ? server : context.storage.get("syncFolder");
     this.remote = transport(context, this.target);
     this.applying = false;
     this.openObjectId = null;
@@ -2466,10 +3036,12 @@ export class Sync {
     const events = [];
     try {
       this.setStatus("busy", t("Synchronising…"));
+      const started = Date.now();
       const key = this.keyBytes();
       const local = await this.context.data.sync.export();
       const files = await this.remote.list();
-      const mine = `device-${local.deviceId}.json`;
+      // A server names each device's file by its server device id.
+      const mine = this.remote.ownName?.() ?? `device-${local.deviceId}.json`;
 
       let pulled = 0;
       let skipped = 0;
@@ -2514,9 +3086,19 @@ export class Sync {
         try {
           const raw = await unseal(key, await this.remote.download(file.id));
           const validated = { ...validateSnapshot(raw, types), ...readLineage(raw) };
+          // NO-383: a file left by an earlier pairing of this same device
+          // (a re-pair, a server restore) is never applied to itself, and
+          // one device's older file never overrides its newer one.
+          const known = peers[validated.deviceId];
+          if (validated.deviceId === local.deviceId
+            || (known?.file && known.file !== file.id && (known.writtenAt ?? 0) > (validated.writtenAt ?? 0))) {
+            this.seen.set(file.id, file.modifiedTime);
+            continue;
+          }
           peers[validated.deviceId] = {
             name: validated.deviceName || peers[validated.deviceId]?.name || "",
             writtenAt: validated.writtenAt,
+            file: file.id,
           };
           if (validated.rejected.length) notes.push(`${file.name}: skipped ${validated.rejected.length} object${validated.rejected.length === 1 ? "" : "s"}`);
           const { apply, deferred } = planApply(validated, this.openObjectId);
@@ -2576,6 +3158,7 @@ export class Sync {
       }
 
       this.context.storage.set("lastSync", Date.now());
+      if ((this.context.storage.get("pendingSince") ?? Infinity) <= started) this.context.storage.delete("pendingSince");
       const detail = [
         pluralText(t, CHANGES_IN, pulled, this.context.i18n?.locale, { count: pulled }),
         merged ? pluralText(t, MERGED, merged, this.context.i18n?.locale, { count: merged }) : null,
@@ -2750,6 +3333,39 @@ const styles = `
 .nsync-devices { display: grid; gap: 6px; margin-top: 12px; }
 .nsync-device-name { max-width: 260px; }
 .nsync-peers { margin: 0; padding-left: 18px; font-size: 13px; }
+/* NO-383: own server. Rows read like Core's settings list: a quiet label,
+   the value in text colour, a hairline between. */
+.nsync-server { display: grid; gap: 10px; padding: 4px 0 13px; }
+.nsync-server > p { max-width: 66ch; margin: 0; color: var(--notible-muted); font-size: 13px; line-height: 1.55; }
+.nsync-server-rows { display: grid; }
+.nsync-server-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 190px) minmax(0, 1fr);
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--notible-border-subtle, var(--notible-border));
+  font-size: 13px;
+}
+.nsync-server-row__label { color: var(--notible-muted); }
+.nsync-server-row__value { min-width: 0; color: var(--notible-text); overflow-wrap: anywhere; }
+.nsync-server-rows[data-connection="unreachable"] .nsync-server-row:nth-child(3) .nsync-server-row__value,
+.nsync-server-rows[data-connection="revoked"] .nsync-server-row:nth-child(3) .nsync-server-row__value,
+.nsync-server-rows[data-connection="certificate-changed"] .nsync-server-row:nth-child(3) .nsync-server-row__value { color: var(--notible-danger); }
+.nsync-server-rows[data-connection="ok"] .nsync-server-row:nth-child(3) .nsync-server-row__value { color: var(--notible-success); }
+.nsync-server input:not([type="checkbox"]) { width: 100%; max-width: 460px; box-sizing: border-box; }
+.nsync-server label { margin-top: 2px; }
+.nsync-server-check { display: grid; gap: 8px; }
+.nsync-server .nsync-error { color: var(--notible-danger); }
+.nsync-server > .nsync-error:empty { display: none; }
+.nsync-server-check:empty { display: none; }
+.nsync-fingerprint { max-width: 460px; }
+.nsync-advanced > summary { color: var(--notible-muted); font-size: 13px; cursor: pointer; }
+.nsync-advanced[open] { display: grid; gap: 8px; }
+.nsync-invite { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.nsync-invite:empty { display: none; }
+.nsync-invite__text { display: grid; gap: 8px; flex: 1 1 260px; min-width: 0; }
+.nsync-invite__text p { margin: 0; color: var(--notible-muted); font-size: 13px; line-height: 1.5; }
+.nsync-qr { flex: none; width: 196px; height: 196px; border: 1px solid var(--notible-border); border-radius: 8px; image-rendering: pixelated; }
 @media (max-width: 520px) {
   .nsync-pairing-entry { grid-template-columns: 1fr; }
   .nsync-schedule { grid-template-columns: auto minmax(0, 1fr); }
@@ -2845,7 +3461,9 @@ function mountPanel(sync, container) {
 
   const render = () => {
     body.replaceChildren();
-    lead.textContent = sync.target ? t("Sync through a shared folder. Only paired devices hold the key.") : driveLead;
+    lead.textContent = sync.target?.kind === "server"
+      ? t("Sync through your own Notible server. It stores only encrypted data; only paired devices hold the key.")
+      : sync.target ? t("Sync through a shared folder. Only paired devices hold the key.") : driveLead;
     const signedIn = sync.remote.signedIn();
     const paired = Boolean(sync.context.storage.get("key"));
     const ready = signedIn && paired;
@@ -2893,7 +3511,7 @@ function mountPanel(sync, container) {
       account.append(element("div", { className: "nsync-actions" }, [button]), hint);
     }
     targetControls(sync, body, render);
-    if (!sync.target) body.append(account);
+    if (!sync.target && !sync.serverSetup) body.append(account);
 
     // --- pairing
     const pairing = element("details", { className: "nsync-step", "data-step": "2", open: !paired });
@@ -2971,7 +3589,7 @@ function mountPanel(sync, container) {
       element("div", { className: "nsync-status" }, [
         status,
         devices,
-        !ready ? element("p", { className: "nsync-hint", textContent: sync.target ? t("Pair this device to enable synchronisation.") : t("Connect Google Drive and pair this device to enable synchronisation.") }) : null,
+        !ready ? element("p", { className: "nsync-hint", textContent: sync.target?.kind === "server" && paired ? t("Sync is paused: see Own server above.") : sync.target ? t("Pair this device to enable synchronisation.") : t("Connect Google Drive and pair this device to enable synchronisation.") }) : null,
       ].filter(Boolean)),
     );
     body.append(run);
@@ -3128,6 +3746,7 @@ export default {
       const target = sync.target;
       const generation = this._watchGeneration = Symbol();
       const active = () => generation === this._watchGeneration && this._sync === sync && sync.target === target && (context.storage.get("auto") ?? true);
+      if (target?.kind === "server" && active()) return void watchServer(active, target);
       if (!target || !active() || !context.data.sync.folder?.watch) return;
       const wait = async () => {
         if (!active()) return;
@@ -3140,18 +3759,64 @@ export default {
       };
       void wait();
     };
+    // NO-383: the server's change feed, long-polled. A peer's upload starts a
+    // run within seconds; while the server is away the poll backs off (5 s
+    // doubling to 5 min), and the first answer after that sends what waited.
+    const pause = (ms) => new Promise((resolve) => { this._watchTimer = setTimeout(resolve, ms); });
+    const watchServer = async (active, target) => {
+      let failures = 0;
+      while (active()) {
+        const remote = sync.remote;
+        if (!(remote instanceof ServerRemote) || !remote.signedIn()) return;
+        try {
+          let cursor = context.storage.get(cursorKey(target));
+          if (cursor == null) {
+            cursor = await remote.head();
+            if (!active()) return;
+            context.storage.set(cursorKey(target), cursor);
+          }
+          const result = await remote.changes(cursor, 25);
+          if (!active()) return;
+          const recovered = failures > 0;
+          failures = 0;
+          if (result.reset) {
+            context.storage.delete(cursorKey(target));
+            sync.seen = new Map();
+            autoRun();
+          } else if (result.items?.length) {
+            context.storage.set(cursorKey(target), result.cursor);
+            if (result.items.some((item) => /^device-/.test(item.name) && item.name !== remote.ownName())) {
+              await pause(1500);
+              if (active() && !sync.applying) autoRun();
+            }
+          } else if (recovered) autoRun();
+        } catch (error) {
+          if (!active()) return;
+          failures += 1;
+          if (!remote.signedIn()) {
+            sync.setStatus("error", error.message);
+            return;
+          }
+          const ms = Math.min(300_000, 5000 * 2 ** Math.min(failures - 1, 6));
+          if (sync.status.state !== "busy") sync.setStatus("error", `${error.message} ${t("Next try in {seconds} s.", { seconds: Math.round(ms / 1000) })}`);
+          await pause(ms);
+        }
+      }
+    };
     sync.onScheduleChanged = () => { reschedule(); sync.watchFolder(); };
     sync.watchFolder();
     this._startTimer = setTimeout(autoRun, 10_000);
     this._disposables.push(context.events.on("workspace.changed", () => {
       // Our own apply announces workspace.changed too; that is not a local edit.
       if (sync.applying) return;
+      if (!context.storage.get("pendingSince")) context.storage.set("pendingSince", Date.now());
       clearTimeout(this._changeTimer);
       this._changeTimer = setTimeout(autoRun, 60_000);
     }));
   },
 
   onunload() {
+    this._watchGeneration = null;
     clearInterval(this._timer);
     clearTimeout(this._watchTimer);
     clearTimeout(this._startTimer);

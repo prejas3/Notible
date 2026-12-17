@@ -9,6 +9,7 @@ import { Problem, requireThat, validate, type Settings } from "./config.ts";
 import { Store, authorize, validName, type Device } from "./store.ts";
 import { location, readRange, stage } from "./files.ts";
 import { listen, material } from "./tls.ts";
+import { advertise, lanAddresses } from "./mdns.ts";
 
 import { Accounts } from "./accounts.ts";
 import { addresses, local } from "./network.ts";
@@ -20,6 +21,10 @@ export type Auth = {
   authenticate: (token: string) => Device | undefined;
   pair?: (code: string, name?: string, ip?: string) => Promise<unknown>;
   rotate?: (device: Device) => Promise<unknown>;
+  // NO-383: the app shows its own name, leaves on Disconnect and adds a device.
+  describe?: (device: Device) => { name?: string };
+  leave?: (device: Device) => void;
+  invite?: (device: Device) => unknown;
 };
 function integer(
   s: string | null,
@@ -259,7 +264,17 @@ export async function start(
     };
     limit(vault + ":" + id, c.requestsPerMinute);
     if (path === "/v1/devices/me" && method === "GET")
-      return send({ id, vault });
+      return send({ id, vault, ...auth.describe?.(device) });
+    if (path === "/v1/devices/me" && method === "DELETE") {
+      requireThat(auth.leave && !device.readOnly, 501, "Leaving unavailable");
+      auth.leave(device);
+      return send({ ok: true });
+    }
+    if (path === "/v1/devices/me/pair" && method === "POST") {
+      requireThat(auth.invite && !device.readOnly, 501, "Pairing unavailable");
+      limit("invite/" + vault + ":" + id, 5);
+      return send(auth.invite(device), 201);
+    }
     if (path === "/v1/devices/me/rotate" && method === "POST") {
       requireThat(auth.rotate, 501, "Rotation unavailable");
       return send(await auth.rotate(device));
@@ -488,6 +503,12 @@ export async function start(
     );
   const addr = server.address() as import("node:net").AddressInfo;
   log("listening", { port: addr.port, fingerprint });
+  const lan = c.mdns && !c.behindProxy ? lanAddresses(c.host) : [];
+  const mdns = lan.length
+    ? advertise({ name: c.name, port: addr.port, addresses: lan }, (event) =>
+        log(event, {}, true),
+      )
+    : undefined;
   let scheduled: Promise<void> | undefined;
   const timerBackup = setInterval(() => {
     if (accounts && !paused && !scheduled)
@@ -531,6 +552,7 @@ export async function start(
     fingerprint,
     async stop() {
       stopping = true;
+      mdns?.stop();
       clearInterval(maintenance);
       clearInterval(timerBackup);
       for (const vault of pending.keys()) wake(vault);

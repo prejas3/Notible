@@ -15,6 +15,48 @@ on the filesystem. Sync also polls and ignores provider conflict copies.
 The exchange supports 64 MiB per file, 20,000 files and 1 GiB total.
 **Use Google Drive** switches back and leaves the folder contents in place.
 
+## Own server
+
+Run [notible-server](../../services/notible-server) yourself, then open
+**Settings → Sync → Use own server** on the first device.
+
+1. **Find on this network** lists servers announced over mDNS on the same
+   network. Otherwise type the address, for example
+   `https://notible.local:7443`.
+2. Enter a pairing code from the server's admin page (or
+   `notible-server device pair VAULT`) and choose **Check server**. A server
+   with its own certificate shows its SHA-256 fingerprint. Compare it with
+   the one on the admin page or in the server log, then **Pair this device**.
+   Notible asks once more and pins that certificate.
+3. Create the pairing key as usual. The key never goes to the server.
+
+On the next device, choose **Add a device** on a paired one. It shows a QR
+code and a `notible://pair` link with the address, the fingerprint, a
+one-time code (10 minutes) and, after the `#`, the workspace key. Paste the
+link into **Use own server** on the new device. That device takes the key
+from the link, and the key is never sent to the server.
+
+- **Device credential**: Core keeps the device token, the pinned
+  fingerprint and an optional Cloudflare Access service token in Windows
+  Credential Manager. Plugins and the webview never see them.
+- **Status**: the panel shows the server, this device's name on it,
+  whether it is reachable, the last sync, changes waiting to be sent and
+  the certificate.
+- **Feed**: another device's upload starts a run within seconds through the
+  server's change feed. Offline, work goes on: the feed retries after 5 s,
+  doubling to 5 minutes, and sends what waited once the server answers.
+- **Certificate changed**: sync stops and says so. If the certificate was
+  renewed on purpose, **Pair again**. If the old one is back, **Check
+  connection**.
+- **Removed device**: a device revoked on the server says so and offers
+  **Pair again**. A new pairing starts a fresh change feed, which a restored
+  server needs.
+- **Disconnect** deletes this device's snapshot on the server and removes
+  the device while the server answers, then forgets the credential and
+  returns to Google Drive. Notes stay on the device. Moving between Drive, a
+  folder and a server uploads this device's workspace to the new
+  destination and leaves the old one as it was.
+
 ## Google Drive
 
 > **Two sync plugins, two purposes.** This one (`notible.sync`) is the version

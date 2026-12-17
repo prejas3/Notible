@@ -190,6 +190,12 @@ node scripts/cdp/sandbox.cjs start claude-sync-b --shared claude-sync
 - Worked example: `scripts/cdp/scenarios/sync-shared-folder.cjs` (A → B,
   B → A, both editing one note → merge notice; `SYNC_SHOTS=<dir>` takes
   screenshots in both themes at `SYNC_SIZE`).
+- Own server (NO-383): `scripts/cdp/scenarios/sync-server.cjs` starts a real
+  `services/notible-server` on loopback with a self-signed certificate, pairs
+  two sandboxes and covers moves between folder, Drive and server, the
+  change feed, offline and restart, a revoked device, a changed certificate
+  and mDNS over loopback. Test instances look for servers on loopback only,
+  so there is no firewall prompt. `SYNC_THEME=paper|night`, `SYNC_SHOTS=<dir>`.
 
 How it is fenced: the Core commands (`sandbox_shared_*` in
 `src-tauri/src/sandbox.rs`) refuse every call unless this is a debug build
