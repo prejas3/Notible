@@ -162,6 +162,8 @@ Rozwiń tę sekcję i wybierz Importuj przy dokumencie z wersji 0.2 lub 0.3. Imp
 
 ## Release notes / Informacje o wydaniu
 
+**0.10.1** · Drag to a row’s centre to add its last child. At an edge, move left or right to choose the level and check the number before dropping. Hold near the outline boundary to scroll. The ⋯ menu keeps keyboard focus on the edited row. / Upuść na środku wiersza, aby dodać ostatnie dziecko. Przy krawędzi przesuń w lewo lub prawo i sprawdź numer. Przytrzymaj przy brzegu struktury, aby przewinąć. Po użyciu menu ⋯ fokus zostaje w edytowanym wierszu.
+
 **0.10.0** · Notes beside the outline, searchable navigation, and profile rules as switches with match counts. / Notatki obok struktury, wyszukiwanie ustawień i reguły profili jako przełączniki z liczbą dopasowań.
 
 **0.9.0** · Documents can print chosen note properties, and profiles can hide block types such as code, images or tables. Columns blocks print as two columns. / Dokumenty mogą drukować wybrane właściwości notatek, a profile ukrywać typy bloków, np. kod, obrazy czy tabele. Bloki kolumn drukują się w dwóch kolumnach.

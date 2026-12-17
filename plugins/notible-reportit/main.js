@@ -2026,7 +2026,13 @@ const styles = `
 .ri-docs .ri-sample { overflow: auto; max-height: 230px; padding: 8px; overflow-wrap: anywhere; }
 .ri-docs .ri-sample table { color: inherit; }
 .ri-docs .ri-sample img { max-width: 100%; }
-.ri-docs [data-over=yes] { box-shadow: inset 0 3px var(--notible-accent); }
+.ri-docs .ri-scroll { position:relative; --ri-step:22px; }
+.ri-docs .ri-floating, .ri-docs .ri-drop { position:fixed; z-index:100; pointer-events:none; }
+.ri-docs .ri-floating { box-sizing:border-box; background:var(--notible-surface); box-shadow:0 6px 20px #0003; opacity:.85; }
+.ri-docs .ri-drop { border-top:2px solid var(--notible-accent); color:var(--notible-text); font-weight:bold; text-shadow:0 0 3px var(--notible-surface); }
+.ri-docs .ri-drop span { position:absolute; top:-11px; background:var(--notible-surface); border:1px solid var(--notible-accent); padding:1px 6px; border-radius:6px; white-space:nowrap; }
+.ri-docs .ri-scroll [aria-grabbed=true] { opacity:.4; }
+@media (prefers-reduced-motion:no-preference) { .ri-docs .ri-entry { transition:translate .13s ease; } }
 .ri-docs [data-missing=yes], .ri-docs [data-missing=yes] .rp-note { color: var(--notible-danger); border-color: currentColor; }
 .ri-docs details summary { cursor: pointer; font-size: 12px; }
 .ri-docs .reportit-chip { white-space: normal; overflow-wrap: anywhere; }
@@ -2296,6 +2302,7 @@ const styles = `
   .ri-pane.ri-profile { grid-template-columns:minmax(0,1fr); }
   .ri-pane.ri-profile > .reportit-col:last-child { grid-row:1; }
   .ri-docs .ri-note, .ri-docs .ri-entry, .ri-output > *, .ri-card > * { padding-inline:12px; }
+  .ri-docs .ri-scroll { --ri-step:18px; }
   .ri-docs .ri-entry { padding-inline-start:calc(8px + var(--ri-depth, 0) * 18px); }
   .ri-bar { gap:8px; }
 }
@@ -2972,7 +2979,7 @@ function locate(items, uid) {
   }
 }
 
-function movePlacement(tree, uid, action, target) {
+function movePlacement(tree, uid, action) {
   const found = locate(tree, uid);
   if (!found) return;
   const { items, item, index, parent } = found;
@@ -2986,12 +2993,6 @@ function movePlacement(tree, uid, action, target) {
     const owner = locate(tree, parent.uid);
     dest = owner.items;
     at = owner.index + 1;
-  } else if (action === "drop") {
-    if (target === uid || locate(item.children, target)) return;
-    const to = locate(tree, target);
-    dest = to?.items ?? tree;
-    at = to?.index ?? tree.length;
-    if (dest === items && at > index) at--;
   } else {
     at = index + action;
     if (at < 0 || at >= items.length) return;
@@ -3382,48 +3383,146 @@ export function documentPanel(context, pool) {
       if (!disposed) render();
     } catch (e) { status.textContent = String(e); }
   }
-  function add(note, before) {
+  function add(note) {
     if (describe === "history") { doc.historyId = note.id; describe = null; }
-    else if (describe) {
-      describe.noteId = note.id;
-      describe = null;
-    } else {
-      const to = locate(doc.items, before);
-      (to?.items ?? doc.items).splice(to?.index ?? doc.items.length, 0,
-        { uid: uid(), noteId: note.id, label: note.title, children: [] });
+    else if (describe) { describe.noteId = note.id; describe = null; }
+    else {
+      const item = placement(note);
+      doc.items.push(item);
+      return changed(item.uid);
     }
     changed();
   }
-  // WebView2 handles native file drops. Use pointer capture for internal moves.
+  function placement(note) {
+    return { uid: uid(), noteId: note.id, label: note.title, children: [] };
+  }
+  // Compute destinations after removing the moving subtree. At an edge,
+  // walk up from the previous row until the requested level is reached.
   function dragFrom(node, payload) {
     node.onpointerdown = e => {
       if (e.button || !e.isPrimary || e.target.closest("button,input,summary")) return;
       e.preventDefault();
       node.setPointerCapture(e.pointerId);
-      let over;
-      const reset = () => {
-        if (over) delete over.dataset.over;
-        node.onpointermove = node.onpointerup = node.onlostpointercapture = null;
+      const moving = payload.note ? placement(payload.note) : locate(doc.items,payload.uid).item;
+      let ghost, line, frame, target, pointer, rows, step;
+      const excludedRows = [];
+      function reset() {
+        cancelAnimationFrame(frame);
+        ghost?.remove();
+        line?.remove();
+        for (const r of rows ?? []) r.node.style.translate = "";
+        node.onpointermove = node.onpointerup = node.onlostpointercapture = node.onpointercancel = null;
         node.removeAttribute("aria-grabbed");
-      };
-      node.onlostpointercapture = reset;
-      node.onpointermove = move => {
-        if (Math.hypot(e.clientX - move.clientX, e.clientY - move.clientY) < 5) return;
+      }
+      function start() {
         node.setAttribute("aria-grabbed","true");
-        if (over) delete over.dataset.over;
-        over = document.elementFromPoint(move.clientX, move.clientY)?.closest("[data-drop-before]");
-        if (!tree.contains(over)) { over = null; return; }
-        over.dataset.over = "yes";
+        ghost = node.cloneNode(true);
+        ghost.inert = true;
+        ghost.classList.add("ri-floating");
+        ghost.style.width = node.getBoundingClientRect().width + "px";
+        ghost.setAttribute("aria-hidden","true");
+        line = el("span",{className:"ri-drop"});
+        panel.append(ghost,line);
+        const entries = [...tree.querySelectorAll(".ri-entry")];
+        let index = 0;
+        rows = [];
+        function visit(items,parent,skip) {
+          for (const item of items) {
+            const row = {node:entries[index++],item,parent,depth:parent ? parent.depth+1 : 0};
+            const excluded = skip || item === moving;
+            if (excluded) excludedRows.push(row.node);
+            else rows.push(row);
+            visit(item.children,row,excluded);
+          }
+        }
+        visit(doc.items,null,false);
+        step = parseFloat(getComputedStyle(tree).getPropertyValue("--ri-step")) || 22;
+      }
+      function preview() {
+        const {clientX:x,clientY:y} = pointer;
+        ghost.style.left = x+14+"px";
+        ghost.style.top = y+14+"px";
         const box = tree.getBoundingClientRect();
-        if (move.clientY < box.top + 28) tree.scrollTop -= 14;
-        if (move.clientY > box.bottom - 28) tree.scrollTop += 14;
+        const inside = x>=box.left && x<=box.right && y>=box.top && y<=box.bottom;
+        if (!inside || excludedRows.some(n=>{
+          const rect = n.getBoundingClientRect();
+          return y>=rect.top && y<rect.bottom;
+        })) {
+          target = null;
+          line.hidden = true;
+          for (const r of rows) r.node.style.translate = "";
+          return;
+        }
+        // offsetTop is independent of the animated gap.
+        const origin = box.top + tree.clientTop - tree.scrollTop;
+        let gap = rows.findIndex(r=>origin+r.node.offsetTop+r.node.offsetHeight*.75>y);
+        if (gap<0) gap = rows.length;
+        const hit = rows[gap];
+        let parent;
+        const end = tree.querySelector('[data-drop-before=""]');
+        if (hit && y>=origin+hit.node.offsetTop+hit.node.offsetHeight*.25) {
+          parent = hit;
+          gap++;
+        } else if (y<origin+end.offsetTop) {
+          const depth = Math.max(0,Math.round((x-box.left-18)/step));
+          parent = rows[gap-1];
+          while (parent && parent.depth>=depth) parent = parent.parent;
+        }
+        // An ancestor-level insertion must follow all its descendants.
+        while (gap<rows.length && rows[gap].depth>(parent ? parent.depth+1 : 0)) gap++;
+        const before = rows[gap];
+        const dest = parent?.item.children ?? doc.items;
+        const at = before && before.parent?.item === parent?.item ? dest.indexOf(before.item) : dest.length;
+        if (target?.dest === dest && target.at === at) return;
+        target = {dest,at,anchor:before?.node ?? end};
+        const copy = structuredClone(doc.items);
+        const old = locate(copy,moving.uid);
+        if (old) old.items.splice(old.index,1);
+        const siblings = parent ? locate(copy,parent.item.uid).item.children : copy;
+        const index = at - Number(dest.slice(0,at).includes(moving));
+        siblings.splice(index,0,moving);
+        const labels = new Map();
+        builderModel({...doc,items:copy},[...lookup.values()],[],labels);
+        line.replaceChildren(el("span",{textContent:"→ " + (labels.get(moving.uid) || "–")}));
+        line.hidden = false;
+        line.style.left = box.left+12+(parent ? (parent.depth+1)*step : 0)+"px";
+        line.style.right = innerWidth-box.right+12+"px";
+        rows.forEach((r,i)=>r.node.style.translate = i>=gap ? "0 14px" : "");
+      }
+      function tick() {
+        if (!node.isConnected) return reset();
+        const b = tree.getBoundingClientRect(), {clientX:x,clientY:y} = pointer;
+        if (x>=b.left && x<=b.right && y>=b.top && y<=b.bottom) {
+          const delta = y<b.top+28 ? -8 : y>b.bottom-28 ? 8 : 0;
+          if (delta) { tree.scrollTop += delta; preview(); }
+        }
+        if (target) {
+          const top = b.top+tree.clientTop+target.anchor.offsetTop-tree.scrollTop;
+          line.style.top = Math.min(b.bottom-10,Math.max(b.top+10,top))+"px";
+          line.hidden = false;
+        }
+        frame = requestAnimationFrame(tick);
+      }
+      node.onlostpointercapture = node.onpointercancel = reset;
+      node.onpointermove = move => {
+        pointer = move;
+        if (!ghost) {
+          if (Math.hypot(e.clientX-move.clientX,e.clientY-move.clientY)<5) return;
+          start();
+          frame = requestAnimationFrame(tick);
+        }
+        preview();
       };
       node.onpointerup = () => {
         reset();
-        if (!over) return;
-        const before = over.dataset.dropBefore;
-        if (payload.note) add(payload.note, before);
-        else { movePlacement(doc.items, payload.uid, "drop", before); changed(); }
+        if (!target) return;
+        if (payload.note && describe) return add(payload.note);
+        const {dest,at} = target;
+        const old = locate(doc.items,moving.uid);
+        const index = at - Number(dest.slice(0,at).includes(moving));
+        if (old) old.items.splice(old.index,1);
+        dest.splice(index,0,moving);
+        changed(moving.uid,true);
       };
     };
   }
@@ -3475,7 +3574,22 @@ export function documentPanel(context, pool) {
     if(describe) library.prepend(hint(describe==="history"?t("Choose the history note"):t("Choose a description note")));
     drawList();
   }
-  function changed() { render(); void save(); }
+  function changed(focusId, settle = false) {
+    const positions = [list,tree];
+    for (let p = panel; p; p = p.parentElement) positions.push(p);
+    const scroll = positions.map(p=>[p,p.scrollLeft,p.scrollTop]);
+    render();
+    for (const [p,x,y] of scroll) { p.scrollLeft=x; p.scrollTop=y; }
+    const entry = focusId && [...tree.children].find(n=>n.dataset.dropBefore===focusId);
+    if (entry) {
+      entry.querySelector("summary").focus({preventScroll:true});
+      const b = tree.getBoundingClientRect(), r = entry.getBoundingClientRect();
+      tree.scrollTop += Math.min(0,r.top-b.top) || Math.max(0,r.bottom-b.bottom);
+      if (settle && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+        entry.animate([{transform:"translateY(-5px)",opacity:.65},{transform:"none",opacity:1}],{duration:160});
+    }
+    void save();
+  }
   // Templates and profiles belong to the same optimistic revision as their
   // placements. A profile can never read a half-updated set of row ids.
   const expanded = new Set();
@@ -3785,7 +3899,7 @@ export function documentPanel(context, pool) {
       }
       const controls = row();
       for (const [glyph, action, name] of [["↑",-1,t("Move up")],["↓",1,t("Move down")],["→","indent",t("Indent")],["←","outdent",t("Outdent")]]) {
-        controls.append(button(glyph, () => { movePlacement(doc.items,item.uid,action); changed(); }, name));
+        controls.append(button(glyph, () => { movePlacement(doc.items,item.uid,action); changed(item.uid); }, name));
       }
       const numbered = num == null ? item.numbered !== false : !!num;
       const toggle = button(numbered ? t("Numbered") : t("Unnumbered"), () => { item.numbered = !numbered; changed(); });
@@ -3800,7 +3914,7 @@ export function documentPanel(context, pool) {
         describe = describe === item ? null : item; render();
       }));
       if (item.chapter && item.noteId) controls.append(button(t("Detach"), () => { delete item.noteId; changed(); }));
-      controls.append(button("×", () => { items.splice(index,1,...item.children); describe = null; changed(); }, t("Remove placement")));
+      controls.append(button("×", () => { items.splice(index,1,...item.children); describe = null; changed((items[index] ?? items[index-1])?.uid); }, t("Remove placement")));
       for(const b of controls.children) if(b.textContent.length===1) b.textContent=b.title;
       const menu=el("details",{className:"ri-actions"},[el("summary",{textContent:"⋯",ariaLabel:t("Actions")}),controls]);
       menu.onkeydown=e=>{if(e.key==="Escape"){menu.open=false;menu.firstChild.focus();}};
@@ -3907,7 +4021,7 @@ export function documentPanel(context, pool) {
         panel.inert = false;
         if (!failed) await open(null);
       }));
-    const chapter = button(t("+ Add chapter"), () => { doc.items.push({uid:uid(),chapter:true,label:t("Chapter"),children:[]}); changed(); });
+    const chapter = button(t("+ Add chapter"), () => { doc.items.push({uid:uid(),chapter:true,label:t("Chapter"),children:[]}); changed(doc.items.at(-1).uid); });
     tree.replaceChildren();
     numbers.clear();
     numbering.clear();

@@ -99,7 +99,7 @@ try {
   assert.match(await notes.first().getAttribute("title"),/1\.1, 2\.1/);
   await entries.nth(2).locator("summary").click();
   await entries.nth(2).getByLabel("Move up").click();
-  await entries.nth(3).dragTo(entries.first());
+  await entries.nth(3).dragTo(entries.first(),{targetPosition:{x:10,y:2}});
   assert.match(await entries.first().innerText(),/Rose/);
   await page.evaluate(()=>mount());
   await click("Garden");
@@ -373,6 +373,43 @@ try {
   assert.match(extracted,/Public tail/);
   assert.doesNotMatch(extracted,/CANARY/);
   console.log("Public PDF text contains visible rows and zero canaries");
+  await page.evaluate(async()=>{
+    db.clear();
+    const items = Array.from({length:200},(_,i)=>{
+      const id="field"+i, title="Field observation "+(i+1);
+      rows.push({id,title,type:"note",content:"Clear sky"});
+      return {uid:"u"+i,noteId:id,label:title,children:[]};
+    });
+    db.set("doc:survey",{version:1,value:{schema:1,doc:{title:"Survey",items}}});
+    await mount();
+  });
+  await click("Survey");
+  await page.evaluate(()=>document.querySelectorAll(".ri-scroll").forEach(n=>n.scrollTop=n.scrollHeight));
+  const retained = async()=>assert.ok(await page.evaluate(()=>
+    [...document.querySelectorAll(".ri-scroll")].every(n=>n.scrollTop>3000) &&
+    document.activeElement.matches(".ri-entry summary")));
+  await notes.last().locator("button").click();
+  await retained();
+  for (const action of ["Indent","Outdent","Move up","Remove placement"]) {
+    await page.keyboard.press("Enter");
+    await page.locator(".ri-actions[open]").getByLabel(action,{exact:true}).click();
+    await retained();
+  }
+  const b = await entries.nth(196).boundingBox();
+  await notes.last().hover();
+  await page.mouse.down();
+  await page.mouse.move(b.x+12,b.y+2);
+  const marker = page.locator(".ri-drop");
+  assert.equal(await marker.textContent(),"→ 197");
+  await page.mouse.move(b.x+52,b.y+2);
+  assert.equal(await marker.textContent(),"→ 196.1");
+  await page.mouse.up();
+  await retained();
+  assert.equal(await entries.nth(196).locator(".ri-num").innerText(),"196.1");
+  await entries.nth(196).dragTo(entries.nth(193));
+  await retained();
+  assert.equal(await entries.nth(194).locator(".ri-num").innerText(),"194.1");
+  console.log("200 placements: scroll, focus, add, move, remove, indent and drag levels passed");
   assert.deepEqual(errors,[]);
   console.log("Document storage, filters, pointer drag, repeats, conflict and missing notes passed");
 } finally { await browser.close(); }
