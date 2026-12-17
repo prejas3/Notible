@@ -2057,7 +2057,7 @@ export default {
   manifest: {
     id: "notible.reportit",
     name: "ReportIt",
-    version: "0.8.2",
+    version: "0.9.0",
     apiVersion: "1.31",
     description: "Create a quick PDF report or build a reusable document from notes, templates and reader profiles.",
     author: "Notible",
@@ -2329,6 +2329,7 @@ export function documentSections(root, notes, options = {}) {
   if (fields.template && template?.fields?.reportit !== "template") stop(template?.error || "template", null, fields.template);
   if (template?.errors?.length) stop("syntax", { note: template, title: template.title }, template.errors.join(", "));
   const layouts = options.tree?.layouts ?? template?.fields?.layouts ?? {};
+  const chosen = (Array.isArray(options.tree?.properties) ? options.tree.properties : []).filter(key => typeof key === "string");
   const items = [];
   function visit(parent, prefix = "", counter = { value: 0 }, depth = 1, inherited = false) {
     for (const node of parent.children) {
@@ -2366,7 +2367,7 @@ export function documentSections(root, notes, options = {}) {
   const visible = new Set(items);
   const sections = items.map(node => {
     const { note, title, number } = node;
-    let blocks = [];
+    let blocks = [], properties = [];
     if (node.ref) {
       const target = first.get(note?.id);
       if (target == null) issue("reference", node);
@@ -2374,10 +2375,22 @@ export function documentSections(root, notes, options = {}) {
     } else if (note) {
       const kind = note.fields.kind ?? note.type;
       const layout = Object.hasOwn(layouts, kind) ? layouts[kind] : null;
+      // NO-388 FIELD-HIDE: hiding a property also hides a template row that prints it.
+      const hiddenField = from => from?.startsWith("props.") &&
+        profile.rules.some(rule => rule.type === "field" && rule.name === from.slice(6));
       const filtered = layout && profile?.rules ? {...layout,rows:layout.rows.filter(row =>
         !(row.from?.startsWith("section.") && hiddenHeading(profile.rules, row.from.slice(8))) &&
+        !hiddenField(row.from) &&
         !profile.rules.some(rule => rule.type === "row" && rule.kind === kind && rule.id === row.id))} : layout;
-      blocks = mappedBlocks(node, filtered, issue);
+      // NO-388 BLOCK-HIDE: body and section.X rows both read the stripped body.
+      const shown = profile?.rules ? { ...note, body: hideBlocks(note.body, profile.rules).text } : note;
+      blocks = mappedBlocks({ ...node, note: shown }, filtered, issue);
+      // NO-388 DOC-PROPS: a template row from props.X already prints X.
+      const owned = new Set((Array.isArray(layout?.rows) ? layout.rows : []).map(row => row?.from));
+      properties = chosen.filter(key => !owned.has("props." + key) &&
+        !profile?.rules?.some(rule => rule.type === "field" && rule.name === key))
+        .map(key => ({ label: propertyLabel(note.fields, key), value: propertyText(note.fields[key]) }))
+        .filter(p => p.value);
       if (node.diagram || layout?.diagram === true) {
         const diagram = chainDiagram(node, resolve, allowed, profile, issue);
         if (diagram) blocks.push(diagram);
@@ -2395,7 +2408,7 @@ export function documentSections(root, notes, options = {}) {
       collect(node);
       if (jobs.length) blocks.push({kind:"code",lang:"mermaid",text:jobDiagram(jobs)});
     }
-    return { title, number, depth: node.depth, blocks };
+    return { title, number, depth: node.depth, blocks, properties };
   });
   return { tree, sections: blocked ? [] : sections, diagnostics, blocked };
 }
@@ -2649,6 +2662,110 @@ function matchesProperty(source, rule) {
   const value = source.fields[rule.name];
   return (Array.isArray(value) ? value : [value]).some(v => v != null && String(v) === rule.value);
 }
+// NO-388 BLOCK-HIDE: profile rules that drop whole block types from a note's
+// body. The scanner mirrors renderMarkdown (and Core's `::: columns` block) so
+// a hidden block disappears exactly where it would have printed.
+export const BLOCK_KINDS = ["code","mermaid","compare","query","image","quote","divider","table","task","columns"];
+const fenceKind = lang => ({mermaid:"mermaid",compare:"compare",notible:"query"})[lang] ?? "code";
+const INLINE_IMAGE = /!\[[^\]]*\]\([^)\s]+(?:\s+"[^"]*")?\)/g;
+export function blocksIn(text) {
+  const lines = String(text ?? "").split("\n"), found = [];
+  const listItem = /^(\s*)([-*+]|\d+\.)\s+(.*)$/;
+  const separator = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      const close = new RegExp("^\\s*" + fence[1][0] + "{3,}\\s*$");
+      let end = i + 1;
+      while (end < lines.length && !close.test(lines[end])) end++;
+      const lang = fence[2].trim().split(/\s+/)[0].toLowerCase();
+      found.push({kind:fenceKind(lang),lang,start:i,end:Math.min(end + 1,lines.length)});
+      i = end + 1;
+      continue;
+    }
+    if (/^:::\s+columns\s*$/u.test(line)) {
+      let end = i + 1;
+      while (end < lines.length && lines[end].trim() !== ":::") end++;
+      found.push({kind:"columns",start:i,end:Math.min(end + 1,lines.length)});
+      i = end + 1;
+      continue;
+    }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { found.push({kind:"divider",start:i,end:i + 1}); i++; continue; }
+    if (/^#{1,6}\s/.test(line)) { i++; continue; }
+    if (/^\s*!\[[^\]]*\]\([^)\s]+(?:\s+"[^"]*")?\)\s*$/.test(line)) { found.push({kind:"image",start:i,end:i + 1}); i++; continue; }
+    if (/^\s*>\s?/.test(line)) {
+      let end = i;
+      while (end < lines.length && /^\s*>\s?/.test(lines[end])) end++;
+      found.push({kind:"quote",start:i,end});
+      i = end;
+      continue;
+    }
+    if (line.includes("|") && separator.test(lines[i + 1] ?? "") && lines[i + 1].includes("|")) {
+      let end = i + 2;
+      while (end < lines.length && lines[end].trim() && lines[end].includes("|")) end++;
+      found.push({kind:"table",start:i,end});
+      i = end;
+      continue;
+    }
+    const item = listItem.exec(line);
+    if (item && /^\[[ xX]\]\s+/.test(item[3])) {
+      // A checklist item owns the indented plain lines renderMarkdown folds into it.
+      let end = i + 1;
+      while (end < lines.length && lines[end].trim() && /^\s+\S/.test(lines[end]) && !listItem.test(lines[end])) end++;
+      found.push({kind:"task",start:i,end});
+      i = end;
+      continue;
+    }
+    for (const _ of line.matchAll(INLINE_IMAGE)) found.push({kind:"image",start:i,end:i + 1,inline:true});
+    i++;
+  }
+  return found;
+}
+function blockRuleHides(rules, block) {
+  return rules.some(rule => rule.type === "block" && rule.block === block.kind &&
+    (block.kind !== "code" || !rule.lang || rule.lang === block.lang));
+}
+export function hideBlocks(text, rules) {
+  const hidden = (rules ?? []).some(rule => rule.type === "block")
+    ? blocksIn(text).filter(block => blockRuleHides(rules, block)) : [];
+  if (!hidden.length) return {text: String(text ?? ""), removed: 0};
+  const lines = String(text).split("\n");
+  // Walk backwards so earlier line numbers stay valid. A removed block leaves
+  // one blank line, which keeps the paragraphs around it apart; a checklist
+  // item leaves nothing, so the rest of its list stays one list.
+  for (const block of [...hidden].reverse()) {
+    if (block.inline) {
+      if (lines[block.start] == null) continue;
+      const rest = lines[block.start].replace(INLINE_IMAGE, " ").replace(/\s{2,}/g, " ").trimEnd();
+      lines[block.start] = rest.trim() ? rest : "";
+      continue;
+    }
+    lines.splice(block.start, block.end - block.start, ...(block.kind === "task" ? [] : [""]));
+  }
+  return {text: lines.join("\n"), removed: hidden.length};
+}
+
+// NO-388 DOC-PROPS: a property's printed label and value, as Quick report shows them.
+function propertyLabel(fields, key) {
+  const custom = Array.isArray(fields?._customFields) ? fields._customFields.find(f => f?.key === key) : null;
+  return typeof custom?.label === "string" && custom.label.trim() ? custom.label : propLabelOf(key);
+}
+function propertyText(value) {
+  if (Array.isArray(value)) return value.filter(v => v != null && typeof v !== "object").map(String).filter(v => v.trim()).join(", ");
+  return value == null || typeof value === "object" ? "" : String(value).trim();
+}
+// Keys a person set on the note: schema/custom fields and plain props, never
+// ReportIt's own structure or Core bookkeeping.
+const structuralField = key => key.startsWith("_") || internalField(key) ||
+  ["reportit","steps","assets","audience","layouts","profiles","previousTitles","aliases","titleAliases","trashed"].includes(key);
+export function documentPropertyKeys(sources) {
+  const keys = new Map();
+  for (const source of sources) for (const [key, value] of Object.entries(source.fields))
+    if (!structuralField(key) && propertyText(value) && !keys.has(key)) keys.set(key, propertyLabel(source.fields, key));
+  return keys;
+}
+
 function isJob(note) {
   return ["job","zadanie"].includes(String(note?.fields.kind ?? note?.type).toLowerCase());
 }
@@ -2684,6 +2801,7 @@ export function builderModel(doc, rows, coverLogos, numbers) {
   fields.subtitle = doc.subtitle;
   fields.date = doc.date;
   tree.layouts = doc.layouts;
+  tree.properties = doc.properties;
   fields.profiles = doc.profiles;
   fields.profile = doc.profile;
   const selected = doc.profile && doc.profiles?.[doc.profile];
@@ -3085,6 +3203,28 @@ export function documentPanel(context, pool) {
     if (sample) box.append(picker(t("Sample") + " · " + sample.title,samples.map(n=>[n.id,n.title]),id=>{sampleId=id;render();}),mini);
     refresh();
   }
+  // NO-388 DOC-PROPS: one document-wide choice, printed under each note's heading.
+  function drawProperties(sources) {
+    const box = group(t("Properties to show"));
+    box.append(hint(t("Chosen properties print under the heading of every note that has them.")));
+    const found = documentPropertyKeys(sources);
+    const chosen = Array.isArray(doc.properties) ? doc.properties : [];
+    for (const key of chosen) if (!found.has(key)) found.set(key, propLabelOf(key));
+    const chips = el("div", { className: "reportit-typechips" });
+    for (const [key, name] of found) {
+      const chip = button(name, () => {
+        doc.properties = chosen.includes(key) ? chosen.filter(k => k !== key) : [...chosen, key];
+        changed();
+      });
+      if (name !== key) chip.title = name + " (" + key + ")";
+      chip.dataset.on = chosen.includes(key) ? "yes" : "no";
+      chip.setAttribute("aria-pressed", String(chosen.includes(key)));
+      chips.append(chip);
+    }
+    if (!found.size) chips.append(hint(t("None of the notes in this document have a property.")));
+    box.append(chips);
+    options.append(box);
+  }
   function drawProfiles(catalog, sources) {
     doc.profiles ??= {};
     const switcher = row();
@@ -3097,7 +3237,7 @@ export function documentPanel(context, pool) {
     for (const [id,p] of Object.entries(doc.profiles)) select(id,p.name || id);
     summary.append(switcher);
     const box = group(t("Profiles"));
-    box.append(hint(t("Hide rows, headings or notes for selected readers.")));
+    box.append(hint(t("Hide rows, headings, notes, properties or block types for selected readers.")));
     options.append(box);
     const add = button(t("New profile"),()=>{
       const id = uid();
@@ -3136,12 +3276,19 @@ export function documentPanel(context, pool) {
     collect(doc.items);
     const byId = new Map(sources.map(n=>[n.id,n]));
     const targets = placed.map(id=>byId.get(id)).filter(Boolean);
+    const blockNames = {code:t("Code blocks"),mermaid:t("Mermaid diagrams"),compare:t("Code comparison"),query:t("Live lists"),
+      image:t("Images"),quote:t("Quotes"),divider:t("Dividers"),table:t("Markdown tables"),task:t("Task lists"),columns:t("Columns")};
+    const fieldNames = documentPropertyKeys(targets);
     const labelOf = r => {
       if (r.type==="heading") return t("Hide heading") + " · " + r.name;
       if (r.type==="property") return t("Hide note") + " · " + r.name + " = " + r.value;
+      if (r.type==="block") return t("Hide blocks") + " · " + (blockNames[r.block] ?? r.block) + (r.lang ? " · " + r.lang : "");
+      if (r.type==="field") return t("Hide property") + " · " + (fieldNames.get(r.name) ?? propLabelOf(r.name));
       return t("Hide row") + " · " + r.kind + " · " + (doc.layouts?.[r.kind]?.rows.find(f=>f.id===r.id)?.label ?? r.label);
     };
     const counts = r => targets.filter(n=>{
+      if (r.type==="block") return blocksIn(n.body).some(block => blockRuleHides([r],block));
+      if (r.type==="field") return Boolean(propertyText(n.fields[r.name]));
       if (r.type==="property") return matchesProperty(n,r);
       if (r.type==="heading") return [...audienceLines(n.body)].some(({heading,content})=>heading && headingKey(content.slice(heading[0].length)) === headingKey(r.name));
       return (n.fields.kind ?? n.type)===r.kind && doc.layouts?.[r.kind]?.rows.some(f=>f.id===r.id);
@@ -3162,6 +3309,11 @@ export function documentPanel(context, pool) {
       const name = labelOf(rule);
       if (!rules.some(r=>labelOf(r)===name)) choices.set(name,rule);
     }
+    // NO-388 BLOCK-HIDE: one rule per "/" menu block type, code also per language found.
+    for (const block of BLOCK_KINDS) offer({type:"block",block});
+    const languages = new Set(targets.flatMap(n => blocksIn(n.body).filter(b => b.kind === "code" && b.lang).map(b => b.lang)));
+    for (const lang of [...languages].sort()) offer({type:"block",block:"code",lang});
+    for (const name of Array.isArray(doc.properties) ? doc.properties : []) offer({type:"field",name});
     for (const [kind,layout] of Object.entries(doc.layouts ?? {}))
       for (const field of layout.rows) offer({type:"row",kind,id:field.id,label:field.label});
     for (const paths of catalog.kinds.values())
@@ -3345,6 +3497,8 @@ export function documentPanel(context, pool) {
     builderModel(doc, [...lookup.values()], [], numbering);
     drawTree(doc.items);
     drawParts();
+    const placedSources = notes.filter(note => numbers.has(note.id)).map(documentSource);
+    drawProperties(placedSources);
     const end = hint(t("Drop here to append"));
     dropAt(end);
     tree.append(end);

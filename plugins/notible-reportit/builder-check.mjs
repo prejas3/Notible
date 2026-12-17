@@ -230,6 +230,53 @@ try {
   assert.doesNotMatch(await page.locator(".reportit-preview-wrap").textContent(),/Bloom/);
   await page.evaluate(()=>app.dispose());
   await page.setViewportSize({width:1450,height:960});
+  // NO-388: a job note with a schedule, a description and SQL/XML blocks.
+  await page.evaluate(() => {
+    const f = "```";
+    rows.push({id:"jobnote",type:"note",title:"Ledger export",
+      props:{kind:"job",cf_sched:"30 min",_customFields:[{key:"cf_sched",label:"Scheduled"}]},
+      content:["## Description","Copies the harbour ledger every half hour.",f+"sql","SELECT CANARYSQL;",f,"Then the archive.",f+"xml","<CANARYXML/>",f,"> CANARYQUOTE"].join("\n")});
+    window.app = surface();
+  });
+  await click("Document");
+  await page.getByPlaceholder("Document title").fill("Jobs");
+  await click("Create");
+  await click("Add note · Ledger export");
+  await page.getByText("Properties to show",{exact:true}).click();
+  await click("Scheduled");
+  assert.equal(await page.getByRole("button",{name:"Scheduled",exact:true}).getAttribute("aria-pressed"),"true");
+  await page.getByText("Profiles",{exact:true}).click();
+  await click("New profile");
+  await page.getByPlaceholder("Profile name").fill("Klient");
+  await page.getByPlaceholder("Profile name").blur();
+  await page.getByText("Add hiding rule",{exact:true}).click();
+  for (const name of ["Hide blocks · Code blocks","Hide blocks · Code blocks · sql","Hide blocks · Code blocks · xml",
+    "Hide blocks · Mermaid diagrams","Hide blocks · Images","Hide blocks · Quotes","Hide blocks · Dividers","Hide blocks · Markdown tables",
+    "Hide blocks · Task lists","Hide blocks · Columns","Hide blocks · Code comparison","Hide blocks · Live lists","Hide property · Scheduled"])
+    assert.equal(await page.getByRole("button",{name,exact:true}).count(),1,name);
+  await click("Hide blocks · Code blocks");
+  await page.getByRole("button",{name:"Hide blocks · Code blocks · 1 ×"}).waitFor();
+  await page.getByText("Add hiding rule",{exact:true}).click();
+  await click("Hide blocks · Columns");
+  assert.equal(await page.getByRole("button",{name:"Hide blocks · Columns · 0 ×"}).getAttribute("data-empty"),"yes");
+  await click("Preview document");
+  const pages = page.locator(".ri-pages");
+  await pages.getByText("Copies the harbour ledger every half hour.").waitFor();
+  const shown = await pages.innerText();
+  assert.match(shown,/Scheduled\s*30 min/);
+  assert.match(shown,/CANARYQUOTE/);
+  assert.doesNotMatch(shown,/CANARYSQL|CANARYXML/);
+  assert.equal(await pages.locator(".rp-section-props dt").count(),1);
+  await click("Edit selection");
+  await click("Full");
+  await click("Preview document");
+  await pages.getByText("SELECT CANARYSQL;").waitFor();
+  assert.match(await pages.innerText(),/Scheduled\s*30 min/);
+  const saved = await page.evaluate(()=>[...db.values()].map(r=>r.value.doc).find(d=>d.title==="Jobs"));
+  assert.deepEqual(saved.properties,["cf_sched"]);
+  assert.deepEqual(Object.values(saved.profiles)[0].rules,[{type:"block",block:"code"},{type:"block",block:"columns"}]);
+  await page.evaluate(()=>{app.dispose(); rows.pop();});
+  console.log("NO-388 property picker, block rules, counts and preview passed");
   await page.evaluate(async () => {
     const notes = [
       {id:"x",title:"CANARYJOB",type:"note",props:{kind:"job",access:"private"},content:"CANARYCONTENT"},
