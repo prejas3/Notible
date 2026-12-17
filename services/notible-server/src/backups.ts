@@ -537,6 +537,11 @@ export class Backups {
       this.update({ attempt: s.now() });
       try {
         const item = await this.create("scheduled", "scheduler");
+        // The version exists and is verified: today's run is done. A failed
+        // drill below must not make the hourly retry take another full copy
+        // (it would fill the backup disk). It also skips pruning, and the
+        // next scheduled run tries the drill again.
+        this.update({ lastRun: today });
         if (!state.lastTest || s.now() - state.lastTest >= 7 * 86400000) {
           await this.stage(this.parent, item.id, "test");
           this.update({ lastTest: s.now(), tested: item.id });

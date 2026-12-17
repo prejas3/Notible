@@ -163,6 +163,23 @@ test("daily scheduling, weekly drills, keep buckets and protected manual version
     }));
     const kept = keep(versions, defaults);
     assert(kept.has("6") && kept.size >= 12 && kept.size <= 17);
+    // A failing weekly drill must not turn the hourly retry into a new full
+    // backup every hour.
+    now += 7 * 86400000;
+    const drill = (b as any).stage;
+    (b as any).stage = async (...args: any[]) => {
+      if (args[2] === "test") throw Error("Insufficient storage space");
+      return drill.apply(b, args);
+    };
+    const before = (await b.list()).length;
+    await assert.rejects(b.tick());
+    now += 3600000;
+    await b.tick();
+    now += 3600000;
+    await b.tick();
+    assert.equal((await b.list()).length, before + 1);
+    assert.match(b.status().error ?? "", /failed/);
+    (b as any).stage = drill;
   } finally {
     s.close();
   }
