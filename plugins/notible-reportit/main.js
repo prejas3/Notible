@@ -518,6 +518,212 @@ export function reportModel({ title, description, dateText, sections, footer, co
   };
 }
 
+// ---------------------------------------------------------------- Markdown export
+// NO-397: the same model the PDF prints (profile already applied) as one
+// GitHub-flavoured Markdown file that Notible's own import reads back. Pictures
+// go to assets/ beside it, so a document with pictures is saved as a .zip.
+
+/** GitHub's heading anchor: lower case, punctuation dropped, spaces to dashes,
+ *  a repeat gets -1, -2. One slugger per file, fed every heading in order. */
+export function markdownSlugger() {
+  const seen = new Map();
+  return (text) => {
+    const base = String(text ?? "").toLowerCase().trim()
+      .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "").replace(/ /g, "-");
+    let slug = base;
+    while (seen.has(slug)) {
+      seen.set(base, seen.get(base) + 1);
+      slug = base + "-" + seen.get(base);
+    }
+    seen.set(slug, 0);
+    return slug;
+  };
+}
+
+/** Text stays as written unless, unescaped, it would read as formatting:
+ *  Notible's editor shows Markdown source, so every escape is visible there. */
+function mdEscape(value) {
+  const text = String(value ?? "");
+  const read = parseInline(text);
+  if (read.length === 1 && read[0].kind === "text" && read[0].text === text && !/<|\[[^\]]*\]\(/.test(text)) return text;
+  return text.replace(/[\\`*_[\]<]/g, "\\$&").replace(/=(?==)/g, "\\=");
+}
+
+function mdInline(inline, cell = false) {
+  // Escaped text comes back as one span per character: judge the run as a whole.
+  const spans = [];
+  for (const span of Array.isArray(inline) ? inline : []) {
+    const last = spans.at(-1);
+    if (span.kind === "text" && last?.kind === "text") last.text += String(span.text ?? "");
+    else spans.push({ ...span });
+  }
+  const out = spans.map((span) => {
+    const text = String(span.text ?? "");
+    if (span.kind === "strong") return "**" + mdEscape(text) + "**";
+    if (span.kind === "em") return "*" + mdEscape(text) + "*";
+    if (span.kind === "hl") return "==" + mdEscape(text) + "==";
+    if (span.kind === "code") {
+      const ticks = "`".repeat(Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length)) + 1);
+      const pad = /^`|`$/.test(text) ? " " : "";
+      return ticks + pad + text + pad + ticks;
+    }
+    if (span.kind === "link") {
+      const href = /[\s()<>]/.test(span.href) ? "<" + String(span.href).replace(/[<>]/g, encodeURIComponent) + ">" : span.href;
+      return "[" + mdEscape(text) + "](" + href + ")";
+    }
+    return mdEscape(text);
+  }).join("");
+  return cell ? out.replace(/\|/g, "\\|") : out;
+}
+
+/** A paragraph must not start a block it never was (a heading, a list item). */
+const mdLine = (text) => text.replace(/^(\s*)(#{1,6}(?=\s)|[-+*](?=\s)|>|~~~|---|:::|```)/, "$1\\$2").replace(/^(\s*\d+)([.)])(?=\s)/, "$1\\$2");
+
+function mdFence(text, lang = "") {
+  const ticks = "`".repeat(Math.max(3, ...(String(text).match(/`{3,}/g) ?? []).map((run) => run.length + 1)));
+  return ticks + lang + "\n" + String(text ?? "") + "\n" + ticks;
+}
+
+export function markdownFromModel(model, dataUris = new Map()) {
+  const slug = markdownSlugger();
+  const assets = new Map();
+  const anchors = [];
+  const out = [];
+  const heading = (level, text) => {
+    const shown = String(text ?? "").replace(/\s+/g, " ").trim();
+    const anchor = slug(shown);
+    out.push("#".repeat(Math.min(6, Math.max(1, level))) + " " + mdEscape(shown));
+    return anchor;
+  };
+  function blocks(list, base) {
+    const parts = [];
+    for (const block of Array.isArray(list) ? list : []) {
+      if (block.kind === "heading") {
+        const level = Math.min(6, base + Math.max(1, (block.level || 3) - 2));
+        const text = (block.inline ?? []).map((span) => span.text ?? "").join("");
+        slug(text);
+        parts.push("#".repeat(level) + " " + mdInline(block.inline));
+      } else if (block.kind === "para") parts.push(mdLine(mdInline(block.inline)));
+      else if (block.kind === "list") {
+        parts.push((block.items ?? []).map((item, i) => {
+          const marker = block.ordered ? (Number(block.start) || 1) + i + ". " : "- ";
+          const box = item.checked === true ? "[x] " : item.checked === false ? "[ ] " : "";
+          return marker + box + mdInline(item.inline);
+        }).join("\n"));
+      } else if (block.kind === "code") parts.push(mdFence(block.text, block.lang ?? ""));
+      else if (block.kind === "quote") parts.push(blocks(block.blocks, base).join("\n\n").split("\n").map((line) => line ? "> " + line : ">").join("\n"));
+      else if (block.kind === "reference") parts.push(t("see") + " [" + mdEscape(block.label) + "](#" + "\u0000ref" + block.target + "\u0000)");
+      else if (block.kind === "fields") {
+        for (const row of block.rows ?? []) {
+          const inner = blocks(row.blocks, base);
+          if (inner.length === 1 && row.blocks[0]?.kind === "para") parts.push("**" + mdEscape(row.label) + ":** " + inner[0]);
+          else parts.push("**" + mdEscape(row.label) + ":**", ...inner);
+        }
+      } else if (block.kind === "table") {
+        const width = Math.max(block.head?.length ?? 0, ...(block.rows ?? []).map((r) => r.length));
+        if (!width) continue;
+        const cells = (row) => "| " + Array.from({ length: width }, (_, c) => mdInline(row?.[c], true) || " ").join(" | ") + " |";
+        const rule = "| " + Array.from({ length: width }, (_, c) => ({ center: ":---:", right: "---:" })[block.align?.[c]] ?? "---").join(" | ") + " |";
+        parts.push([cells(block.head), rule, ...(block.rows ?? []).map(cells)].join("\n"));
+      } else if (block.kind === "columns") for (const cell of block.cells ?? []) parts.push(mdLine(mdInline(cell)));
+      else if (block.kind === "hr") parts.push("---");
+      else if (block.kind === "image") {
+        const src = String(block.src ?? ""), uri = dataUris?.get?.(src);
+        const alt = mdEscape(block.alt ?? "");
+        if (uri && MEDIA_REF.test(src)) {
+          const path = "assets/" + src.slice(6);
+          assets.set(path, uri);
+          parts.push("![" + alt + "](" + path + ")");
+        } else if (/^https?:\/\//i.test(src)) parts.push("![" + alt + "](<" + src.replace(/[<>]/g, encodeURIComponent) + ">)");
+        else parts.push("*" + mdEscape(t("[image unavailable: {name}]", { name: block.alt || t("unnamed") })) + "*");
+      }
+    }
+    return parts;
+  }
+  const cover = model.cover ?? {};
+  heading(1, cover.title || t("Report"));
+  const order = model.parts ?? (model.coverEnabled === false ? ["contents", "body"] : ["cover", "contents", "body"]);
+  const sections = model.sections ?? [];
+  const targets = model.targets ?? sections.map((_, i) => i);
+  for (const part of order) {
+    if (part === "cover") {
+      const lines = [cover.description, cover.dateText].map((v) => String(v ?? "").trim()).filter(Boolean);
+      if (lines.length) out.push(lines.map((line) => "> " + mdEscape(line)).join("\n>\n"));
+    } else if (part === "contents" && targets.length) {
+      heading(2, t("Contents"));
+      out.push(() => targets.map((i) => {
+        const section = sections[i] ?? model.history;
+        const depth = Math.max(0, (section?.depth || 1) - 1);
+        return "  ".repeat(depth) + "- [" + mdEscape(section?.title) + "](#" + (anchors[i] ?? "") + ")";
+      }).join("\n"));
+    } else if (part === "history" && model.history) {
+      anchors[sections.length] = heading(2, model.history.title);
+      out.push(...blocks(model.history.blocks, 2));
+    } else if (part === "body") {
+      sections.forEach((section, i) => {
+        const level = Math.min(6, 1 + (section.depth || 1));
+        anchors[i] = heading(level, section.title);
+        const meta = [section.type ? "*" + mdEscape(section.type) + "*" : "",
+          ...(section.properties ?? []).map((p) => "**" + mdEscape(p.label) + ":** " + mdEscape(p.value))].filter(Boolean);
+        if (meta.length) out.push(meta.join(" · "));
+        out.push(...blocks(section.blocks, level));
+      });
+    }
+  }
+  const markdown = out.map((part) => typeof part === "function" ? part() : part).join("\n\n")
+    .replace(/\u0000ref(\d+)\u0000/g, (_, i) => anchors[i] ?? "") + "\n";
+  return { markdown, assets: [...assets].map(([path, uri]) => ({ path, uri })) };
+}
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+
+/** A .zip with stored (uncompressed) entries: enough for one Markdown file
+ *  and its pictures, which are compressed already. */
+export function zipFiles(files) {
+  const enc = new TextEncoder(), chunks = [], central = [];
+  let offset = 0;
+  const u16 = (v) => [v & 255, (v >>> 8) & 255];
+  const u32 = (v) => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+  for (const { path, bytes } of files) {
+    const name = enc.encode(path);
+    let crc = 0xffffffff;
+    for (const b of bytes) crc = CRC_TABLE[(crc ^ b) & 255] ^ (crc >>> 8);
+    crc = (crc ^ 0xffffffff) >>> 0;
+    const common = [...u16(20), ...u16(0x800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(crc), ...u32(bytes.length), ...u32(bytes.length), ...u16(name.length), ...u16(0)];
+    const local = Uint8Array.from([...u32(0x04034b50), ...common]);
+    chunks.push(local, name, bytes);
+    central.push(Uint8Array.from([...u32(0x02014b50), ...u16(20), ...common, ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(offset)]), name);
+    offset += local.length + name.length + bytes.length;
+  }
+  const size = central.reduce((n, c) => n + c.length, 0);
+  const end = Uint8Array.from([...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(files.length), ...u16(files.length), ...u32(size), ...u32(offset), ...u16(0)]);
+  const all = new Uint8Array(offset + size + end.length);
+  let at = 0;
+  for (const part of [...chunks, ...central, end]) { all.set(part, at); at += part.length; }
+  return all;
+}
+
+const bytesFromDataUri = (uri) => Uint8Array.from(atob(String(uri).split(",")[1] ?? ""), (c) => c.charCodeAt(0));
+function base64FromBytes(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+/** One file to save: plain .md, or .zip with assets/ when pictures came along. */
+export function markdownExportFile(model, dataUris, baseName) {
+  const { markdown, assets } = markdownFromModel(model, dataUris);
+  const name = (String(baseName ?? "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim() || t("Report")).slice(0, 120);
+  const text = new TextEncoder().encode(markdown);
+  if (!assets.length) return { filename: name + ".md", mime: "text/markdown", base64: base64FromBytes(text), markdown };
+  const zip = zipFiles([{ path: name + ".md", bytes: text }, ...assets.map((a) => ({ path: a.path, bytes: bytesFromDataUri(a.uri) }))]);
+  return { filename: name + ".zip", mime: "application/zip", base64: base64FromBytes(zip), markdown };
+}
+
 // ---------------------------------------------------------------- the DOM layer
 
 
@@ -1864,11 +2070,44 @@ function mountSurface(context, { container }) {
     preview.addEventListener("auxclick", activateLink);
     const printBtn = el("button", { type: "button", className: "reportit-print", textContent: t("Print / Save as PDF") });
     const editBtn = el("button", { type: "button", className: "reportit-edit", textContent: t("Edit selection") });
+    // NO-397 EXPORT-FORMATS: one row per format; HTML or DOCX add a row here.
+    let exportSource = null;
+    const exportBtn = el("button", { type: "button", className: "reportit-chip ri-export", textContent: t("Export") });
+    exportBtn.append(icon("chevron"));
+    const exportMenu = el("div", { className: "ri-document-menu ri-export-menu", popover: "auto" });
+    const exportFormats = [
+      { id: "pdf", label: t("PDF (print)…"), run: () => printBtn.click() },
+      { id: "markdown", label: t("Markdown (.md)"), run: () => exportMarkdown() },
+    ];
+    exportMenu.append(...exportFormats.map((format) => {
+      const item = el("button", { type: "button", className: "reportit-chip", textContent: format.label,
+        onclick: () => { exportMenu.hidePopover(); format.run(); } });
+      item.dataset.format = format.id;
+      return item;
+    }));
+    exportBtn.popoverTargetElement = exportMenu;
+    keepPlaced(exportMenu, () => {
+      const rect = exportBtn.getBoundingClientRect();
+      exportMenu.style.top = rect.bottom + 4 + "px";
+      exportMenu.style.left = Math.min(rect.left, innerWidth - 220) + "px";
+      exportMenu.style.right = "auto";
+    });
+    exportMenu.ontoggle = () => { if (exportMenu.matches(":popover-open")) exportMenu.querySelector("button")?.focus(); };
+    async function exportMarkdown() {
+      if (!exportSource) return;
+      try {
+        const file = markdownExportFile(exportSource.model, exportSource.uris, exportSource.model.cover?.title);
+        const path = await context.ui.exportBinaryAs(file.filename, file.base64, file.mime);
+        if (path && !disposed) context.ui.notice(t("Saved to {path}", { path }));
+      } catch (cause) {
+        if (!disposed) context.ui.notice(t("Could not export: {reason}", { reason: String(cause?.message ?? cause) }));
+      }
+    }
     const outline = el("nav", { className: "ri-outline", ariaLabel: t("Document outline") });
     const expand = el("button", {type:"button", className:"reportit-chip"});
     const pages = el("div", {className:"ri-pages"}, [outline, preview]);
     const previewWrap = el("div", { className: "reportit-preview-wrap", hidden: true }, [
-      el("div", { className: "reportit-preview-bar" }, [printBtn, editBtn, expand]),
+      el("div", { className: "reportit-preview-bar" }, [printBtn, exportBtn, exportMenu, editBtn, expand]),
       el("p", { className: "rp-note reportit-preview-note" }),
       pages,
     ]);
@@ -2119,6 +2358,7 @@ function mountSurface(context, { container }) {
       preview.dataset.links = String(documentMode ? model.pdfLinks !== false : quickLinks);
       const documentPages = await renderReport(model, result.uris, root);
       if (disposed) return;
+      exportSource = { model, uris: result.uris };
       preview.replaceChildren(documentPages);
       preview.scrollTop = 0;
 
@@ -2314,6 +2554,10 @@ const styles = `
 .reportit-logo-preview { max-height: 26px; max-width: 90px; object-fit: contain; border: 1px solid var(--notible-border-subtle, var(--notible-border)); border-radius: 4px; }
 .reportit-preview-wrap { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .ri-zoom { display:flex; gap:4px; align-items:center; }
+.reportit-preview-bar .ri-export { display:inline-flex; align-items:center; gap:4px; }
+.reportit-preview-bar .ri-export svg { width:14px; height:14px; }
+.ri-export-menu { width:200px; }
+.ri-document-menu.ri-export-menu button.reportit-chip:last-child { color:inherit; }
 .ri-zoom .ri-document-menu { width:150px; max-height:50vh; overflow:auto; }
 .ri-zoom .ri-document-menu button.reportit-chip:last-child { color:inherit; }
 .ri-zoom-menu button.reportit-chip[aria-current=true] { color:var(--notible-accent); font-weight:600; }
@@ -2638,7 +2882,7 @@ export default {
   manifest: {
     id: "notible.reportit",
     name: "ReportIt",
-    version: "0.10.1",
+    version: "0.11.0",
     apiVersion: "1.31",
     description: "Create a quick PDF report or build a reusable document from notes, templates and reader profiles.",
     author: "Notible",
