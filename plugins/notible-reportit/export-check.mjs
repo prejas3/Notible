@@ -166,6 +166,11 @@ async function run() {
   assert.doesNotMatch(docXml,/SELECT 129/);
   for(const token of ["TOC","Heading1","Heading2","w:tbl","w:drawing","w:hyperlink","☑","Source","w:footerReference"]) assert.ok(docXml.includes(token),token);
   assert.match(parts.get("word/settings.xml").toString(),/updateFields/);
+  // Word 2013+ mode, and the contents lists chapters only: a note's own headings use NoteHeading styles.
+  assert.match(parts.get("word/settings.xml").toString(),/compatibilityMode" w:uri="http:\/\/schemas.microsoft.com\/office\/word" w:val="15"/);
+  assert.match(docXml,/<w:pStyle w:val="NoteHeading\d"\/><\/w:pPr><w:r><w:t xml:space="preserve">Summary</);
+  assert.doesNotMatch(docXml,/<w:pStyle w:val="Heading\d"\/><\/w:pPr><w:r><w:t xml:space="preserve">Summary</);
+  assert.match(parts.get("word/styles.xml").toString(),/w:styleId="NoteHeading1"><w:name w:val="Note heading 1"\/>.*?<w:outlineLvl w:val="9"\/>/);
   assert.match(parts.get("word/footer.xml").toString(),/PAGE/);
   const entries = unpack(packed.base64);
   assert.deepEqual(entries.map(([name]) => name), ["Weather station handbook.md", "assets/0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e.png"]);

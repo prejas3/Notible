@@ -162,7 +162,7 @@ Rozwiń tę sekcję i wybierz Importuj przy dokumencie z wersji 0.2 lub 0.3. Imp
 
 ## Release notes / Informacje o wydaniu
 
-**0.12.0** In either preview choose Export → Word (.docx). Allow field updates when opening to refresh the contents and page numbers. Diagrams are embedded as pictures. / W podglądzie wybierz Eksportuj → Word (.docx). Zezwól na aktualizację pól, aby odświeżyć spis treści i numery stron.
+**0.12.0** In either preview choose Export → Word (.docx). Allow field updates when opening to refresh the contents and page numbers; in LibreOffice Writer choose Tools → Update → Update All. Diagrams are embedded as pictures. / W podglądzie wybierz Eksportuj → Word (.docx). Zezwól na aktualizację pól, aby odświeżyć spis treści i numery stron; w LibreOffice Writer wybierz Narzędzia → Aktualizuj → Aktualizuj wszystko.
 
 In Outline → Notes, use the filter beside search to combine type, workspace, project and folder. Search long lists, remove a chip or clear all. Tasks, issues and custom types with content can join notes in the outline.
 

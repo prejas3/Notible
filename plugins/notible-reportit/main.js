@@ -753,7 +753,9 @@ export async function wordExportFile(model, uris = new Map()) {
   xml("_rels/.rels",relationships(links.pop()));
   for(const name of ["styles","settings","numbering"]) link(name,name+".xml");
   const footer = link("footer","footer.xml");
-  xml("word/settings.xml",'<w:settings'+attrs+'><w:updateFields w:val="true"/></w:settings>');
+  xml("word/settings.xml",'<w:settings'+attrs+'><w:updateFields w:val="true"/>'+
+    // Without it Word opens the file in Compatibility Mode (Word 2007).
+    '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>');
   xml("word/footer.xml",'<w:ftr'+attrs+'><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:fldSimple w:instr="PAGE"/></w:p></w:ftr>');
 
   function style(id,size,props="",format="",name=id) {
@@ -764,10 +766,14 @@ export async function wordExportFile(model, uris = new Map()) {
   const mono = '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>';
   const headings = Array.from({length:9},(_,i)=>style("Heading"+(i+1),Math.max(22,36-i*4),
     '<w:keepNext/><w:spacing w:before="240"/><w:outlineLvl w:val="'+i+'"/>','<w:b/>',"heading "+(i+1)));
+  // A note's own headings look like headings but stay out of the outline, so
+  // Word's contents lists the chapters the PDF contents lists.
+  const noteHeadings = Array.from({length:9},(_,i)=>style("NoteHeading"+(i+1),Math.max(22,36-i*4),
+    '<w:keepNext/><w:spacing w:before="240"/><w:outlineLvl w:val="9"/>','<w:b/>',"Note heading "+(i+1)));
   xml("word/styles.xml",'<w:styles'+attrs+'>'+style("Normal",22,'<w:spacing w:after="120"/>')+
     style("Title",52,"","<w:b/>")+style("Quote",22,'<w:ind w:left="540"/>','<w:i/>')+
     style("Source",18,'<w:shd w:fill="EEF1F4"/><w:spacing w:after="0"/>',mono)+
-    style("Metadata",18)+style("Caption",18,"","<w:b/>")+headings.join("")+
+    style("Metadata",18)+style("Caption",18,"","<w:b/>")+headings.join("")+noteHeadings.join("")+
     '<w:style w:type="character" w:styleId="InlineCode"><w:name w:val="Inline Code"/><w:rPr>'+mono+'</w:rPr></w:style></w:styles>');
   const run = (text,format="") => '<w:r>'+(format?'<w:rPr>'+format+'</w:rPr>':'')+
     '<w:t xml:space="preserve">'+escape(text).replace(/\r?\n/g,'</w:t><w:br/><w:t xml:space="preserve">')+'</w:t></w:r>';
@@ -858,7 +864,7 @@ export async function wordExportFile(model, uris = new Map()) {
     let out="";
     for(const b of list??[]){
       if(b.kind==="para") out+=para(inline(b.inline),base);
-      if(b.kind==="heading") out+=para(inline(b.inline),"Heading"+Math.min(9,depth+Math.max(1,b.level-2)));
+      if(b.kind==="heading") out+=para(inline(b.inline),"NoteHeading"+Math.min(9,depth+Math.max(1,b.level-2)));
       if(b.kind==="quote") out+=await blocks(b.blocks,depth,"Quote");
       if(b.kind==="reference") out+=para(run(t("see")+" "+b.label));
       if(b.kind==="hr") out+=para(run("————————"));
