@@ -1728,6 +1728,11 @@ kbd { border: 1px solid var(--core-line); border-bottom-width: 2px; border-radiu
    (margin) or .core-matrix-detail-part p (muted colour) reached into them and
    faded or shifted the text (Hive #41). The label's own colour and size win. */
 .core-mermaid-diagram svg foreignObject p { margin: 0; color: inherit; font: inherit; line-height: inherit; }
+/* NO-396: Mermaid measures each label on <body>, where a long name without
+   spaces stays on one line. The note's overflow-wrap: anywhere broke it at the
+   label's 120px wrap width instead, and the one-line box hid the rest
+   ("RELAY_MAST_CH…"). Labels wrap as Mermaid measured them. */
+.core-mermaid-diagram, .core-mermaid-viewer { overflow-wrap: normal; word-break: normal; }
 .core-mermaid-diagram-error { font-size: 13px; color: var(--notible-danger); white-space: pre-wrap; }
 .core-mermaid-diagram { position: relative; }
 .core-mermaid-actions { position: absolute; top: 4px; right: 4px; display: flex; gap: 2px; opacity: 0; transition: opacity .15s; }
