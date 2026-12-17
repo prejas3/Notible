@@ -60,6 +60,12 @@ async function refresh(){
  if(s.error)text(health,s.error)
  for(const warning of s.warnings)text(health,warning)
  for(const [name,n] of Object.entries(s.freeBytes))text(health,name+" · "+(n==null?"Unavailable":(n/1073741824).toFixed(2)+" GiB free"))
+ if(s.retired)action(health,"Reclaim old generations ("+s.retired+")",async()=>{
+  if(!confirm("Have you verified the active data and an independent backup? Permanently delete previously indexed blobs from all retired generations?"))return
+  const result=await request("backups/reclaim",{confirm:"reclaim"})
+  await refresh()
+  return "Removed "+result.removed+" old blobs. Generations pending: "+result.pending
+ })
  const list=el("items")
  list.replaceChildren()
  if(!items.length)text(list,"No complete backups here yet.")

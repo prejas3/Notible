@@ -502,6 +502,7 @@ export async function start(
       JSON.stringify({ event: "setup_code", code: accounts.setupCode }),
     );
   const addr = server.address() as import("node:net").AddressInfo;
+  backups.warnIfUnsealed();
   log("listening", { port: addr.port, fingerprint });
   const lan = c.mdns && !c.behindProxy ? lanAddresses(c.host) : [];
   const mdns = lan.length

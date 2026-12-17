@@ -1,4 +1,6 @@
 import test, { type TestContext } from "node:test";
+import promises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -9,6 +11,7 @@ import {
   statSync,
   existsSync,
   mkdirSync,
+  renameSync,
 } from "node:fs";
 import { temporary } from "./fixture.ts";
 import { upload, read } from "./recovery.ts";
@@ -66,11 +69,34 @@ test("online snapshot, safety version, generation switch, rollback, restore on a
     assert.equal(manifest.files.length, 2);
     assert.equal(manifest.schema, 2);
     assert(manifest.version);
+    assert(!b.status().warnings.some((w) => w.includes("TOTP")));
+    // A drill stages SQLite locally, never the encrypted payload.
+    const copy = t.mock.method(promises, "copyFile");
+    syncBuiltinESMExports();
+    try {
+      await b.verify(id, true);
+      assert.equal(copy.mock.calls.length, 1);
+      assert.equal(
+        copy.mock.calls[0].arguments[0],
+        join(one.dir, "notible-server.db"),
+      );
+    } finally {
+      copy.mock.restore();
+      syncBuiltinESMExports();
+    }
+    const originalFile = location(s.root, hash);
     await upload(s, second, old.revision);
     const result = await b.restore(id);
     assert(result.safety);
     assert.deepEqual(await read(s), first);
+    const intermediate = location(s.root, hash);
     await b.restore(result.safety);
+    assert.equal(b.status().retired, 2);
+    assert(existsSync(originalFile) && existsSync(intermediate));
+    assert.deepEqual(await b.reclaim(), { removed: 3, pending: 0 });
+    assert(!existsSync(originalFile) && !existsSync(intermediate));
+    assert.deepEqual(await b.reclaim(), { removed: 0, pending: 0 });
+    await b.verify(result.safety, true);
     assert.deepEqual(await read(s), second);
     assert(b.prepare().checkpointed);
     assert.throws(() => new Store(c));
@@ -95,7 +121,13 @@ test("corruption, wrong key and unsafe IDs fail before replacement", async (t) =
   try {
     const b = new Backups(s);
     await upload(s, bytes);
+    const warning = t.mock.method(console, "warn", () => {});
     const { id, dir } = await b.save();
+    assert.equal(
+      JSON.parse(warning.mock.calls[0].arguments[0]).event,
+      "backup_totp_unsealed",
+    );
+    warning.mock.restore();
     for (const name of ["..", "../escape", "invalid"])
       await assert.rejects(b.restore(name));
     const key = join(root, "key");
@@ -116,6 +148,7 @@ test("corruption, wrong key and unsafe IDs fail before replacement", async (t) =
       randomBytes(1024),
     );
     await assert.rejects(b.verify(id), /hash mismatch/);
+    await assert.rejects(b.verify(id, true), /hash mismatch/);
     await assert.rejects(b.restore(id), /hash mismatch/);
     assert.deepEqual(await read(s), bytes);
     writeFileSync(join(dir, "manifest.json"), "{}");
@@ -125,6 +158,36 @@ test("corruption, wrong key and unsafe IDs fail before replacement", async (t) =
     s.close();
   }
 });
+test("reclaim requires intact active blobs and refuses a replaced source until remounted", async (t) => {
+  const { root, settings: c } = fixture(t);
+  const target = join(root, "target");
+  mkdirSync(target);
+  c.storageTargets = target;
+  const s = new Store(c);
+  try {
+    const b = new Backups(s);
+    await upload(s, randomBytes(1024));
+    const hash = s.head("vault", "device-A.json")!.hash;
+    const source = s.root;
+    await b.choose("blobDir", target, "admin");
+    const file = location(s.root, hash);
+    const bytes = readFileSync(file);
+    writeFileSync(file, randomBytes(bytes.length));
+    await assert.rejects(b.reclaim(), /Blob index mismatch/);
+    assert(existsSync(location(source, hash)));
+    writeFileSync(file, bytes);
+    renameSync(source, source + ".offline");
+    mkdirSync(source);
+    assert.deepEqual(await b.reclaim(), { removed: 0, pending: 1 });
+    renameSync(source, source + ".replacement");
+    renameSync(source + ".offline", source);
+    assert.deepEqual(await b.reclaim(), { removed: 1, pending: 0 });
+    assert.deepEqual(await read(s), bytes);
+  } finally {
+    s.close();
+  }
+});
+
 test("daily scheduling, weekly drills, keep buckets and protected manual versions", async (t) => {
   const { settings: c } = fixture(t);
   c.keepDaily = 1;
@@ -204,13 +267,24 @@ test("local path guard, lock enforcement, verified storage migration and restart
     s.c.locked.backupDir = "environment";
     await assert.rejects(b.choose("backupDir", backup, "admin"));
     delete s.c.locked.backupDir;
+    writeFileSync(join(s.root, "unrelated"), "keep");
     await b.choose("blobDir", target, "admin");
+    assert.equal(b.status().retired, 1);
     await b.choose("backupDir", backup, "admin");
     assert.equal(b.parent, backup);
     assert.deepEqual(await read(s), bytes);
   } finally {
     s.close();
   }
+  await assert.rejects(execute(c, ["backup", "reclaim"], {}), /confirm/);
+  assert.deepEqual(await execute(c, ["backup", "reclaim", "--confirm"], {}), {
+    removed: 1,
+    pending: 0,
+  });
+  assert.equal(
+    readFileSync(join(c.data, "blobs", "unrelated"), "utf8"),
+    "keep",
+  );
   const live = new Store(c);
   try {
     assert.deepEqual(await read(live), bytes);
@@ -264,6 +338,18 @@ test("owner restore pauses sync, invalidates credentials, and resumes with a saf
       await request("backups/restore", { id: saved.id, confirm: saved.id })
     ).json();
     assert(restored.safety);
+    const fresh = await session("owner");
+    const status = (await (await request("backups", undefined, fresh)).json())
+      .status;
+    assert.equal(status.retired, 1);
+    assert(status.warnings.some((w: string) => w.includes("plaintext TOTP")));
+    assert.equal((await request("backups/reclaim", {}, fresh)).status, 403);
+    assert.deepEqual(
+      await (
+        await request("backups/reclaim", { confirm: "reclaim" }, fresh)
+      ).json(),
+      { removed: 2, pending: 0 },
+    );
     assert.deepEqual(await read(store), original);
     assert.equal((await request("me")).status, 401);
     const url = "http://127.0.0.1:" + app.port;

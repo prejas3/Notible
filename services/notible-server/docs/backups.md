@@ -2,6 +2,14 @@
 
 **A server backup contains no workspace E2E key.** Keep that key on a trusted device and a separate recovery sheet. Losing every copy of it makes the backed-up notes unreadable. Account recovery codes cannot decrypt notes.
 
+## Protect authenticator secrets
+
+**Without server-side at-rest encryption, the SQLite backup can contain plaintext TOTP seeds.** Someone who reads a seed can generate that account's authenticator codes. Workspace encryption does not cover account records. Treat every backup version, including safety copies and NAS snapshots, as sensitive.
+
+When the storage key is disabled, the owner panel shows a warning. The server writes a JSON warning event named `backup_totp_unsealed` to standard error at startup and before each backup attempt, including one-off CLI destinations. This applies to every path because a mapped drive or a virtual disk can hide a network mount. The warning contains no usernames, seeds or paths. It does not block the backup or change the file format.
+
+Use a private, access-controlled encrypted destination and protect the transport to the NAS. See [storage encryption](security.md) for setting up the server key before first startup. Keep that key outside the backup directory and preserve an independent recovery copy. Changing the key or encryption mode on an existing store prevents startup. Protect existing copies separately. If a copy was exposed, replace the affected TOTP enrollments and review account access.
+
 ## Plan the volumes
 
 | Purpose | Default | Suitable storage |
@@ -40,7 +48,7 @@ Mount the destination before starting the service. Arrange a service dependency 
 
 After setup, open `https://localhost:7444/backups` or the configured management address. Check the certificate and sign in as owner with an authenticator code if enabled. The page shows the server's schedule, last successful backup and drill, version IDs, available space and warnings. Refresh after an external CLI run. A warning appears for less than 10% or 2 GiB free, an unavailable path, or a backup destination sharing the database filesystem. Device IDs cannot reliably distinguish physical spindles under virtual storage.
 
-Use **Back up now** before maintenance. **Verify** checks the selected version without changing the workspace. **Test restore** exercises a temporary local database and blob tree. **Restore** requires confirmation and replaces accounts as well as workspaces. Review the recovery instructions below before accepting it.
+Use **Back up now** before maintenance. **Verify** checks the selected version without changing the workspace. **Test restore** opens a temporary local database and checks the backup blobs in place. **Restore** requires confirmation and replaces accounts as well as workspaces. Review the recovery instructions below before accepting it.
 
 ### Change a storage path
 
@@ -67,9 +75,28 @@ The manifest records the ID, epoch time in milliseconds, kind, package version, 
 
 An online SQLite backup captures a consistent index during writes. A local maintenance lock keeps pruning from removing referenced files during the copy. Immutable files matching the preceding version can share a hard link across backup versions. The first copy is independent of the live files. Unsupported links fall back to copies. Never edit backup files in place because a linked file can belong to multiple versions.
 
-Every new version is read back and checked against the manifest and SQLite index. The first successful scheduled run also performs a test restore. The next drill runs with a scheduled backup after seven days. It copies into temporary local storage, opens SQLite, runs integrity and foreign-key checks and verifies indexed blobs, including authenticated decryption of the optional storage layer. No workspace key is involved. Keep enough local free space for this full drill. A failed run leaves the previous retention set intact. A failed backup is retried at most hourly. If only the drill fails, the new version is kept, no further copy is made that day, and the drill runs again with the next scheduled backup. Review the panel status and supervisor log.
+Every new version is read back and checked against the manifest and SQLite index. The first successful scheduled run also performs a test restore. The next drill runs with a scheduled backup after seven days. Like the manual test restore, it stages only the database locally, runs SQLite integrity and foreign-key checks and streams the indexed blobs directly from the backup. It checks stored lengths and SHA-256 digests, authenticates and decrypts the optional storage layer and compares the resulting bytes with the indexed hashes. No workspace key is involved. Allow local space for SQLite and its temporary files and time for full reads of the backup volume. A drill cannot prove that the live blob volume has enough space or write permissions for a real restore. A failed run leaves the previous retention set intact. A failed backup is retried at most hourly. If only the drill fails, the new version is kept, no further copy is made that day, and the drill runs again with the next scheduled backup. Review the panel status and supervisor log.
 
 Retention selects the newest scheduled version in each of the most recent 7 daily, 4 Monday-based weekly and 6 monthly buckets by default. Overlapping selections keep one version. At least one bucket count must be positive. Automatic pruning applies only to tracked scheduled versions on this instance. Manual and before-restore snapshots have no automatic expiry. Monitor their space separately.
+
+## Reclaim old generations
+
+A successful restore or blob storage move records the previous directory, its filesystem identity and the blob hashes indexed at the switch. The record commits together with the new generation pointer. The first generation can live directly in the configured blob directory. Reclamation uses that recorded index even there. It never searches arbitrary directories for files to delete. Versions in the backup directory have their own retention policy.
+
+1. Restart the service, check the selected volume and read a restored note and attachment from a paired device. Verify an independent backup and retain the safety version. Leave all old volumes mounted at their original paths.
+2. As owner, choose **Reclaim old generations** on the backups page and confirm. This applies to **all** tracked generations. The panel drains requests and suspends normal service during verification and cleanup. For the CLI, stop the service first and run the following command using the same configuration.
+
+~~~sh
+notible-server backup reclaim --confirm
+~~~
+
+3. Check the returned counts. `removed` counts unlinked blobs. `pending` counts generations that need another attempt. Restart the service after CLI use. A second run after successful cleanup returns two zeroes.
+
+Before deletion the server reads and checks every active indexed blob. If this fails, inspect the active volume before retrying. Cleanup skips a missing or replaced source and refuses redirected files. If a filesystem operation fails partway through, already removed files stay removed. Restore the original mount and permissions, then retry. Some NAS mounts change filesystem identities after reconnecting. If the identity no longer matches, the generation stays pending. Empty shard directories and server-generated generation directories are removed when possible. The original storage directory and unrelated files stay in place.
+
+Only switches recorded by this version or later qualify. Inventory older leftovers separately against the active configuration and verified backups. Do not remove a whole blob parent directory, which can contain the active generation.
+
+An interactive owner session can also POST `{"confirm":"reclaim"}` to `/admin/api/backups/reclaim` with the management header. The backups status includes the tracked count in `retired`. Each completed generation produces a `storage.reclaimed` audit entry.
 
 ## CLI and disaster recovery
 

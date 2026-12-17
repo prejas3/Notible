@@ -12,13 +12,21 @@ export async function execute(
   env: NodeJS.ProcessEnv,
 ) {
   const [group, action, id, option] = args;
-  const offline = group === "backup" && action === "restore";
+  const offline = group === "backup" && ["restore", "reclaim"].includes(action);
   const db = new Store(c, !offline),
     a = new Accounts(db);
   const b = new Backups(db);
   const unlock = group === "backup" ? undefined : storageLock(c);
   try {
     if (group === "backup") {
+      if (action === "reclaim") {
+        requireThat(
+          id === "--confirm",
+          400,
+          "Verify the switch first, then use backup reclaim --confirm",
+        );
+        return await b.reclaim();
+      }
       if (action === "list") return b.list();
       if (action === "prepare") return b.prepare();
       if (action === "verify" || action === "test")

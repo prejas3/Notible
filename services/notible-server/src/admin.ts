@@ -169,6 +169,14 @@ export function adminHandler(
         return send(
           await backups.verify(input.id, action === "backups/test", actor),
         );
+      if (post && action === "backups/reclaim") {
+        requireThat(
+          !bearer && input.confirm === "reclaim",
+          403,
+          "Confirm reclamation in an owner session",
+        );
+        return send(await pause(() => backups.reclaim(actor)));
+      }
       if (post && action === "backups/restore") {
         requireThat(
           !bearer && input.confirm === input.id && typeof input.id === "string",

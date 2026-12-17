@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   statSync,
+  unlinkSync,
 } from "node:fs";
 import {
   copyFile,
@@ -26,6 +27,19 @@ import { requireThat } from "./config.ts";
 import { location, readRange } from "./files.ts";
 import { paths, probe, storageLock, storageStatus, within } from "./storage.ts";
 
+const totpWarning =
+  "At-rest encryption is off. Backups can contain plaintext TOTP secrets. Protect the destination before copying to a NAS or shared storage.";
+type Retired = {
+  root: string;
+  identity: string;
+  hashes: string[];
+  generated: boolean;
+};
+function identity(path: string) {
+  const stat = lstatSync(path, { bigint: true });
+  requireThat(stat.isDirectory(), 409, "Invalid blob directory");
+  return String(stat.dev) + ":" + String(stat.ino);
+}
 const database = "notible-server.db";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const hashPattern = /^[a-f0-9]{64}$/;
@@ -271,12 +285,127 @@ export class Backups {
       JSON.stringify({ id }),
     );
   }
+  warnIfUnsealed() {
+    if (!this.store.key)
+      console.warn(
+        JSON.stringify({
+          time: new Date().toISOString(),
+          event: "backup_totp_unsealed",
+          warning: totpWarning,
+        }),
+      );
+  }
+  // Record exactly the old index in the same commit as the switch. The
+  // initial generation may be a user-owned directory with unrelated files.
+  private retire() {
+    const s = this.store;
+    const hashes = index(s.db).map((row) => row.hash);
+    if (!hashes.length) return;
+    const root = realpathSync(s.root);
+    const generated =
+      s.one("SELECT value FROM settings WHERE key='generation'")?.value ===
+      relativeName(root);
+    s.run(
+      "INSERT INTO settings VALUES(?,?)",
+      "retired." + randomUUID(),
+      JSON.stringify({ root, identity: identity(root), hashes, generated }),
+    );
+  }
+
+  async reclaim(actor = "cli") {
+    return this.exclusive(async () => {
+      const s = this.store;
+      const active = realpathSync(s.root);
+      const current = identity(active);
+      const backup = existsSync(this.parent)
+        ? realpathSync(this.parent)
+        : this.parent;
+      let removed = 0,
+        pending = 0;
+      const retired = s.all(
+        "SELECT key,value FROM settings WHERE key GLOB 'retired.*'",
+      );
+      // An apparently mounted but incomplete destination is not a safe
+      // reason to discard the last good copy. Validate before any unlink.
+      if (retired.length) {
+        for (const row of index(s.db)) {
+          const file = location(active, row.hash);
+          requireThat(realpathSync(file) === file, 409, "Unsafe active blob");
+          await checkBlob(file, row, s.key);
+        }
+      }
+      for (const { key, value } of retired) {
+        const old: Retired = JSON.parse(value);
+        try {
+          const root = old.root;
+          requireThat(
+            realpathSync(root) === root &&
+              identity(root) === old.identity &&
+              old.identity !== current &&
+              !within(active, root) &&
+              !within(backup, root),
+            409,
+            "Retired volume changed",
+          );
+          const dirs = new Set<string>();
+          for (const hash of old.hashes) {
+            const file = location(root, hash);
+            requireThat(
+              !within(active, file) && !within(backup, file),
+              409,
+              "Protected storage",
+            );
+            const stat = lstatSync(file, { throwIfNoEntry: false });
+            if (stat) {
+              requireThat(
+                stat.isFile() && realpathSync(file) === file,
+                409,
+                "Unsafe retired blob",
+              );
+              unlinkSync(file);
+              removed++;
+            }
+            dirs.add(dirname(file));
+            dirs.add(dirname(dirname(file)));
+          }
+          if (old.generated && !within(root, active) && !within(root, backup))
+            dirs.add(root);
+          // Never recursively delete a storage target or follow a replaced shard.
+          for (const dir of [...dirs].sort((a, b) => b.length - a.length)) {
+            try {
+              if (
+                !within(backup, dir) &&
+                !within(active, dir) &&
+                realpathSync(dir) === dir
+              )
+                await rmdir(dir);
+            } catch {
+              /* shared or already empty */
+            }
+          }
+        } catch {
+          pending++;
+          continue;
+        }
+        s.transaction(() => {
+          s.run("DELETE FROM settings WHERE key=?", key);
+          this.audit(actor, "storage.reclaimed", key);
+        });
+      }
+      return { removed, pending };
+    });
+  }
   status() {
     const { c, root } = this.store;
+    const storage = storageStatus(c, root);
+    if (!this.store.key) storage.warnings.push(totpWarning);
     return {
       ...this.state,
       busy: this.busy,
-      ...storageStatus(c, root),
+      ...storage,
+      retired: this.store.one(
+        "SELECT count(*) AS n FROM settings WHERE key GLOB 'retired.*'",
+      ).n,
       backupTime: c.backupTime,
       blobDir: paths(c),
       backupDir: this.parent,
@@ -326,15 +455,15 @@ export class Backups {
     let switched = false;
     try {
       const total = m.files.reduce((sum, f) => sum + f.bytes, 0);
-      probe(local, m.files[0].bytes + (mode === "test" ? total : 0));
-      if (mode !== "verify") {
+      probe(local, m.files[0].bytes);
+      if (mode === "restore") {
         await mkdir(root, { mode: 0o700 });
         probe(root, total);
       }
       for (const f of m.files) {
         requireThat(regular(from, f.path) === f.bytes, 400, "Size mismatch");
         let path = join(from, f.path);
-        if (f.path === database || mode !== "verify") {
+        if (f.path === database || mode === "restore") {
           const dest =
             f.path === database
               ? join(local, database)
@@ -358,7 +487,7 @@ export class Backups {
           if (mode !== "verify" || s.key)
             await checkBlob(
               location(
-                mode === "verify" ? join(from, "blobs") : root,
+                mode === "restore" ? root : join(from, "blobs"),
                 row.hash,
               ),
               row,
@@ -413,6 +542,7 @@ export class Backups {
   private async create(kind: Kind, actor: string, parent = this.parent) {
     const s = this.store,
       id = randomUUID();
+    this.warnIfUnsealed();
     paths({ ...s.c, backupDir: parent });
     await mkdir(parent, { recursive: true, mode: 0o700 });
     paths({
@@ -616,6 +746,7 @@ export class Backups {
         s.run("ATTACH DATABASE ? AS recovered", path);
         try {
           s.transaction(() => {
+            this.retire();
             s.db.exec("PRAGMA defer_foreign_keys=ON");
             for (const table of [
               "leases",
@@ -692,6 +823,7 @@ export class Backups {
         }
       }
       s.transaction(() => {
+        if (next) this.retire();
         s.run(
           "INSERT OR REPLACE INTO settings VALUES(?,?)",
           "storage." + key,
