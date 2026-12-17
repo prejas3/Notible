@@ -2,7 +2,7 @@
 
 | Symptom | Checks and recovery |
 |---|---|
-| Startup fails before any port opens | Confirm Node 24.16+, dependencies, the service working directory, a valid local adapter path and completed onboarding. Try `npm run demo` in a development copy to isolate the transport. |
+| Startup fails before any port opens | Read `detail` in the `startup_failed` line: a setting error names the setting, a system error gives its code (`EADDRINUSE`: the port is taken; `EACCES`: permissions). Confirm Node 24.16+, dependencies, the service working directory, a valid local adapter path and completed onboarding. Try `npm run demo` in a development copy to isolate the transport. |
 | Configuration changes have no effect | Restart the process. Inspect higher-priority environment variables and secret filenames. Check the locked-source map without printing secret values. TOML names are case-sensitive. |
 | SQLite lock or schema error | Check for another instance using the directory. Use a local disk and matching binary version. Do not delete the lock, WAL or journal while a process is active. |
 | Readiness returns 503 or upload returns 507 | Check database write permission, free space and the disk floor. Compare live bytes and name count with limits. Deleted and replaced files still use disk until pruned. |

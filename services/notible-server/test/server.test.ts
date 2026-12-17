@@ -379,3 +379,51 @@ test("shutdown releases pending requests", { timeout: 5000 }, async () => {
   await a.cleanup();
   assert([0, 403, 503].includes(await pending));
 });
+test("self-signed pin outlives the install and startup failures say why", async (t) => {
+  const data = temporary();
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  // Devices pin the fingerprint, so a yearly expiry would re-key on restart.
+  const pair = await material({
+    ...defaults,
+    data,
+    locked: {},
+    tls: "self-signed",
+  });
+  const { X509Certificate } = await import("node:crypto");
+  const years =
+    (Date.parse(new X509Certificate(pair.cert).validTo) - Date.now()) /
+    (365 * 86400000);
+  assert(
+    years > 19,
+    "self-signed certificate lasts " + years.toFixed(1) + " years",
+  );
+  // A setting error is named in `detail`; no value or path is logged.
+  const { spawnSync } = await import("node:child_process");
+  const adapter = join(data, "auth.mjs");
+  writeFileSync(
+    adapter,
+    "export default { onboarded: () => true, authenticate: () => undefined };\n",
+  );
+  const run = spawnSync(
+    process.execPath,
+    [join(import.meta.dirname, "../src/main.ts")],
+    {
+      env: {
+        ...process.env,
+        NOTIBLE_DATA: data,
+        NOTIBLE_AUTH_MODULE: adapter,
+        NOTIBLE_TLS: "off",
+        NOTIBLE_HOST: "0.0.0.0",
+      },
+      encoding: "utf8",
+    },
+  );
+  assert.equal(run.status, 1);
+  const line = JSON.parse(run.stderr.trim().split("\n").at(-1)!);
+  assert.equal(line.event, "startup_failed");
+  assert.equal(line.detail, "HTTP requires loopback behind a TLS proxy");
+  assert(
+    !run.stderr.includes(data),
+    "startup failure must not log the data path",
+  );
+});

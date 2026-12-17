@@ -49,7 +49,7 @@ domain = "studio.home.arpa"
 tls = "self-signed"
 ```
 
-Self-signed material is generated under `tls/` and reused across restarts. It changes after expiry on restart or a domain change. Compare the SHA-256 fingerprint with the one from the server console over a trusted channel. Re-pair after a certificate change. For an existing certificate set `tls = "own"`, `certFile` and `keyFile`. Restart to pick up replacements.
+Self-signed material is generated under `tls/` and reused across restarts. It is valid for 20 years, because devices pin its fingerprint and an expiry would only break pairing. It changes when `domain` changes or the `tls/` directory is lost. Compare the SHA-256 fingerprint with the one from the server console over a trusted channel. Re-pair after a certificate change. For an existing certificate set `tls = "own"`, `certFile` and `keyFile`. Restart to pick up replacements.
 
 Behind a reverse proxy on the same host, use `tls = "off"`, `host = "127.0.0.1"` or `"::1"`. The proxy must terminate HTTPS. Forward Authorization, Range, conditional headers and Content-Length unchanged. Set its upload limit at least as high as maxBytes and its read timeout above 30 seconds. Forwarded IP headers are ignored. Pairing requests share the proxy's source-IP budget. There is no CORS, cookie, admin or discovery listener.
 

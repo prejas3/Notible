@@ -154,7 +154,10 @@ export async function material(c: Settings, issue = order): Promise<Pair> {
     const p = await generate([{ name: "commonName", value: c.domain }], {
       keySize: 2048,
       algorithm: "sha256",
-      notAfterDate: new Date(Date.now() + 365 * 86400000),
+      // Devices pin this certificate's fingerprint, so its expiry protects
+      // nothing, and a new certificate on a restart after expiry would break
+      // every paired device at once. Twenty years outlives the install.
+      notAfterDate: new Date(Date.now() + 20 * 365 * 86400000),
       extensions: [
         { name: "basicConstraints", cA: false },
         {
