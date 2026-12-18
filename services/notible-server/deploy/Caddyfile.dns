@@ -5,7 +5,7 @@
 }
 {$PUBLIC_DOMAIN} {
     tls {
-        dns cloudflare {env.CF_API_TOKEN}
+        dns cloudflare {file./run/secrets/cloudflare}
     }
     reverse_proxy notible-server:7443 {
         flush_interval -1

@@ -13,7 +13,7 @@ export CERT_DIR="$LAB/certs" LE_DIR="$LAB/le" ACME_WEBROOT="$LAB/webroot"
 export DNS_ZONE=00000000000000000000000000000000 DNS_TOKEN_FILE="$LAB/token" ACME_AGREE=true
 export OVERLAY_IP=10.77.0.1 TS_DOMAIN=notible.example-tailnet.ts.net PUBLIC_IPV6=2001:db8::10
 export TUNNEL_TOKEN=unused TUNNEL_FILE="$LAB/tunnel" TS_AUTHKEY_FILE="$LAB/token"
-printf %s placeholder > "$LAB/token"
+printf '%040d' 1 > "$LAB/token"
 unset SMOKE_SERVER_NAME SMOKE_CLIENT_CERT SMOKE_CLIENT_KEY SMOKE_CA
 files=()
 dc() { docker compose --env-file "$LAB/empty.env" -p "$project" "${files[@]}" "$@"; }
@@ -49,7 +49,7 @@ for stack in "acme" "acme acme-dns" "own ipv6" "private" "overlay" "host-network
 done
 dc -f compose.caddy.yaml -f compose.caddy-dns.yaml build caddy
 dc -f compose.caddy.yaml -f compose.caddy-dns.yaml run --rm --no-deps --entrypoint caddy caddy \
-  adapt --adapter caddyfile --config /etc/caddy/Caddyfile >/dev/null
+  validate --adapter caddyfile --config /etc/caddy/Caddyfile >/dev/null
 dc -f compose.caddy.yaml -f compose.caddy-dns.yaml down -v
 (
   cd "$LAB"
