@@ -44,7 +44,7 @@ After a delayed boot check `sudo journalctl -u notible-overlay.service -b`. A mi
 
 ## Verify sync and isolation
 
-From a managed peer with the tunnel enabled run the following. Compare the SHA-256 fingerprint with the private server console before using the leaf. An existing certificate might name the previous LAN IP. In that case use its verified DNS SAN with curl `--resolve` or provision a matching certificate before pairing. Never silently replace a saved pin.
+From a managed peer with the tunnel enabled run the following. Compare the SHA-256 fingerprint with the private server console before using the leaf. Switching the configured domain to the overlay IP generates a new self-signed leaf. Verify it and re-pair affected clients. Never silently replace a saved pin.
 
 ```sh
 openssl s_client -connect 10.77.0.1:7443 </dev/null 2>/dev/null | openssl x509 -out overlay.pem

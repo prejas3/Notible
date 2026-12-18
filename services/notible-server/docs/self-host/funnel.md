@@ -8,7 +8,7 @@
 
 ## TLS and publication
 
-1. Follow the host setup through [compose.private.yaml](../../deploy/compose.private.yaml), including MagicDNS, HTTPS and the tagged host. Keep TCP 7443 on loopback and TCP 7444 on loopback.
+1. Follow the host setup through [compose.private.yaml](../../deploy/compose.private.yaml), including MagicDNS, HTTPS and the tagged host. Keep both 7443 and 7444 on loopback.
 2. In the policy editor grant the Funnel capability **only** to the intended node. Merge `"nodeAttrs":[{"target":["tag:notible"],"attr":["funnel"]}]` at the root and review any policy changes proposed during enablement. Keep that tag exclusive to this host.
 3. Run `sudo sh tailscale-funnel.sh` ([script](../../deploy/tailscale-funnel.sh)). It uses TCP 8443, separate from private Serve on 443. Tailscale handles the external certificate. The only unverified hop is to the host's own self-signed localhost listener. Do not point it to another machine. Keep tailnet credentials in the host daemon and use Notible device tokens for sync.
 
@@ -38,7 +38,7 @@ curl -i https://notible.example-tailnet.ts.net:8443/v1/vaults/test/blobs
 nc -vz -w 3 notible.example-tailnet.ts.net 7444
 ```
 
-Run the network checks off-tailnet. Expect server info, HTTP 401 and a failed admin connection respectively.  Complete onboarding first. Monitor shared IP limits, revocations and size limits. Use `tailscale funnel status` to get the public URL. From outside the tailnet request `https://notible.example-tailnet.ts.net:8443/v1/info`. Verify a vault requires authentication, the panel is absent, TCP 7444 is unreachable and [sync works](README.md#acceptance-checks-for-every-guide). No router inbound ports are needed.
+Run the network checks off-tailnet. Expect server info, HTTP 401 and a failed admin connection respectively. Complete [the device checks](README.md#acceptance-checks-for-every-guide) and verify that no admin UI appears on the public URL.
 
 ## Rollback
 

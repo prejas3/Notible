@@ -44,8 +44,8 @@ table inet notible_lan {
 
 Run `docker compose ps` and `sudo ss -lntup`. From a guest device run `nc -vz -w 3 192.168.1.10 7443` and repeat for 7444. Both must fail. From a trusted non-operator only 7443 should connect. From outside use the router's actual public addresses and verify neither port answers.
 
- Allow sync from trusted LAN clients and [restrict admin](admin.md) to operators. Deny guest VLANs and WAN access on both ports. Repeat the [acceptance checks](README.md#acceptance-checks-for-every-guide) after restart. A changed pin requires independent verification and re-pairing.
+Allow sync from trusted LAN clients and [restrict admin](admin.md) to operators. Deny guest VLANs and WAN access on both ports. Repeat the [acceptance checks](README.md#acceptance-checks-for-every-guide) after restart. A changed pin requires independent verification and re-pairing.
 
 ## Rollback
 
-After stopping the stack remove only this filter with `sudo nft delete table inet notible_lan` and its persistence entry. Stop with `docker compose down`, remove LAN firewall exceptions and retain the data volume. For a discovery problem switch from the host-network file back to the bridge file.
+Stop with `docker compose down` and retain the data volume. Remove only this filter with `sudo nft delete table inet notible_lan` and its persistence entry. For a discovery problem switch from the host-network file back to the bridge file.

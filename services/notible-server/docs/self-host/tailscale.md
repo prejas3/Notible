@@ -2,7 +2,7 @@
 
 ## Ports and protocol
 
-Use host Serve for ordinary remote clients. Only tailnet TCP 443 carries sync. Docker publishes 7443 and 7444 on host loopback. Use [operator forwarding](admin.md) over the management LAN. Allow outbound HTTPS 443 for coordination and DERP fallback, UDP 3478 for STUN and outbound UDP for peers. Direct connections typically use UDP 41641. No router forward is required. Check `tailscale netcheck` for relay dependence.
+Use host Serve for ordinary remote clients. Only tailnet TCP 443 carries sync. Docker publishes 7443 and 7444 on host loopback. Use [operator forwarding](admin.md) over the management LAN. Allow outbound HTTPS 443 for coordination and DERP fallback, UDP 3478 for STUN and outbound UDP for peers. [Direct connections](https://tailscale.com/docs/reference/faq/firewall-ports) typically use UDP 41641. No router forward is required. Check `tailscale netcheck` for relay dependence.
 
 ## TLS and host setup
 
@@ -11,9 +11,10 @@ Use host Serve for ordinary remote clients. Only tailnet TCP 443 carries sync. D
 3. Merge [the grants](../../deploy/tailscale-policy.json) after replacing identities. Remove overlapping wildcard grants, keep an independent operator session and tag only this server. Don't share it publicly.
 
 ```sh
-curl -fsSLo /tmp/notible-ts-install.sh https://tailscale.com/install.sh
-less /tmp/notible-ts-install.sh
-sudo sh /tmp/notible-ts-install.sh
+installer=$(mktemp)
+curl -fsSLo "$installer" https://tailscale.com/install.sh
+less "$installer"
+sudo sh "$installer"
 sudo systemctl enable --now tailscaled
 sudo tailscale up --hostname=notible --accept-dns=true --advertise-tags=tag:notible
 docker compose -f compose.private.yaml up -d --wait
@@ -37,7 +38,7 @@ docker compose -f compose.tailscale.yaml -f compose.enroll.yaml up -d
 docker compose -f compose.tailscale.yaml exec tailscale tailscale status
 ```
 
-After login run `docker compose -f compose.tailscale.yaml -f compose.enroll.yaml down`, retain tailscale-state, revoke the one-time key, remove its file and run `docker compose -f compose.tailscale.yaml up -d`. The [file argument](https://tailscale.com/docs/reference/tailscale-cli/up) keeps key material out of Compose metadata. This variant serves pinned HTTPS directly on 7443. Follow [LAN pin verification](lan.md) using the tailnet name and use the CLI for pairing. Admin is confined to namespace loopback even under permissive grants.
+After login run `docker compose -f compose.tailscale.yaml -f compose.enroll.yaml down`, retain tailscale-state, revoke the one-time key, remove its file and run `docker compose -f compose.tailscale.yaml up -d`. The [file argument](https://tailscale.com/docs/reference/tailscale-cli/up) keeps key material out of Compose metadata. This variant serves pinned HTTPS directly on 7443. Follow [LAN pin verification](lan.md) using the tailnet name and use the CLI for pairing. Run `docker compose -f compose.tailscale.yaml exec notible-server notible-server user list` privately, select the intended vault and run `docker compose -f compose.tailscale.yaml exec notible-server notible-server device pair VAULT_ID`. Protect the single-use code. Admin is confined to namespace loopback even under permissive grants.
 
 ## Hardening checklist
 
