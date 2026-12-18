@@ -245,6 +245,11 @@ fn server_info(bytes: &[u8]) -> Value {
     json!({
         "name": text("name"),
         "version": text("version"),
+        "clientVersion": env!("CARGO_PKG_VERSION"),
+        "features": raw["features"].as_array().into_iter().flatten()
+            .filter_map(Value::as_str)
+            .filter(|s| !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+            .take(64).collect::<Vec<_>>(),
         "protocol": {"min": raw["protocol"]["min"].as_u64(), "max": raw["protocol"]["max"].as_u64()},
         "onboarded": raw["onboarded"].as_bool(),
     })
@@ -435,7 +440,7 @@ pub async fn sync_request(
         .and_then(|v| v.to_str().ok())
         .map(String::from);
     Ok(
-        json!({"status":status,"revision":tag,"data":STANDARD.encode(bounded(response,64*1024*1024).await?)}),
+        json!({"status":status,"clientVersion":env!("CARGO_PKG_VERSION"),"revision":tag,"data":STANDARD.encode(bounded(response,64*1024*1024).await?)}),
     )
 }
 
@@ -475,6 +480,16 @@ fn qr(text: &str) -> Result<Value, String> {
 #[tauri::command]
 pub async fn sync_device(id: String, op: String, key: Option<String>) -> Result<Value, String> {
     let secret = stored(&id)?;
+    // Refresh capabilities with the saved pin and Access policy, without
+    // disclosing the vault's bearer token to a public discovery endpoint.
+    if op == "info" && key.is_none() {
+        let response = client(secret.pin.as_deref(), secret.access.as_ref())?
+            .get(format!("{}/v1/info", secret.origin))
+            .send().await.map_err(|e| failure(&e))?;
+        let status = response.status().as_u16();
+        let data = server_info(&bounded(response, 16384).await?);
+        return Ok(json!({"status": status, "data": data}));
+    }
     let (method, path) = match op.as_str() {
         "me" => (reqwest::Method::GET, "me"),
         "leave" => (reqwest::Method::DELETE, "me"),
@@ -583,7 +598,9 @@ mod tests {
     #[test]
     fn info_is_reduced_to_known_fields() {
         let info = server_info(br#"{"name":"Home\u0007","version":"0.1.0","protocol":{"min":1,"max":1},"onboarded":true,"extra":"x"}"#);
-        assert_eq!(info, json!({"name":"Home","version":"0.1.0","protocol":{"min":1,"max":1},"onboarded":true}));
+        assert_eq!(info, json!({"name":"Home","version":"0.1.0","clientVersion":env!("CARGO_PKG_VERSION"),"features":[],"protocol":{"min":1,"max":1},"onboarded":true}));
+        let current = server_info(br#"{"version":"1.0.0","features":["device-invite",5,"bad name","future-2"]}"#);
+        assert_eq!(current["features"], json!(["device-invite", "future-2"]));
         assert_eq!(server_info(b"<html>"), Value::Null);
     }
 }

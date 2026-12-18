@@ -2253,6 +2253,23 @@ export class ServerProblem extends Error {
   }
 }
 
+// /v1 sync is the baseline. Optional operations require an explicit grant
+// in discovery, even when a server reports a recent package version.
+export function protocolProblem(info) {
+  const { min, max } = info?.protocol ?? {};
+  if (min == null && max == null) return null;
+  if (![min, max].every(Number.isSafeInteger) || min < 0 || min > max)
+    return new ServerProblem("http", t("The server rejected protocol 1. Check the server address and supported protocols."));
+  const values = { app: info.clientVersion ?? "?", server: info.version ?? "?", range: min === max ? min : min + "–" + max };
+  if (min > 1) return new ServerProblem("version", t("Notible {app} uses protocol 1. Notible Server {server} supports {range}. Update Notible.", values));
+  if (max < 1) return new ServerProblem("version", t("Notible {app} uses protocol 1. Notible Server {server} supports {range}. Update the server.", values));
+  return null;
+}
+
+export function canInvite(info) {
+  return !protocolProblem(info) && Array.isArray(info?.features) && info.features.includes("device-invite");
+}
+
 export function serverProblem(error) {
   if (error instanceof ServerProblem) return error;
   const text = String(error?.message ?? error);
@@ -2349,7 +2366,10 @@ export class ServerRemote {
       throw problem;
     }
     if (response.status === 426) {
-      const problem = new ServerProblem("version", t("Notible and the server do not speak the same version. Update the older one."));
+      let details;
+      try { details = JSON.parse(new TextDecoder().decode(fromBase64(response.data))); } catch { /* proxy error */ }
+      const problem = protocolProblem({ ...details, clientVersion: response.clientVersion })
+        ?? new ServerProblem("http", t("The server rejected protocol 1. Check the server address and supported protocols."));
       this.note(problem);
       throw problem;
     }
@@ -2549,6 +2569,7 @@ function serverStatus(sync, container, render) {
   const when = (ms) => ms ? new Date(ms).toLocaleString() : t("never");
   // Repainted on every status change, so "reachable" and "waiting to send"
   // follow the feed and the runs without rebuilding the panel.
+  let version = target.version;
   const paintRows = () => {
     const reach = remote.problem?.code === "unreachable"
       ? t("Not reachable, retrying")
@@ -2561,7 +2582,7 @@ function serverStatus(sync, container, render) {
     const certificate = row(t("Certificate"), target.fingerprint ? t("Pinned, SHA-256 {fingerprint}", { fingerprint: `${target.fingerprint.slice(0, 23)}…` }) : t("Checked by a trusted authority"));
     if (target.fingerprint) certificate.title = target.fingerprint;
     rows.replaceChildren(
-      row(t("Server"), `${target.name || t("Notible server")}${target.version ? ` ${target.version}` : ""} · ${target.origin}`),
+      row(t("Server"), `${target.name || t("Notible server")}${version ? ` ${version}` : ""} · ${target.origin}`),
       row(t("This device on the server"), sync.serverDeviceName || target.deviceName || "…"),
       row(t("Connection"), reach),
       row(t("Last sync"), when(storage.get("lastSync"))),
@@ -2621,10 +2642,32 @@ function serverStatus(sync, container, render) {
       render();
     }
   };
+  const hint = element("p", { className: "nsync-hint" });
+  invite.disabled = true;
+  // Refresh on each panel open and after Check connection. A failed
+  // discovery must not disable transport to an already paired vault.
+  const discover = async () => {
+    const { status, data: info } = await data.sync.server.device(target.id, "info");
+    const problem = protocolProblem(info);
+    if (problem) throw problem;
+    if (status !== 200 || !info) throw new ServerProblem("http", t("The server rejected protocol 1. Check the server address and supported protocols."));
+    version = info.version;
+    return canInvite(info);
+  };
+  if (!blocked) discover().then((allowed) => {
+    invite.disabled = !allowed;
+    if (!allowed) hint.textContent = t("Add a device needs Notible Server 1.0 or later. You can still pair from the admin panel.");
+    paintRows();
+  }, (error) => { hint.textContent = serverProblem(error).message; });
   invite.onclick = async () => {
+    if (invite.disabled) return;
     invite.disabled = true;
     failure.textContent = "";
     try {
+      if (!await discover()) {
+        hint.textContent = t("Add a device needs Notible Server 1.0 or later. You can still pair from the admin panel.");
+        return;
+      }
       const key = storage.get("key");
       const result = await data.sync.server.device(target.id, "invite", key || undefined);
       if (result.status !== 201) throw new ServerProblem("http", t("The server would not make a pairing code ({status}).", { status: result.status }));
@@ -2645,7 +2688,7 @@ function serverStatus(sync, container, render) {
     } catch (error) {
       failure.textContent = serverProblem(error).message;
     } finally {
-      invite.disabled = false;
+      invite.disabled = !!hint.textContent;
     }
   };
   leave.onclick = async () => {
@@ -2667,7 +2710,7 @@ function serverStatus(sync, container, render) {
     actions.append(invite, check);
   }
   actions.append(leave);
-  box.append(actions, failure, invitation);
+  box.append(actions, hint, failure, invitation);
   container.append(box);
 }
 
@@ -2770,8 +2813,9 @@ function serverSetup(sync, container, render) {
       if (!info) throw new ServerProblem("http", result.status === 302 || result.status === 403
         ? t("Something in front of the server answered instead ({status}). If it is Cloudflare Access, add a service token below.", { status: result.status })
         : t("No Notible server answered at this address ({status}).", { status: result.status }));
-      if ((info.protocol.min ?? 1) > 1) throw new ServerProblem("version", t("This server needs a newer Notible. Update Notible first."));
-      if ((info.protocol.max ?? 1) < 1) throw new ServerProblem("version", t("This server is too old for this Notible. Update the server first."));
+      const mismatch = protocolProblem(info);
+      if (mismatch) throw mismatch;
+      if (result.status !== 200) throw new ServerProblem("http", t("The server rejected protocol 1. Check the server address and supported protocols."));
       if (info.onboarded === false) throw new ServerProblem("http", t("Finish setting up the server on its admin page first."));
       checkLinkPin(link, result);
       state.probe = result;

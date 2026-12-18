@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import plugin, { Sync, SharedFolder, encodeKey, decodeKey, seal, unseal, safeParse, validateSnapshot, planApply, gunzip, mediaNamesIn, mediaNamesOf, mergeTableProps, mergeEmbeddedTables, nextBases, planConflicts, objectHash, pluralText, CHANGES_IN, MERGED, EDITED_BOTH, HELD_BACK } from "./main.js";
+import plugin, { canInvite, protocolProblem, ServerRemote, Sync, SharedFolder, encodeKey, decodeKey, seal, unseal, safeParse, validateSnapshot, planApply, gunzip, mediaNamesIn, mediaNamesOf, mergeTableProps, mergeEmbeddedTables, nextBases, planConflicts, objectHash, pluralText, CHANGES_IN, MERGED, EDITED_BOTH, HELD_BACK } from "./main.js";
 // SYNC-MERGE-A (Hive #5): main.js carries a copy of plugins/shared/sync-merge.js.
 import { inlinedBlock, sourceBlock } from "../../scripts/sync-merge-inline.mjs";
 import { checkNotices } from "../shared/sync-notice.check.mjs";
@@ -18,6 +18,28 @@ assert.equal(
   "main.js is out of date: run node scripts/sync-merge-inline.mjs",
 );
 await import("../shared/sync-merge.check.mjs");
+
+// Server package versions never select a wire protocol.
+const baseline = { version: "0.1.0", clientVersion: "1.7.0", protocol: { min: 1, max: 1 } };
+assert.equal(protocolProblem(baseline), null);
+assert.equal(canInvite(baseline), false);
+assert.equal(canInvite({ ...baseline, version: "9.0.0", features: ["future"] }), false);
+assert.equal(canInvite({ ...baseline, features: ["future", "device-invite"] }), true);
+assert.equal(canInvite({ ...baseline, features: "device-invite" }), false);
+assert.equal(protocolProblem({ ...baseline, protocol: { min: 1, max: 3 } }), null);
+for (const [v, action] of [[0, "Update the server"], [2, "Update Notible"]]) {
+  const info = { ...baseline, protocol: { min: v, max: v } };
+  const error = protocolProblem(info);
+  assert.equal(error.code, "version");
+  for (const part of [action, baseline.version, baseline.clientVersion]) assert(error.message.includes(part));
+  const remote = new ServerRemote({
+    request: async () => ({ status: 426, clientVersion: baseline.clientVersion, data: btoa(JSON.stringify(info)) }),
+  }, { id: "fixture" });
+  await assert.rejects(remote.list(), { message: error.message });
+}
+const unrelated = new ServerRemote({ request: async () => ({ status: 426, data: "" }) }, {});
+await assert.rejects(unrelated.list(), (error) => !error.message.includes("Update"));
+assert(!protocolProblem({ protocol: { min: 3, max: 1 } }).message.includes("Update"));
 
 // --- identity
 // Core loads plugin.json, shows it to the user, then refuses the entry module
