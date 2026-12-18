@@ -21,6 +21,8 @@
 
 CGNAT blocks unsolicited inbound IPv4. A DNS challenge proves control of a name but creates no route. Costs exclude the host, storage and connectivity.
 
+If you already have notes, start with [Moving an existing Notible to your own server](moving.md). Keep your current workspace and switch one device at a time.
+
 ## Ports and protocol
 
 Sync uses HTTPS on TCP 7443 directly or 443 through most proxies. Funnel uses 8443 in these examples. The operator panel uses separate TCP 7444. Open only the selected guide's ports. Keep all other routes closed, including IPv6.

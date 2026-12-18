@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import plugin, { canInvite, protocolProblem, ServerRemote, Sync, SharedFolder, encodeKey, decodeKey, seal, unseal, safeParse, validateSnapshot, planApply, gunzip, mediaNamesIn, mediaNamesOf, mergeTableProps, mergeEmbeddedTables, nextBases, planConflicts, objectHash, pluralText, CHANGES_IN, MERGED, EDITED_BOTH, HELD_BACK } from "./main.js";
+import plugin, { migrationKey, verifyDestination, canInvite, protocolProblem, ServerRemote, Sync, SharedFolder, encodeKey, decodeKey, seal, unseal, safeParse, validateSnapshot, planApply, gunzip, mediaNamesIn, mediaNamesOf, mergeTableProps, mergeEmbeddedTables, nextBases, planConflicts, objectHash, pluralText, CHANGES_IN, MERGED, EDITED_BOTH, HELD_BACK } from "./main.js";
 // SYNC-MERGE-A (Hive #5): main.js carries a copy of plugins/shared/sync-merge.js.
 import { inlinedBlock, sourceBlock } from "../../scripts/sync-merge-inline.mjs";
 import { checkNotices } from "../shared/sync-notice.check.mjs";
@@ -89,6 +89,19 @@ await assert.rejects(
 const tampered = Uint8Array.from(sealed);
 tampered[tampered.length - 1] ^= 1;
 await assert.rejects(unseal(key, tampered), /not written by a paired device/, "a flipped bit must be refused");
+
+// Migration must never silently replace the key or write to an unrelated vault.
+assert.equal(migrationKey(typed, encodeKey(raw), ""), encodeKey(raw));
+assert.equal(migrationKey(null, "", ""), undefined);
+assert.throws(() => migrationKey(encodeKey(key), typed, ""), /differs/);
+const occupied = { list: async () => [{ id: "snapshot" }], download: async () => sealed };
+await verifyDestination(occupied, encodeKey(key));
+await assert.rejects(verifyDestination(occupied, encodeKey(raw)), /already contains data/);
+await assert.rejects(verifyDestination(occupied), /already contains data/);
+const empty = { list: async () => [], mediaFolderId: async () => "media/" };
+await verifyDestination(empty);
+await assert.rejects(verifyDestination(empty, undefined, ["missing.png"]), /images/);
+await assert.rejects(verifyDestination({ ...empty, list: async prefix => prefix ? [{ id: "media" }] : [] }), /already contains data/);
 
 // --- dangerous keys are stripped
 // Asserting on Object.prototype here would pass with a plain JSON.parse too,

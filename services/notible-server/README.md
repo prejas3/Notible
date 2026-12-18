@@ -4,6 +4,8 @@ A standalone Node.js and TypeScript service for synchronizing **client-encrypted
 
 Notible Server has [independent releases](docs/releases.md) starting at 1.0.0. This package implements protocol v1 and built-in accounts. The default HTTPS listeners use loopback ports 7443 for sync and 7444 for management. Before setup only health and server information are public on the sync port. See [accounts, pairing and recovery](docs/accounts.md) for credential handling and the local CLI.
 
+Already using Notible? Follow [Moving an existing Notible to your own server](docs/self-host/moving.md) before switching devices.
+
 ## Try it locally
 
 Use Node.js 24.16 or later in the 24.x line and npm. From this directory run

@@ -2047,7 +2047,7 @@ class Google {
     this.expiresAt = 0;
   }
 
-  get refreshToken() { return this.storage.get("refreshToken"); }
+  get refreshToken() { return this.storage.get("drivePaused") ? null : this.storage.get("refreshToken"); }
 
   signedIn() { return Boolean(this.refreshToken); }
 
@@ -2083,6 +2083,7 @@ class Google {
     const granted = await this.oauth.google.signIn(PROVIDER);
     if (!granted.refreshToken) throw new Error("Google did not return a refresh token.");
     this.storage.set("refreshToken", granted.refreshToken);
+    this.storage.delete("drivePaused");
     this.accessToken = granted.accessToken;
     this.expiresAt = Date.now() + (granted.expiresIn || 3600) * 1000;
   }
@@ -2485,7 +2486,7 @@ const cursorKey = (target) => `serverCursor:${target.id}`;
  * Leave the old target and make `next` (null = Google Drive) the one in use.
  * Local data is never touched: the first run on the new target uploads it.
  */
-async function switchTarget(sync, next) {
+async function switchTarget(sync, next, initialKey) {
   const { data, storage } = sync.context;
   const previous = sync.target;
   sync.switching = true;
@@ -2499,10 +2500,15 @@ async function switchTarget(sync, next) {
     sync.pendingNotices?.clear();
     sync.seen = new Map();
     sync.seenTypes = sync.pushedDigest = undefined;
-    storage.delete("syncFolder");
-    storage.delete("syncServer");
+    // Persist the key before publishing a target to the background watcher.
+    // Keep the old selection until the new selection has been saved.
+    if (initialKey && !storage.get("key")) storage.set("key", initialKey);
     if (next?.kind === "server") storage.set("syncServer", next);
     else if (next) storage.set("syncFolder", next);
+    // Disconnect must never resume an old Drive account behind the user's back.
+    if (previous?.kind === "server" && !next) storage.set("drivePaused", true);
+    if (!next || next.kind === "server") storage.delete("syncFolder");
+    if (next?.kind !== "server") storage.delete("syncServer");
     sync.target = next;
     sync.remote = transport(sync.context, next);
     sync.setStatus("idle", t("Never synchronised."));
@@ -2589,6 +2595,10 @@ function serverStatus(sync, container, render) {
       row(t("Waiting to send"), pending ? t("Changes since {when}", { when: when(pending) }) : t("Nothing")),
       certificate,
     );
+    if (target.moving !== undefined) rows.append(element("p", {
+      className: "nsync-hint nsync-transfer",
+      textContent: target.moving ? t("First transfer pending. Check sync status and use Synchronise now to retry before adding devices.") : t("Workspace transferred. Save your workspace key and use Add a device for your other devices. Disconnect keeps local data and stops server sync."),
+    }));
     rows.dataset.connection = remote.problem?.code ?? (remote.reachable ? "ok" : "unknown");
     if (remote.problem) {
       const alert = element("p", { className: "nsync-error", textContent: remote.problem.message });
@@ -2599,10 +2609,11 @@ function serverStatus(sync, container, render) {
   // A revoked token or a changed certificate swaps the actions for "Pair
   // again", so that flip rebuilds the panel; anything else repaints the rows.
   const blocked = !remote.signedIn();
+  const moving = !!target.moving;
   sync.serverRowsOff?.();
   sync.serverRowsOff = sync.onStatus(() => {
     if (!rows.isConnected || sync.remote !== remote) return void sync.serverRowsOff?.();
-    if (!remote.signedIn() !== blocked && !sync.serverSetup) render();
+    if ((!remote.signedIn() !== blocked || !!target.moving !== moving) && !sync.serverSetup) render();
     else paintRows();
   });
   paintRows();
@@ -2654,7 +2665,7 @@ function serverStatus(sync, container, render) {
     version = info.version;
     return canInvite(info);
   };
-  if (!blocked) discover().then((allowed) => {
+  if (!blocked && !moving) discover().then((allowed) => {
     invite.disabled = !allowed;
     if (!allowed) hint.textContent = t("Add a device needs Notible Server 1.0 or later. You can still pair from the admin panel.");
     paintRows();
@@ -2662,6 +2673,7 @@ function serverStatus(sync, container, render) {
   invite.onclick = async () => {
     if (invite.disabled) return;
     invite.disabled = true;
+    invitation.replaceChildren(); // Hide the previous single-use link while issuing a new one.
     failure.textContent = "";
     try {
       if (!await discover()) {
@@ -2732,6 +2744,50 @@ export async function pairChecked(api, state, name) {
   return { grant, key: link?.key };
 }
 
+// A link may confirm the current workspace, but never silently replace it.
+export function migrationKey(stored, linked, entered) {
+  const keys = [stored, linked, entered].filter(Boolean).map(value => encodeKey(decodeKey(value)));
+  if (new Set(keys).size > 1) throw new Error(t("This key differs from the key on this device. Check the workspace before pairing."));
+  return keys[0];
+}
+
+async function prepareMove(sync) {
+  if (sync.applying) await sync.running;
+  if (sync.target?.kind === "server") return [];
+  if (sync.remote.signedIn() && sync.context.storage.get("key")) {
+    const final = await sync.run();
+    if (!final || final.incomplete) throw new Error(t("Finish syncing the previous location before switching. Check the sync status and try again."));
+  }
+  const { data } = sync.context;
+  const images = mediaNamesOf((await data.sync.export()).objects);
+  if (images.length) {
+    try {
+      const missing = await data.sync.media.missing(images);
+      const present = images.find(name => !missing.includes(name));
+      if (present) await data.sync.media.read(present);
+      return missing;
+    } catch { throw new Error(t("Not all images are available. Sync the original device and allow pasted image access in Settings → Plugins → Access, then retry.")); }
+  }
+  return [];
+}
+
+export async function verifyDestination(remote, key, missing = []) {
+  const snapshots = await remote.list();
+  // A vault can still have attachments after the last device left.
+  const media = missing.length || !snapshots.length ? await remote.list(await remote.mediaFolderId()) : [];
+  const names = new Set(media.map(file => file.name));
+  if (missing.some(name => !names.has(name + ".bin"))) throw new Error(t("Not all images are available. Sync the original device and allow pasted image access in Settings → Plugins → Access, then retry."));
+  const files = snapshots.length ? snapshots : media.slice(0, 1);
+  if (!files.length) return;
+  if (!key) throw new Error(t("This vault already contains data. Use its workspace key and a fresh pairing code or link. Your previous sync is unchanged."));
+  const bytes = decodeKey(key);
+  for (const file of files) {
+    const encrypted = await remote.download(file.id);
+    try { await unseal(bytes, encrypted); }
+    catch { throw new Error(t("This vault already contains data. Use its workspace key and a fresh pairing code or link. Your previous sync is unchanged.")); }
+  }
+}
+
 /** "Own server": find or type the address, check the certificate, pair. */
 function serverSetup(sync, container, render) {
   const { data, storage } = sync.context;
@@ -2740,6 +2796,18 @@ function serverSetup(sync, container, render) {
   const form = element("div", { className: "nsync-server" });
   form.append(element("p", { textContent: t("Connect to a Notible server you run yourself. It stores only encrypted data; the key stays on your devices.") }));
 
+  const keyInput = element("input", { id: "nsync-move-key", type: "password", autocomplete: "off", placeholder: t("Workspace key for an existing vault") });
+  const preview = element("p", { className: "nsync-hint" });
+  form.append(element("strong", { textContent: t("Move this workspace to your server") }), preview);
+  data.sync.export().then(snapshot => {
+    preview.textContent = t("{objects} items, {media} referenced images and {records} plugin records. Local history stays on this device.", {
+      objects: snapshot.objects.length, media: mediaNamesOf(snapshot.objects).length, records: snapshot.pluginData?.length ?? 0,
+    });
+  }, error => { preview.textContent = String(error); });
+  if (sync.target?.kind !== "server" && sync.remote.signedIn() && storage.get("key"))
+    form.append(element("p", { textContent: t("Sync all devices first, then stop editing. We will sync this device once more before switching. The old files stay in place. Only the server will sync afterwards.") }));
+  if (storage.get("key")) form.append(element("p", { textContent: t("Your workspace key will be reused. Next, connect your other devices with Add a device. Matching IDs merge, and conflicting edits can create a copy.") }));
+  else form.append(element("p", { textContent: t("First device? Enter an admin code for an empty vault. We will create a workspace key and upload your data. Save the key after pairing.") }), element("p", { textContent: t("Joining another device? Paste its full pairing link or enter its workspace key with the admin code.") }));
   const address = element("input", { id: "nsync-server-address", type: "text", placeholder: "https://notible.local:7443", value: state.origin ?? "", spellcheck: false, autocomplete: "off" });
   const code = element("input", { id: "nsync-server-code", type: "text", placeholder: t("Pairing code or notible://pair link"), value: state.code ?? "", spellcheck: false, autocomplete: "off" });
   const accessId = element("input", { id: "nsync-access-id", type: "text", placeholder: t("Client ID"), value: state.access?.id ?? "", spellcheck: false, autocomplete: "off" });
@@ -2768,15 +2836,21 @@ function serverSetup(sync, container, render) {
     return link;
   };
 
+  const progress = element("p", { className: "nsync-hint" });
   const pair = element("button", { type: "button", className: "nsync-button--primary", textContent: t("Pair this device") });
   pair.onclick = async () => {
     pair.disabled = true;
     failure.textContent = "";
     try {
-      read();
+      const link = read();
+      const key = migrationKey(storage.get("key"), link?.key, keyInput.value.trim());
+      const request = { ...state };
+      progress.textContent = t("Preparing your workspace…");
+      const missing = await prepareMove(sync);
+      if (sync.serverSetup !== state) return;
       const name = sync.deviceName() || t("Notible device");
-      const { origin, probe: checked } = state;
-      const { grant, key } = await pairChecked(api, state, name);
+      const { origin, probe: checked } = request;
+      const { grant } = await pairChecked(api, request, name);
       const next = {
         kind: "server",
         id: grant.id,
@@ -2788,15 +2862,25 @@ function serverSetup(sync, container, render) {
         version: checked.info?.version ?? "",
         deviceName: name,
       };
-      if (key && !storage.get("key")) sync.usePairingKey(key);
-      sync.serverSetup = null;
-      await switchTarget(sync, next);
+      try {
+        await verifyDestination(new ServerRemote(api, next), key, missing);
+        if (sync.serverSetup !== state) return;
+        next.moving = true;
+        await switchTarget(sync, next, key ?? encodeKey(crypto.getRandomValues(new Uint8Array(32))));
+        sync.serverSetup = null;
+      } finally {
+        if (sync.target !== next) {
+          await api.device(grant.id, "leave").catch(() => {});
+          await api.forget(grant.id).catch(() => {});
+        }
+      }
       sync.serverDeviceName = name;
       render();
-      if (storage.get("key")) sync.run().catch(() => {});
+      sync.run().catch(() => {});
     } catch (error) {
       failure.textContent = serverProblem(error).message;
     } finally {
+      progress.textContent = "";
       pair.disabled = false;
     }
   };
@@ -2875,8 +2959,10 @@ function serverSetup(sync, container, render) {
     address,
     element("label", { className: "nsync-hint", htmlFor: "nsync-server-code", textContent: t("Pairing code, or paste the whole link") }),
     code,
+    ...(!storage.get("key") ? [keyInput] : []),
     advanced,
     element("div", { className: "nsync-actions" }, [probe, cancel]),
+    progress,
     failure,
     check,
   );
@@ -3108,6 +3194,7 @@ export class Sync {
 
       let pulled = 0;
       let skipped = 0;
+      let incomplete = false;
       let conflicts = 0;
       // This device's objects as they stand, kept current as each peer is
       // applied, so the next peer's conflicts are judged against the result.
@@ -3163,6 +3250,7 @@ export class Sync {
             writtenAt: validated.writtenAt,
             file: file.id,
           };
+          if (validated.rejected.length) incomplete = true;
           if (validated.rejected.length) notes.push(`${file.name}: skipped ${validated.rejected.length} object${validated.rejected.length === 1 ? "" : "s"}`);
           const { apply, deferred } = planApply(validated, this.openObjectId);
           skipped += deferred.length;
@@ -3175,6 +3263,7 @@ export class Sync {
           });
           pulled += result.applied;
           const rejectedData = validated.pluginDataSkipped + result.pluginDataRejected.length;
+          if (rejectedData || deferred.length || result.retry) incomplete = true;
           if (rejectedData) notes.push(t("Skipped plugin data records: {count}", { count: rejectedData }));
           const quota = result.pluginDataRejected.some(row => row.reason === "quota");
           if (quota) notes.push(t("Free space in plugin data to sync the remaining records."));
@@ -3187,8 +3276,12 @@ export class Sync {
           this.context.storage.set(`bases:${validated.deviceId}`, result.next.bases);
           this.context.storage.set(`tableBases:${validated.deviceId}`, result.next.tables);
           // Held back (open note) or lost to a newer local edit: offer again.
-          if (!deferred.length && !result.retry && !quota) this.seen.set(file.id, file.modifiedTime);
+          if (!deferred.length && !result.retry && !quota && !(this.target?.moving && (rejectedData || validated.rejected.length))) {
+            this.seen.set(file.id, file.modifiedTime);
+          }
         } catch (error) {
+          incomplete = true;
+          if (this.target?.moving) throw error;
           notes.push(`${file.name}: ${error.message}`);
         }
       }
@@ -3196,7 +3289,14 @@ export class Sync {
 
       // Push last, so what we upload already includes anything just pulled.
       const fresh = await this.context.data.sync.export();
+      const beforeMedia = notes.length;
       const media = await this.syncMedia(fresh, key, notes);
+      if (notes.length !== beforeMedia) incomplete = true;
+      if (this.target?.moving) {
+        const wanted = mediaNamesOf(fresh.objects);
+        if (wanted.length && (await this.context.data.sync.media.missing(wanted)).length) throw new Error(t("Not all images are available. Sync the original device and allow pasted image access in Settings → Plugins → Access, then retry."));
+        if (incomplete) throw new Error([t("First transfer incomplete. Review the sync details before adding another device."), ...notes].join(" "));
+      }
       const deviceName = this.deviceName();
       const lineage = await pushLineage(lin, fresh.objects, deviceName);
       const payload = {
@@ -3220,6 +3320,10 @@ export class Sync {
         this.context.storage.set("lastPush", Date.now());
       }
 
+      if (this.target?.moving) {
+        this.target.moving = false;
+        this.context.storage.set("syncServer", this.target);
+      }
       this.context.storage.set("lastSync", Date.now());
       if ((this.context.storage.get("pendingSince") ?? Infinity) <= started) this.context.storage.delete("pendingSince");
       const detail = [
@@ -3232,7 +3336,7 @@ export class Sync {
         skipped ? pluralText(t, HELD_BACK, skipped, this.context.i18n?.locale, { count: skipped }) : null,
       ].filter(Boolean).join(", ");
       this.setStatus("ok", `${detail}.${notes.length ? ` ${notes.join(" ")}` : ""}`);
-      return { pulled, skipped, notes, events, media, pushed, conflicts };
+      return { pulled, skipped, notes, events, media, pushed, conflicts, incomplete };
     } catch (error) {
       this.setStatus("error", error.message || String(error));
       throw error;
@@ -3645,7 +3749,7 @@ function mountPanel(sync, container) {
     };
     run.append(
       element("p", {
-        textContent: t("The first run uploads this device’s workspace and downloads the others. Nothing is merged or deleted automatically."),
+        textContent: t("The first run merges matching items by ID and uploads this workspace. Conflicting edits can create a copy."),
         title: t("Pasted images travel too, but only while Settings → Plugins → Access → “Let plugins read pasted images” is on. Notes sync either way."),
       }),
       element("div", { className: "nsync-actions" }, [now]),
@@ -3752,7 +3856,7 @@ export default {
     // SYNC-TRANSPORT (Hive #9): in an agent sandbox with a shared folder,
     // sync through it instead of Google. Refused (false) everywhere else.
     if (!sync.target) context.data.sync.sandboxFolder?.available().then((shared) => {
-      if (!shared) return;
+      if (!shared || sync.target || context.storage.get("drivePaused")) return;
       sync.remote = new SharedFolder(context.data.sync.sandboxFolder);
       sync.setStatus(sync.status.state, sync.status.text, sync.status.notes);
     }, () => {});
