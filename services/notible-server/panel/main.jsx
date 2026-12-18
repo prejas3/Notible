@@ -709,9 +709,9 @@ function App() {
     );
     const warnings = [...b.warnings];
     if (b.error) warnings.push(b.error);
-    if (page === "Status" && o.release?.available)
+    if (page === "Status" && o.release?.important)
       warnings.push(
-        "Server " + o.release.latest + " is available. See Updates.",
+        "Important security fixes in Server " + o.release.security + ". See Updates.",
       );
     if (
       o.certificateExpiry &&
@@ -1512,6 +1512,13 @@ function App() {
                 }}
               />
               <p>
+                {o.release?.available && (
+                  <strong>
+                    {o.release.important
+                      ? "Important security update. Server " + o.release.security + " includes security fixes. "
+                      : "Optional update. "}
+                  </strong>
+                )}
                 {o.release
                   ? "Latest stable tag " +
                     o.release.latest +

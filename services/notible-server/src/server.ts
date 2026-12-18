@@ -14,6 +14,7 @@ import { advertise, lanAddresses } from "./mdns.ts";
 import { Accounts } from "./accounts.ts";
 import { addresses, local, wildcard } from "./network.ts";
 import { statSync } from "node:fs";
+import { version as serverVersion } from "./panel.ts";
 import { adminHandler } from "./admin.ts";
 import { passwordSource, random } from "./password.ts";
 
@@ -223,16 +224,22 @@ export async function start(
     }
     const ip = address(req);
     const protocol = req.headers["x-notible-protocol"];
-    if (protocol !== undefined && protocol !== "1")
-      throw new Problem(
-        426,
-        Number(protocol) > 1 ? "Update the server" : "Update Notible",
-      );
+    const supported = { min: 1, max: 1 };
+    if (protocol !== undefined && protocol !== "1") {
+      requireThat(typeof protocol === "string" && /^(0|[1-9]\d{0,5})$/.test(protocol), 400, "Invalid protocol");
+      const action = Number(protocol) > supported.max ? "Update the server" : "Update Notible";
+      return send({
+        error: `${action}. Notible protocol ${protocol}, Notible Server ${serverVersion} supports protocol ${supported.min}–${supported.max}.`,
+        protocol: supported,
+        version: serverVersion,
+      }, 426);
+    }
     if (method === "GET" && path === "/v1/info")
       return send({
         name: c.name,
-        version: "0.1.0",
-        protocol: { min: 1, max: 1 },
+        version: serverVersion,
+        protocol: supported,
+        features: auth.invite ? ["device-invite"] : [],
         fingerprint,
         onboarded: auth.onboarded(),
       });

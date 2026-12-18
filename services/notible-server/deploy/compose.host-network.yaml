@@ -9,7 +9,7 @@ name: notible
 
 services:
   notible-server:
-    image: ${NOTIBLE_IMAGE:-ghcr.io/prejas3/notible-server:1.3}
+    image: ${NOTIBLE_IMAGE:-ghcr.io/prejas3/notible-server:1.0}
     restart: unless-stopped
     network_mode: host
     environment:

@@ -1,7 +1,7 @@
 # Shared service definition without any published ports. Use via extends.
 services:
   notible-server:
-    image: ${NOTIBLE_IMAGE:-ghcr.io/prejas3/notible-server:1.3}
+    image: ${NOTIBLE_IMAGE:-ghcr.io/prejas3/notible-server:1.0}
     restart: unless-stopped
     environment:
       NOTIBLE_NAME: ${NOTIBLE_SERVER_NAME:-Notible}

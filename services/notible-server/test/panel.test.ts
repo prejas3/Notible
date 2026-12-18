@@ -66,6 +66,14 @@ test("owner routes enforce session, CSRF, locks and audited atomic settings", as
   await checkRelease(a, a.users()[0].id, fakeRegistry);
   assert.equal(lastCheck(a).latest, "1.10.2");
   assert(lastCheck(a).available);
+  assert.equal(lastCheck(a).important, false);
+  await checkRelease(a, a.users()[0].id, async (url) =>
+    Response.json(String(url).includes("/token?")
+      ? { token: "temporary" }
+      : { tags: ["1.10.2", "1.9.1", "security-1.9.1", "security-8.0.0"] }),
+  );
+  assert.equal(lastCheck(a).security, "1.9.1");
+  assert.equal(lastCheck(a).important, true);
   assert(!JSON.stringify(a.events()).includes("temporary"));
   const admin = a.api(a.users()[0].id, "server:admin", 30);
   assert.equal(

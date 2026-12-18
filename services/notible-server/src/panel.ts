@@ -234,7 +234,14 @@ export async function checkRelease(a: Accounts, actor: string, get = fetch) {
       .sort(compare)
       .at(-1);
     if (!latest) throw Error();
-    const release = { latest, checked: a.db.now() };
+    // Retain security notices even when a later routine release supersedes them.
+    const security = tags
+      .filter((tag) => /^security-\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(tag))
+      .map((tag) => tag.slice("security-".length))
+      .filter((tag) => tags.includes(tag) && compare(tag, latest) <= 0)
+      .sort(compare)
+      .at(-1);
+    const release = { latest, security, checked: a.db.now() };
     a.db.transaction(() => {
       a.db.run(
         "INSERT OR REPLACE INTO settings VALUES('panel.release',?)",
@@ -254,5 +261,9 @@ export function lastCheck(a: Accounts) {
   const row = a.db.one("SELECT value FROM settings WHERE key='panel.release'");
   if (!row) return null;
   const result = JSON.parse(row.value);
-  return { ...result, available: compare(result.latest, version) > 0 };
+  return {
+    ...result,
+    available: compare(result.latest, version) > 0,
+    important: !!result.security && compare(result.security, version) > 0,
+  };
 }

@@ -94,6 +94,18 @@ test("ownership, vault scope, conditional writes, retries, protocol", async (t) 
   t.after(a.cleanup);
   const { call, put } = a;
   assert.equal((await call("/health")).status, 200);
+  const info = await (await call("/v1/info")).json();
+  assert.equal(info.version, JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
+  assert.deepEqual(info.protocol, { min: 1, max: 1 });
+  assert.deepEqual(info.features, []);
+  for (const [header, action] of [["0", "Update Notible"], ["2", "Update the server"]]) {
+    const response = await call("/v1/info", "GET", "", undefined, { "X-Notible-Protocol": header });
+    const details = await response.json();
+    assert.equal(response.status, 426);
+    assert.ok(details.error.startsWith(action));
+    assert.equal(details.version, info.version);
+    assert.deepEqual(details.protocol, info.protocol);
+  }
   assert.equal(
     (
       await call("/v1/info", "GET", "", undefined, {
