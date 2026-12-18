@@ -1,6 +1,7 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { request as httpRequest } from "node:http";
 import { readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { temporary } from "./fixture.ts";
@@ -64,6 +65,54 @@ async function run(
     throw e;
   }
 }
+test("a partial login reserves the last IP slot across accounts until cancellation or completion", { timeout: 30000 }, async (t) => {
+  const { server, admin } = await run(t);
+  const accounts = new Accounts(server.store);
+  await accounts.create("owner", password, "test", true);
+  await accounts.create("member", password, "test");
+  for (let i = 0; i < 9; i++) {
+    const failed = await admin("login", { username: "missing", password });
+    assert.equal(failed.status, 401);
+  }
+  const owner = () => admin("login", { username: "owner", password });
+  const original = Accounts.prototype.reserveLogin;
+  for (const cancel of [true, false]) {
+    const reserved = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    const hook = t.mock.method(Accounts.prototype, "reserveLogin", function (this: Accounts, ip: string) {
+      const release = original.call(this, ip);
+      reserved.resolve();
+      return () => {
+        release();
+        released.resolve();
+      };
+    });
+    const body = JSON.stringify({ username: "member", password: "wrong" });
+    const pending = httpRequest({
+      host: "127.0.0.1", port: server.adminPort, method: "POST",
+      path: "/admin/api/login",
+      headers: { "X-Notible-Admin": "1", "Content-Length": Buffer.byteLength(body) },
+    });
+    pending.on("error", () => {}); // expected when cancelling mid-body
+    try {
+      pending.write(body.slice(0, -1));
+      await reserved.promise;
+      assert.equal((await owner()).status, 429);
+      if (cancel) pending.destroy();
+      else pending.end(body.slice(-1));
+      await released.promise;
+    } finally {
+      pending.destroy();
+      hook.mock.restore();
+    }
+    if (cancel) {
+      assert.equal((await owner()).status, 200);
+      assert.equal((await owner()).status, 200);
+    }
+  }
+  assert.equal((await owner()).status, 429);
+});
+
 test("LAN bootstrap, session isolation, owner, accounts, pairing, vault and token scope", async (t) => {
   const { logs, call, admin, sync, cli, server, c } = await run(t);
   const setup = logs

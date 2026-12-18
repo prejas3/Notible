@@ -42,6 +42,7 @@ export function adminHandler(
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(data));
     }
+    let releaseLogin: (() => void) | undefined;
     try {
       const ip = address(req, true);
       const [path, query] = (req.url ?? "").split("?");
@@ -77,7 +78,7 @@ export function adminHandler(
           "Same-origin request required",
         );
         if (action === "setup") a.throttle(action, ip);
-        if (action === "login") a.throttle(action, ip, true);
+        if (action === "login") releaseLogin = a.reserveLogin(ip);
       }
       const input = post ? await read(req) : {};
       if (post && action === "setup")
@@ -391,6 +392,8 @@ export function adminHandler(
       if (!req.complete) res.setHeader("Connection", "close");
       if (e instanceof Problem) send({ error: e.message }, e.status);
       else send({ error: "Internal error" }, 500);
+    } finally {
+      releaseLogin?.();
     }
   };
 }

@@ -11,7 +11,8 @@ import {
   unseal,
 } from "./password.ts";
 
-const minute = 60000,
+const attemptLimit = 10,
+  minute = 60000,
   day = 1440 * minute;
 export type User = { id: string; username: string; owner: number };
 export type Login = {
@@ -99,13 +100,27 @@ export class Accounts {
     db.run("DELETE FROM throttles WHERE until<?", now - day);
     db.run("UPDATE devices SET ip=NULL WHERE seen<?", now - 14 * day);
   }
+  // The admin listener shares one Accounts instance. Check and reserve
+  // synchronously, before yielding to the body reader or password verifier.
+  private pendingLogins = new Map<string, number>();
+  reserveLogin(ip: string) {
+    const failures = this.throttle("login", ip, true);
+    const pending = this.pendingLogins.get(ip) ?? 0;
+    requireThat(failures + pending < attemptLimit, 429, "Try again later");
+    this.pendingLogins.set(ip, pending + 1);
+    return () => {
+      const remaining = this.pendingLogins.get(ip)! - 1;
+      if (remaining) this.pendingLogins.set(ip, remaining);
+      else this.pendingLogins.delete(ip);
+    };
+  }
   throttle(action: string, ip: string, checkOnly = false) {
     const db = this.db,
       bucket = action + ":" + ip,
       now = db.now();
     const b = db.one("SELECT * FROM throttles WHERE bucket=?", bucket);
     if (!b || now >= b.until) {
-      if (checkOnly) return;
+      if (checkOnly) return 0;
       db.run(
         "INSERT OR REPLACE INTO throttles VALUES(?,?,?,?)",
         bucket,
@@ -113,10 +128,10 @@ export class Accounts {
         now + 10 * minute,
         b && now - b.until < 10 * minute && b.level ? b.level : 0,
       );
-      return;
+      return 1;
     }
-    if (b.attempts >= 10) {
-      if (b.attempts === 10)
+    if (b.attempts >= attemptLimit) {
+      if (b.attempts === attemptLimit)
         db.run(
           "UPDATE throttles SET attempts=11,level=min(level+1,6),until=? WHERE bucket=?",
           Math.max(b.until, now + 10 * minute * 2 ** Math.min(b.level, 5)),
@@ -124,8 +139,9 @@ export class Accounts {
         );
       throw new Problem(429, "Try again later");
     }
-    if (checkOnly) return;
+    if (checkOnly) return Number(b.attempts);
     db.run("UPDATE throttles SET attempts=attempts+1 WHERE bucket=?", bucket);
+    return Number(b.attempts) + 1;
   }
   recovery(user: string) {
     const codes = Array.from({ length: 10 }, () =>
