@@ -2,8 +2,8 @@
 # tunnel (compose.cloudflared.yaml). No public site, no Let's Encrypt.
 https://{$HOST_IP}:7444 {
 	tls internal
-	@lan remote_ip private_ranges 100.64.0.0/10
-	handle @lan {
+	@operator remote_ip {$ADMIN_OPERATOR_IP:127.0.0.1}
+	handle @operator {
 		reverse_proxy notible-server:7444
 	}
 	respond 403

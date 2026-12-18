@@ -5,7 +5,6 @@
   },
   "tagOwners": { "tag:notible": ["group:operators"] },
   "grants": [
-    { "src": ["group:sync"], "dst": ["tag:notible"], "ip": ["tcp:443"] },
-    { "src": ["group:operators"], "dst": ["tag:notible"], "ip": ["tcp:7444"] }
+    { "src": ["group:sync"], "dst": ["tag:notible"], "ip": ["tcp:443"] }
   ]
 }

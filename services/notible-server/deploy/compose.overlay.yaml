@@ -7,6 +7,6 @@ services:
       NOTIBLE_DOMAIN: ${OVERLAY_IP:?set OVERLAY_IP}
     ports:
       - "${OVERLAY_IP:?set OVERLAY_IP}:7443:7443"
-      - "${HOST_IP:?set HOST_IP}:7444:7444"
+      - "127.0.0.1:7444:7444"
 volumes:
   notible-data:

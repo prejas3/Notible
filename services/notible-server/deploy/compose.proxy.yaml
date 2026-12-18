@@ -17,6 +17,7 @@ services:
       - "${HOST_IP:?set HOST_IP}:7444:7444"
     environment:
       HOST_IP: ${HOST_IP}
+      ADMIN_OPERATOR_IP: ${ADMIN_OPERATOR_IP:-127.0.0.1}
     volumes:
       - ./Caddyfile.admin:/etc/caddy/Caddyfile:ro
       - admin-data:/data

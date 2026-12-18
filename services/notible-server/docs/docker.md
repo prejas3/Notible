@@ -81,9 +81,9 @@ All variants are in [`deploy/`](../deploy). Each reads the same `.env`.
 |---|---|---|---|---|
 | `compose.yaml` | LAN | the server's own self-signed certificate, pinned by devices | no | The default. Bridge network, ports published on `HOST_IP` only. |
 | `compose.host-network.yaml` | LAN | own self-signed, pinned | **yes** (mDNS) | Linux only. The server binds `HOST_IP` directly. |
-| `compose.caddy.yaml` | internet | Let's Encrypt through Caddy | no | Needs a public DNS name and ports 80/443 open. The admin panel stays on the LAN through Caddy. |
+| `compose.caddy.yaml` | internet | Let's Encrypt through Caddy | no | Needs a public DNS name and ports 80/443 open. Set ADMIN_OPERATOR_IP to the private operator workstation address for Caddy admin. |
 | `compose.cloudflared.yaml` | internet, no open port | Cloudflare | no | A Cloudflare Tunnel. Optional Cloudflare Access service token, which Notible supports. Admin stays on the LAN. |
-| `compose.tailscale.yaml` | your tailnet | own self-signed, pinned | no | A Tailscale sidecar. Nothing is published on the LAN. Admin opens from tailnet devices. |
+| `compose.tailscale.yaml` | your tailnet | own self-signed, pinned | no | A Tailscale sidecar. Nothing is published on the LAN. Admin binds only inside the shared namespace. See [private access](self-host/tailscale.md). |
 
 Start a variant with `docker compose -f compose.caddy.yaml up -d` (or rename it to `compose.yaml`). Put `Caddyfile` or `Caddyfile.admin` next to it when the variant uses one.
 

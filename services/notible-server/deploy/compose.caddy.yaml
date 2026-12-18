@@ -47,6 +47,7 @@ services:
       PUBLIC_DOMAIN: ${PUBLIC_DOMAIN}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
       HOST_IP: ${HOST_IP}
+      ADMIN_OPERATOR_IP: ${ADMIN_OPERATOR_IP:-127.0.0.1}
     networks:
       proxy:
         ipv4_address: 172.31.71.2

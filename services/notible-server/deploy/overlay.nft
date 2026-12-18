@@ -1,0 +1,12 @@
+# Dedicated IPv4 sync interfaces. Filter before Docker DNAT, including forwarded traffic.
+table inet notible_overlay {
+  chain ingress {
+    type filter hook prerouting priority -110; policy accept;
+    iifname "wg0" jump sync_only
+    iifname "zt*" jump sync_only
+  }
+  chain sync_only {
+    meta nfproto ipv4 fib daddr type local tcp dport 7443 accept
+    counter drop
+  }
+}

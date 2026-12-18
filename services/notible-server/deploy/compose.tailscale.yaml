@@ -3,8 +3,8 @@
 #
 # The server shares the sidecar's network namespace and listens on the
 # tailnet address. Devices on your tailnet pair with the server's own
-# self-signed certificate, as on a LAN. Tailscale addresses (100.64.0.0/10)
-# count as local, so the admin panel opens from tailnet devices.
+# self-signed certificate. Admin stays inside the shared namespace even
+# under allow-all tailnet policy. Use host Serve for browser management.
 #
 # Put a one-off auth key in .env as TS_AUTHKEY (Tailscale admin > Settings >
 # Keys). After the first login the node key lives in the tailscale-state
@@ -35,6 +35,7 @@ services:
       NOTIBLE_NAME: ${NOTIBLE_SERVER_NAME:-Notible}
       # The MagicDNS name, e.g. notible.your-tailnet.ts.net
       NOTIBLE_DOMAIN: ${TS_DOMAIN:?set TS_DOMAIN in .env}
+      NOTIBLE_ADMIN_HOST: "127.0.0.1"
       NOTIBLE_MDNS: "false"
     volumes:
       - notible-data:/data

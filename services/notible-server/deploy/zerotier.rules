@@ -1,0 +1,7 @@
+# Dedicated IPv4 network. Substitute the server's managed IP.
+accept ethertype arp;
+drop not ethertype ipv4;
+drop not chr ipauth;
+accept ipdest 10.88.0.1/32 and ipprotocol tcp and dport 7443;
+accept ipsrc 10.88.0.1/32 and ipprotocol tcp and sport 7443 and chr tcp_ack;
+drop;

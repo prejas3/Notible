@@ -1,10 +1,10 @@
-# Host-local sync for Serve, Funnel or an mTLS gateway. Admin stays on LAN.
+# Host-local sync for Serve, Funnel or an mTLS gateway. Admin stays on loopback.
 name: notible
 services:
   notible-server:
     extends: { file: backend.yaml, service: notible-server }
     ports:
       - "127.0.0.1:7443:7443"
-      - "${HOST_IP:?set HOST_IP}:7444:7444"
+      - "127.0.0.1:7444:7444"
 volumes:
   notible-data:
