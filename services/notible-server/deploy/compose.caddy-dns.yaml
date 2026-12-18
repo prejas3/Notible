@@ -4,11 +4,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.caddy
-    environment:
-      CF_API_TOKEN: ${CF_API_TOKEN:?set restricted DNS token}
     ports: !override
       - "443:443"
       - "${HOST_IP:?set HOST_IP}:7444:7444"
     volumes:
+      - ${DNS_TOKEN_FILE:?set DNS_TOKEN_FILE}:/run/secrets/cloudflare:ro
       - ./Caddyfile.dns:/etc/caddy/Caddyfile:ro
       - ./Caddyfile.admin:/etc/caddy/admin:ro

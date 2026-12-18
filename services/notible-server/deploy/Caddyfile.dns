@@ -7,6 +7,11 @@
     tls {
         dns cloudflare {env.CF_API_TOKEN}
     }
-    reverse_proxy notible-server:7443
+    reverse_proxy notible-server:7443 {
+        flush_interval -1
+        transport http {
+            read_timeout 90s
+        }
+    }
 }
 import /etc/caddy/admin

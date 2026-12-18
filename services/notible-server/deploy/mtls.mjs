@@ -1,6 +1,6 @@
 // TLS gateway for a dedicated sync origin. No HTTP routing or admin access.
 import { createServer, connect } from "node:tls";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 export function gateway(dir, host, servername, port = 7443) {
@@ -19,6 +19,8 @@ export function gateway(dir, host, servername, port = 7443) {
       cert,
       key: pem("key.pem"),
       ca: pem("clients.pem"),
+      // Fail startup on unreadable or malformed configured revocation lists.
+      crl: readdirSync(dir).includes("clients.crl") ? pem("clients.crl") : undefined,
       requestCert: true,
       rejectUnauthorized: true,
       minVersion: "TLSv1.2",

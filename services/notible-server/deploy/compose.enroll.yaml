@@ -1,0 +1,7 @@
+# First boot only. tailscale up reads the key from the mounted file.
+services:
+  tailscale:
+    environment:
+      TS_AUTHKEY: file:/run/secrets/tailscale
+    volumes:
+      - ${TS_AUTHKEY_FILE:?set TS_AUTHKEY_FILE}:/run/secrets/tailscale:ro

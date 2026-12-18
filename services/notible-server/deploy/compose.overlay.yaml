@@ -3,6 +3,8 @@ name: notible
 services:
   notible-server:
     extends: { file: backend.yaml, service: notible-server }
+    # systemd owns boot ordering. Preserve crash recovery while Docker runs.
+    restart: on-failure
     environment:
       NOTIBLE_DOMAIN: ${OVERLAY_IP:?set OVERLAY_IP}
     ports:

@@ -1,0 +1,13 @@
+# Dedicated public IPv6 address. Replace it before applying. Keep console access.
+table ip6 notible_public {
+  chain protect {
+    type filter hook prerouting priority -110; policy accept;
+    ip6 daddr 2001:db8:20::10 jump public_host
+  }
+  chain public_host {
+    ct state established,related accept
+    meta l4proto ipv6-icmp accept
+    tcp dport 443 accept
+    counter drop
+  }
+}

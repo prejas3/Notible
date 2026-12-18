@@ -4,6 +4,7 @@ services:
   notible-server:
     extends: { file: backend.yaml, service: notible-server }
     environment:
+      NOTIBLE_DOMAIN: ${PUBLIC_DOMAIN:?set PUBLIC_DOMAIN}
       NOTIBLE_TLS: "off"
       NOTIBLE_BEHIND_PROXY: "true"
       NOTIBLE_TRUSTED_PROXIES: 172.31.73.2,172.31.73.4

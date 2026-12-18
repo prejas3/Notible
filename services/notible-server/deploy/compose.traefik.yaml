@@ -7,7 +7,7 @@ services:
       traefik.http.routers.notes.tls.certresolver: le
       traefik.http.services.notes.loadbalancer.server.port: "7443"
   docker-api:
-    image: tecnativa/docker-socket-proxy:latest
+    image: tecnativa/docker-socket-proxy:lts@sha256:411fc62cb99f22a1f50d65d8afee6d8c45de5924fa716d1897bcadb5b8bbe19f
     environment: { CONTAINERS: "1", POST: "0" }
     volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
     networks: [control]
@@ -20,6 +20,8 @@ services:
       - --providers.docker.endpoint=tcp://docker-api:2375
       - --providers.docker.exposedbydefault=false
       - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
       - --entrypoints.websecure.address=:443
       - --entrypoints.websecure.transport.respondingtimeouts.readtimeout=300s
       - --certificatesresolvers.le.acme.email=${ACME_EMAIL:?set ACME_EMAIL}

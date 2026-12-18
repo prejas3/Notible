@@ -1,5 +1,10 @@
 https://{$PUBLIC_DOMAIN} {
     tls internal
-    reverse_proxy notible-server:7443
+    reverse_proxy notible-server:7443 {
+        flush_interval -1
+        transport http {
+            read_timeout 90s
+        }
+    }
 }
 import /etc/caddy/admin

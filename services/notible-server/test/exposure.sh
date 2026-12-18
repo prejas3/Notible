@@ -12,7 +12,8 @@ export NOTIBLE_IMAGE=notible-server:test BACKUP_PATH="$LAB/backups" ACME_EMAIL=o
 export CERT_DIR="$LAB/certs" LE_DIR="$LAB/le" ACME_WEBROOT="$LAB/webroot"
 export DNS_ZONE=00000000000000000000000000000000 DNS_TOKEN_FILE="$LAB/token" ACME_AGREE=true
 export OVERLAY_IP=10.77.0.1 TS_DOMAIN=notible.example-tailnet.ts.net PUBLIC_IPV6=2001:db8::10
-export TUNNEL_TOKEN=unused TUNNEL_FILE="$LAB/tunnel" CF_API_TOKEN=unused
+export TUNNEL_TOKEN=unused TUNNEL_FILE="$LAB/tunnel" TS_AUTHKEY_FILE="$LAB/token"
+printf %s placeholder > "$LAB/token"
 unset SMOKE_SERVER_NAME SMOKE_CLIENT_CERT SMOKE_CLIENT_KEY SMOKE_CA
 files=()
 dc() { docker compose --env-file "$LAB/empty.env" -p "$project" "${files[@]}" "$@"; }
@@ -39,7 +40,7 @@ services:
 EOF
 
 # Render account-dependent examples without opening sockets or requesting certificates.
-for stack in "acme" "acme acme-dns" "own ipv6" "private" "overlay" "host-network" "tailscale" \
+for stack in "acme" "acme acme-dns" "own ipv6" "private" "overlay" "host-network" "tailscale" "tailscale enroll" \
              "cloudflared" "cloudflared cloudflared-secret access" "caddy" "caddy caddy-dns" \
              "proxy traefik" "proxy npm"; do
   options=()
