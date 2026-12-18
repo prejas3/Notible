@@ -2,12 +2,20 @@
 
 Use HTTPS and send `X-Notible-Protocol: 1` and `User-Agent: Notible/<version>`. The major version is in the path. An omitted protocol header defaults to 1. An incompatible header returns 426 with an upgrade instruction. Metadata is UTF-8 JSON. Blobs are binary. Responses are marked no-store. All timestamps are Unix milliseconds.
 
+Discovery returns the independent server package version. An onboarded server behind a TLS proxy may return
+
+```json
+{"name":"Home","version":"1.0.0","protocol":{"min":1,"max":1},"features":["device-invite"],"fingerprint":null,"onboarded":true}
+```
+
+Baseline v1 includes admin-issued pairing, vault sync, changes and leaving. Only enable `POST /v1/devices/me/pair` when `device-invite` is advertised. Treat a missing feature list as empty, ignore unrecognized entries and refresh discovery after upgrades or downgrades. An incompatible protocol receives HTTP 426 with `version`, `protocol` and `error`. Show upgrade guidance only for disjoint ranges. A malformed protocol header is HTTP 400. See [server releases](releases.md).
+
 Health and info are available during setup. The remaining routes require onboarding. See [accounts](accounts.md) for management endpoints. Paths beginning with `/v1/vaults/{vault}` are abbreviated below as `V`. Use the exact vault ID in the authenticated device record. Every device request needs `Authorization: Bearer <token>`. Wrong vault paths return 404.
 
 | Method | Path | Authorization and result |
 |---|---|---|
 | GET | /health | Public. 200 with `{"ready":true}` if a SQLite write succeeds and the disk floor is met, otherwise 503 |
-| GET | /v1/info | Public. name, version, protocol with min and max, SHA-256 fingerprint or null, onboarded |
+| GET | /v1/info | Public. name, version, protocol with min and max, features, SHA-256 fingerprint or null, onboarded |
 | POST | /v1/pair | `{"code":"…"}`, optional name, one-time code, ten attempts per IP per ten minutes |
 | GET | /v1/devices/me | Device. `{"id":"A","vault":"demo","name":"Device 2"}` |
 | DELETE | /v1/devices/me | Device. Removes this device, as the app's Disconnect does. Every credential of the device stops working at once |

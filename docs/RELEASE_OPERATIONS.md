@@ -34,7 +34,7 @@ The updater package for `0.98.2` uses the standard six-file layout.
 
 ## Release procedure
 
-1. Update all version metadata and run `npm run release:check`.
+1. Update app version metadata and run `npm run release:check`. Complete the [server compatibility gate](#server-compatibility-gate) before signing. Keep the server package unchanged for app-only releases.
 2. Run `npm test` and `npm run build`.
 3. Close all running Notible instances before `npm run tauri build`; a running `notible.exe` or installed `NotibleApp.exe` can lock the release binary and cause Windows error 5.
 4. Build with the existing Tauri private key and enter its password when requested.
@@ -47,6 +47,22 @@ The updater package for `0.98.2` uses the standard six-file layout.
 11. Push the version's commit to the public repo (`origin`, github.com/prejas3/Notible), then create the GitHub Release from `release/<version>/updater/`. Attach only the exe, the msi and `SHA256SUMS`; no `.sig`, no `latest.json`. R2 stays the updater's source.
     `gh release create vX.Y.Z --repo prejas3/Notible --target main --title "Notible X.Y.Z" --latest --notes-file <notes.md> Notible_X.Y.Z_x64-setup.exe Notible_X.Y.Z_x64_en-US.msi SHA256SUMS`
     For the notes, use the English `notes` from `latest.json` (without internal tracker references), under a short header covering Windows x64, NSIS or MSI, the official page and self-updating installs. Check the downloaded exe's SHA-256 against `SHA256SUMS`.
+
+## Server compatibility gate
+
+Every app candidate must pass with the oldest supported server and the newest stable build or candidate. Keep every protocol shipped by a stable server in the preceding 12 months plus the current stable protocol. Add a run for each intermediate protocol if the endpoints no longer cover them all. Keep the v1 0.1.0 pre-public fixture as an additional baseline while v1 is supported.
+
+Run from the app release checkout. On a disposable Linux Docker host with Node 24.16+ and Docker Engine 28+, preload verified immutable images. For the first release use the retained VM 104 image ID below as the lower bound. On a replacement host restore the archived image first. Later substitute reviewed image digests. Build a candidate only for pending server changes.
+
+```sh
+node plugins/notible-sync/self-check.mjs
+cargo test --manifest-path src-tauri/Cargo.toml --lib sync_http::tests
+oldest=sha256:8974b9a011f88ea1f7156c4b49e952573d102723d9a0bd6790c728599fa274ff
+docker build -t notible-compat:candidate services/notible-server
+node scripts/sync-server-compat.mjs "$oldest" notible-compat:candidate
+```
+
+The script uses two disposable containers, random loopback ports, temporary owner files and the actual plugin transport with a Node HTTPS adapter in place of desktop IPC. It verifies the leaf from each container, pairs via the CLI, round-trips an encrypted snapshot, reads the change feed, checks invitations against discovery, leaves and confirms rejection. It requires distinct versions. Run desktop and Rust checks on the app build host if the Docker host lacks Rust. Record the app revision, image IDs, versions and results. Block signing on failed or missing runs. Never use a production data mount.
 
 ## Canonical local release layout
 

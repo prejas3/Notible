@@ -30,7 +30,13 @@ Run [notible-server](../../services/notible-server) yourself, then open
    Notible asks once more and pins that certificate.
 3. Create the pairing key as usual. The key never goes to the server.
 
-On the next device, choose **Add a device** on a paired one. It shows a QR
+Server and app versions are independent. Compatible v1 servers keep syncing
+even when an optional feature is missing. **Add a device** requires Notible
+Server 1.0 or later advertising `device-invite`. If the button is disabled,
+generate a code in the server panel and transfer the workspace key privately.
+Use **Check connection** after a server upgrade to refresh availability.
+
+To connect another device, choose **Add a device** on a paired one. It shows a QR
 code and a `notible://pair` link with the address, the fingerprint, a
 one-time code (10 minutes) and, after the `#`, the workspace key. Paste the
 link into **Use own server** on the new device. That device takes the key

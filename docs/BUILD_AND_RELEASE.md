@@ -61,6 +61,10 @@ live in `mcp-server/runtime/README.md` and `scripts/fetch-node-runtime.mjs`
 
 ## 3. Building a release (6 files: setup.exe/.sig, msi/.sig, latest.json, SHA256SUMS)
 
+Run the [server compatibility gate](RELEASE_OPERATIONS.md#server-compatibility-gate)
+for every app release. The following version changes apply only to the app.
+Notible Server follows its [own release process](../services/notible-server/docs/releases.md).
+
 Releases use `src-tauri/tauri.conf.json` (the default config). This is the
 maintainer's procedure; it needs the private updater key.
 

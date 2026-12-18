@@ -2,7 +2,7 @@
 
 A standalone Node.js and TypeScript service for synchronizing **client-encrypted** Notible workspaces. Devices send encrypted snapshots and media over HTTPS. The server indexes opaque bytes, enforces one writer per snapshot, and tells other devices what changed. A rollback copies an older reference without using the workspace key.
 
-This package implements protocol v1 and built-in accounts. The default HTTPS listeners use loopback ports 7443 for sync and 7444 for management. Before setup only health and server information are public on the sync port. See [accounts, pairing and recovery](docs/accounts.md) for credential handling and the local CLI.
+Notible Server has [independent releases](docs/releases.md) starting at 1.0.0. This package implements protocol v1 and built-in accounts. The default HTTPS listeners use loopback ports 7443 for sync and 7444 for management. Before setup only health and server information are public on the sync port. See [accounts, pairing and recovery](docs/accounts.md) for credential handling and the local CLI.
 
 ## Try it locally
 

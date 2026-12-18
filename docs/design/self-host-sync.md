@@ -24,7 +24,7 @@ sync through it from anywhere, with no Google account involved.
   from anywhere the recommended way is Tailscale. Cloudflare Tunnel and a
   reverse proxy with Let's Encrypt are documented alternatives.
 - **Tech: Node.js (TypeScript), SQLite plus a blob directory, one container,
-  amd64 and arm64, published on GHCR**, versioned with the app.
+  amd64 and arm64, published on GHCR**, with independent server versions (§9.6).
 - **AI and MCP:** the server itself cannot read notes. MCP on the server is
   limited to managing the server. Note access for an AI stays on a device
   (today's MCP server), or, opt-in and later, in a separate "trusted agent"
@@ -199,7 +199,7 @@ parses a blob.
 
 | Method and path | Auth | Purpose |
 |---|---|---|
-| `GET /v1/info` | none | Server name, version, protocol range (`{min: 1, max: 1}`), TLS fingerprint hint, whether onboarding is done. No user data. |
+| `GET /v1/info` | none | Server name, independent version, optional feature identifiers, protocol range (`{min: 1, max: 1}`), TLS fingerprint hint, whether onboarding is done. No user data. |
 | `POST /v1/pair` | pairing code | Exchange a one-time pairing code for a device token (§4.3). |
 | `GET /v1/vaults/{vault}/blobs?prefix=&cursor=&limit=` | device | List names, revisions, sizes, mtimes, paged. |
 | `GET /v1/vaults/{vault}/blobs/{name}` | device | Download. `ETag` = revision. Supports `Range` for large media. |
@@ -221,8 +221,14 @@ most have one.
   `X-Notible-Protocol: 1` and the app version. The server answers `426` with
   a readable message when a client is too old or too new, so the app can say
   "Update Notible" or "Update the server".
-- The server image is versioned with the app (§9.6). Protocol compatibility
-  is promised across at least one minor version in each direction.
+- Each app release supports every protocol shipped by stable servers in
+  the preceding 12 months and the current stable protocol. A breaking
+  revision needs a new path and an overlapping support period.
+- Compare protocol ranges. On a disjoint range show both package versions
+  and protocol versions. An unrelated HTTP error proves no mismatch.
+- Missing `features` means baseline v1 sync. Ignore unknown names.
+  Only `device-invite` enables Add a device. Otherwise show the server
+  requirement beside the disabled control and keep panel pairing available.
 
 ### 3.4 Change feed
 
@@ -716,7 +722,7 @@ off by default and on a separate path.
 - Logs: JSON lines to stdout (`docker logs`), with the level set in config.
   The panel reads a bounded in-memory ring plus rotated files under
   `/data/logs` (7 days by default).
-- Published as `ghcr.io/prejas3/notible-server`. Tags: `1.3.0`, `1.3`, `1`,
+- Published as `ghcr.io/prejas3/notible-server`. Tags: `1.0.0`, `1.0`, `1`,
   `latest`. Images are signed with cosign and carry an SBOM.
 
 ### 9.2 Compose example
@@ -724,7 +730,7 @@ off by default and on a separate path.
 ```yaml
 services:
   notible-server:
-    image: ghcr.io/prejas3/notible-server:1.3
+    image: ghcr.io/prejas3/notible-server:1.0
     restart: unless-stopped
     ports:
       - "7443:7443"   # sync API (LAN)
@@ -798,11 +804,14 @@ Tailscale sidecar, one with cloudflared, and one with Caddy.
 CI builds both architectures and runs the API test suite inside the amd64
 image, plus a smoke test of the arm64 image under QEMU (§16.1).
 
-### 9.6 Versioning with the app
+### 9.6 Independent server releases
 
-The server's major and minor follow the app's (Notible 1.3 → server 1.3.x).
-Patch releases are independent. The protocol range (§3.3) is what decides
-compatibility; the app shows "Server too old" or "App too old" from it.
+Notible Server starts public releases at 1.0.0. Its package manifest drives
+the panel, discovery and server image tags. The earlier 0.1.0 lab image
+remains a v1 compatibility fixture. Release a server only for server changes.
+Server 1.5 can keep syncing with Notible 1.7 when their protocols overlap.
+Mark security fixes as important and other updates as optional. Before each
+app release run the [compatibility gate](../RELEASE_OPERATIONS.md#server-compatibility-gate).
 
 ---
 

@@ -215,7 +215,7 @@ docker compose exec notible-server notible-server backup test "$BACKUP_ID"
 
 **Stop if either command fails.** Keep this manual backup intact throughout the rollback window. Scheduled retention leaves it alone. Protect it against modification. Its database and blobs are independent of live storage.
 
-Pin the new release in `.env` (for example `NOTIBLE_IMAGE=ghcr.io/prejas3/notible-server:1.3.1`), read the release notes, then run:
+Pin the new release in `.env` (for example `NOTIBLE_IMAGE=ghcr.io/prejas3/notible-server:1.0.1`), read the release notes, then run:
 
 ```sh
 docker compose pull
@@ -223,7 +223,7 @@ docker compose up -d
 docker compose logs -f notible-server
 ```
 
-Tags: `1.3.1` (exact), `1.3` (patches of 1.3), `1` and `latest`. A server major and minor follow the Notible app's (Notible 1.3 ↔ server 1.3.x). Patches are independent, and the protocol range decides compatibility; the app says "Server too old" or "App too old" if they do not match.
+The first public server release is `1.0.0`. Tag `1.0` follows server patches, `1` follows stable server releases in that major, and `latest` follows the stable line. Use an exact tag or digest for controlled upgrades. App updates do not require new server images. Compatibility depends on the [protocol and capabilities](api.md). See [server releases](releases.md) for the support window and security notices.
 
 Do not use unattended updaters such as Watchtower for a data service. Upgrade when you can watch the first start.
 
@@ -257,11 +257,11 @@ All commands are in [accounts](accounts.md) and [backups](backups.md). Shell acc
 ## Verify an image
 
 ```sh
-cosign verify ghcr.io/prejas3/notible-server:1.3.0 \
+cosign verify ghcr.io/prejas3/notible-server:1.0.0 \
   --certificate-identity-regexp '^https://github.com/prejas3/notible-server/\.github/workflows/container\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-docker buildx imagetools inspect ghcr.io/prejas3/notible-server:1.3.0 --format '{{ json .SBOM }}'
+docker buildx imagetools inspect ghcr.io/prejas3/notible-server:1.0.0 --format '{{ json .SBOM }}'
 ```
 
 ## Build it yourself
