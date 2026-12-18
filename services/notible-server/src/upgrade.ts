@@ -1,5 +1,5 @@
 // NO-381: before an upgrade migrates an existing database, keep a consistent
-// copy of it. Rolling back one version is then a file swap (docs/docker.md).
+// diagnostic copy. Only a full backup is safe for rollback (docs/docker.md).
 // Without the copy the server refuses to start rather than migrate blind.
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";

@@ -442,7 +442,7 @@ export class Backups {
     parent: string,
     id: string,
     mode: "verify" | "test" | "restore",
-    use?: (path: string, root: string) => void,
+    use?: (path: string, root: string, snapshot: Snapshot) => void,
   ) {
     const m = manifest(parent, id),
       from = join(parent, id),
@@ -504,7 +504,7 @@ export class Backups {
         db.close();
       }
       if (use) {
-        use(path, root);
+        use(path, root, summary(m));
         switched = true;
       }
       return summary(m);
@@ -732,7 +732,7 @@ export class Backups {
     requireThat(result.busy === 0, 409, "WAL checkpoint busy");
     return { checkpointed: true };
   }
-  async restore(id: string, actor = "cli") {
+  async restore(id: string, actor = "cli", rollback = false) {
     return this.exclusive(async () => {
       const s = this.store;
       const existing = s.one(
@@ -740,9 +740,19 @@ export class Backups {
       );
       let safety: string | undefined;
       // Verify the exact version before touching live data.
-      await this.stage(this.parent, id, "verify");
+      const checkRollback = (snapshot: Snapshot) => {
+        if (!rollback) return;
+        requireThat(!existing, 409, "Rollback requires an empty database");
+        requireThat(
+          snapshot.kind === "manual" && snapshot.version === version,
+          400,
+          "Use a manual backup from this exact server version",
+        );
+      };
+      checkRollback(await this.stage(this.parent, id, "verify"));
       if (existing) safety = (await this.create("before-restore", actor)).id;
-      await this.stage(this.parent, id, "restore", (path, root) => {
+      await this.stage(this.parent, id, "restore", (path, root, snapshot) => {
+        checkRollback(snapshot);
         s.run("ATTACH DATABASE ? AS recovered", path);
         try {
           s.transaction(() => {

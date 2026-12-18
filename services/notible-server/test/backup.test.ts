@@ -39,6 +39,63 @@ function fixture(t: TestContext) {
   return { root, settings };
 }
 
+test("offline rollback verifies independent blobs and never revives a revoked device", async (t) => {
+  const { root, settings: c } = fixture(t);
+  const bytes = randomBytes(4096);
+  const before = new Store(c);
+  const { id, token, blob } = await (async () => {
+    try {
+      const a = new Accounts(before);
+      const owner = await a.create("owner", "fixture-password", "test", true);
+      const device = await a.pair(a.issuePair(owner.id, owner.vault).code);
+      await upload(before, bytes, "*", owner.vault);
+      const saved = await new Backups(before).save();
+      const hash = before.head(owner.vault, "device-A.json")!.hash;
+      return { id: saved.id, token: device.token, blob: location(join(saved.dir, "blobs"), hash) };
+    } finally {
+      before.close();
+    }
+  })();
+  const upgraded = new Store(c);
+  let vault: string;
+  try {
+    const accounts = new Accounts(upgraded);
+    const device = accounts.authenticate(token);
+    vault = device.vault;
+    accounts.revoke("owner", device.id);
+    assert.throws(() => accounts.authenticate(token), { status: 401 });
+    const backups = new Backups(upgraded);
+    const target = join(root, "external");
+    mkdirSync(target);
+    upgraded.c.storageTargets = target;
+    await backups.choose("blobDir", target, "owner");
+    assert.equal((await backups.reclaim()).removed, 1);
+  } finally {
+    upgraded.close();
+  }
+  const args = ["backup", "rollback", id];
+  await assert.rejects(execute(c, args, {}), /fresh data volume/);
+  const fresh = { ...defaults, ...c, blobDir: "", data: join(root, "rollback") };
+  await execute(fresh, args, {});
+  const restored = new Store(fresh);
+  try {
+    assert.throws(() => new Accounts(restored).authenticate(token), { status: 401 });
+    assert.deepEqual(await read(restored, vault), bytes);
+  } finally {
+    restored.close();
+  }
+  writeFileSync(blob, Buffer.alloc(bytes.length));
+  const bad = { ...fresh, data: join(root, "bad") };
+  await assert.rejects(execute(bad, args, {}), /hash mismatch/);
+  const rejected = new Store(bad);
+  try {
+    assert.equal(new Accounts(rejected).onboarded(), false);
+    assert.equal(rejected.head(vault, "device-A.json"), undefined);
+  } finally {
+    rejected.close();
+  }
+});
+
 test("online snapshot, safety version, generation switch, rollback, restore on a fresh encrypted volume", async (t) => {
   const { root, settings: c } = fixture(t);
   c.atRest = true;

@@ -201,17 +201,26 @@ which checkpoints the SQLite WAL so the snapshot is consistent.
 2. If the database is older, the server first writes a consistent copy of it to `/data/pre-migration/schema-<old>-to-<new>-<time>.db`, then runs each migration in its own transaction. If the copy cannot be written, the server **refuses to start** rather than migrate without a way back. It keeps the three newest copies.
 3. If the database is newer than the server (you started an older image on newer data), the server refuses to start with `startup_failed` and `detail: "Newer schema"`. It never changes a newer database.
 
-Blobs are content-addressed and never rewritten by a migration, so the database copy is all a rollback needs.
+**Never start a server from a raw pre-migration database copy.** It contains old credentials and may reference blobs that retention or storage reclamation has removed. Keep these diagnostic copies private. A rollback requires a verified full backup.
 
 ### Upgrade
 
-Pin a release in `.env` (`NOTIBLE_IMAGE=ghcr.io/prejas3/notible-server:1.3.1`), read the release notes, then:
+Pause client writes and administrative changes. Before changing the image, record the exact running image tag or digest and save the configuration, TLS material and storage key securely. Use the current image to create a manual backup on separate storage. Record its ID and run a test restore.
 
 ```sh
-docker compose exec notible-server notible-server backup     # an extra backup, optional
+docker compose exec notible-server notible-server backup create
+BACKUP_ID=replace-with-the-returned-id
+docker compose exec notible-server notible-server backup test "$BACKUP_ID"
+```
+
+**Stop if either command fails.** Keep this manual backup intact throughout the rollback window. Scheduled retention leaves it alone. Protect it against modification. Its database and blobs are independent of live storage.
+
+Pin the new release in `.env` (for example `NOTIBLE_IMAGE=ghcr.io/prejas3/notible-server:1.3.1`), read the release notes, then run:
+
+```sh
 docker compose pull
 docker compose up -d
-docker compose logs -f notible-server                         # wait for "listening"
+docker compose logs -f notible-server
 ```
 
 Tags: `1.3.1` (exact), `1.3` (patches of 1.3), `1` and `latest`. A server major and minor follow the Notible app's (Notible 1.3 ↔ server 1.3.x). Patches are independent, and the protocol range decides compatibility; the app says "Server too old" or "App too old" if they do not match.
@@ -220,28 +229,18 @@ Do not use unattended updaters such as Watchtower for a data service. Upgrade wh
 
 ### Roll back one version
 
-If the new version did **not** migrate the database (no new file in `/data/pre-migration`), set the previous tag in `.env` and run `docker compose up -d`.
+If the schema is unchanged and the previous release supports the current data, restart with the previous image and keep the live database, including current revocations. Otherwise use the following offline procedure.
 
-If it **did** migrate:
+1. Block client and admin traffic. Stop the upgraded server with `docker compose stop notible-server`. Preserve its volume and any external blob storage. Changes since the backup need separate reconciliation.
+2. Pin the **exact previous image** in `.env`. In the Compose file change the server mount from `notible-data:/data` to a new named volume such as `rollback-data:/data` and add `rollback-data:` under top-level `volumes`. Keep the old volume declared. Use an empty blob destination and mount the original backup directory. Restore the previous configuration, TLS files and encryption key separately. Never copy database files or WAL files.
+3. With the recorded backup ID, run the previous image offline. This requires an image supporting `backup rollback`. For older builds without that command follow the [fresh-volume restore procedure](backups.md) with the verified backup and confirm credential invalidation before opening access.
 
 ```sh
-docker compose stop notible-server
-# Find the copy the upgrade made:
-docker compose run --rm --no-deps --entrypoint sh notible-server -c 'ls -l /data/pre-migration'
-# Put it back (keep the migrated database next to it, just in case):
-docker compose run --rm --no-deps --entrypoint sh notible-server -c '
-  cd /data &&
-  mv notible-server.db notible-server.db.after-upgrade &&
-  rm -f notible-server.db-wal notible-server.db-shm &&
-  cp pre-migration/schema-1-to-2-1797500000000.db notible-server.db'
-# Back to the previous release:
-sed -i 's|^NOTIBLE_IMAGE=.*|NOTIBLE_IMAGE=ghcr.io/prejas3/notible-server:1.3.0|' .env
-docker compose up -d
+docker compose run --rm --no-deps --entrypoint notible-server notible-server backup rollback "${BACKUP_ID:?set the recorded backup ID}"
 ```
 
-Use the file name from the listing. Changes devices uploaded after the upgrade are not in the restored database. Devices notice that the server's change feed went back, list it again and upload their current state on their next sync, so nothing is lost as long as each device still has its notes. Pairings made after the upgrade must be redone.
-
-Rolling back **more than one version**, or after the pre-migration copy has been rotated away, means restoring a backup taken with the older version: see [backups](backups.md).
+4. **Only after success**, confirm the returned ID matches and run `docker compose up -d notible-server` with the new volume still configured. On failure keep traffic blocked, correct the cause and retry with another fresh volume. The command checks the manual backup version, schema, storage key and blob hashes before activating the restored data. It revokes all devices and bearer tokens in the restore transaction and drops sessions and pairing codes.
+5. Keep access restricted to the operator while reviewing restored accounts, passwords, MFA and recovery codes. Reapply later account removals and security changes. Reopen access, pair authorized devices again and issue new API tokens. Keep the upgraded volume until data has been reconciled.
 
 ## Command line inside the container
 

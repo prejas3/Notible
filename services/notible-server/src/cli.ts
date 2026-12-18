@@ -5,6 +5,8 @@ import { Accounts } from "./accounts.ts";
 import { passwordSource } from "./password.ts";
 import { Backups } from "./backups.ts";
 import { storageLock } from "./storage.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 export async function execute(
   c: Settings,
@@ -12,7 +14,16 @@ export async function execute(
   env: NodeJS.ProcessEnv,
 ) {
   const [group, action, id, option] = args;
-  const offline = group === "backup" && ["restore", "reclaim"].includes(action);
+  const rollback = group === "backup" && action === "rollback";
+  if (rollback) {
+    requireThat(id, 400, "Specify the pre-upgrade backup ID");
+    requireThat(
+      !existsSync(join(c.data, "notible-server.db")),
+      409,
+      "Rollback requires a fresh data volume",
+    );
+  }
+  const offline = rollback || (group === "backup" && ["restore", "reclaim"].includes(action));
   const db = new Store(c, !offline),
     a = new Accounts(db);
   const b = new Backups(db);
@@ -32,6 +43,7 @@ export async function execute(
       if (action === "verify" || action === "test")
         return await b.verify(id, action === "test");
       if (action === "restore") return await b.restore(id);
+      if (rollback) return await b.restore(id, "cli", true);
       requireThat(a.onboarded(), 503, "Onboarding required");
       return await b.save("cli", action === "create" ? undefined : action);
     }
