@@ -85,6 +85,7 @@ test("pinned LAN TLS, own TLS and mutually authenticated sync gateway", async (t
   for (const [name, issuer] of [
     ["fullchain", "origin-ca"],
     ["client", "clients"],
+    ["retained", "clients"],
     ["untrusted", "other"],
   ]) {
     const key = name === "fullchain" ? "key.pem" : name + ".key";
@@ -152,6 +153,24 @@ test("pinned LAN TLS, own TLS and mutually authenticated sync gateway", async (t
     assert.equal(await get(port, ca, valid), 200);
     assert.equal(await get(port, ca, valid, "/v1/vaults/v/blobs"), 401);
     assert.equal(await get(port, ca, valid, "/v1/vaults/v/blobs", "A"), 200);
+
+    writeFileSync(file("index.txt"), "");
+    writeFileSync(
+      file("client-ca.conf"),
+      readFileSync(new URL("../deploy/client-ca.conf", import.meta.url)),
+    );
+    ssl("ca", "-config", "client-ca.conf", "-revoke", "client.pem");
+    ssl("ca", "-config", "client-ca.conf", "-gencrl", "-out", "clients.crl");
+    const filtered = gateway(data, "127.0.0.1", domain, own.port);
+    try {
+      filtered.listen(0, "127.0.0.1");
+      await once(filtered, "listening");
+      const next = filtered.address().port;
+      await assert.rejects(get(next, ca, valid));
+      assert.equal(await get(next, ca, creds("retained")), 200);
+    } finally {
+      filtered.close();
+    }
   } finally {
     proxy.close();
     await own.stop();
