@@ -22,6 +22,7 @@ Follow [installation](docs/install.md) to start and provision a persistent insta
 
 ## Operator and client guides
 
+- [Local AI with Ollama or LM Studio and server management over MCP](docs/mcp.md)
 - [Backups, storage, and disaster recovery](docs/backups.md)
 - [Installation and lifecycle](docs/install.md)
 - [Running with Docker: variants, upgrade and rollback](docs/docker.md)

@@ -1094,6 +1094,7 @@ function App() {
                         "Scope",
                         [
                           "server:read",
+                          "server:mcp",
                           "server:admin",
                           ...vaults
                             .filter((v) => !v.disabled)

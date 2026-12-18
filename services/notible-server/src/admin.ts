@@ -107,6 +107,44 @@ export function adminHandler(
       let user: User;
       if (bearer) {
         const row = a.credential(bearer);
+        if (req.headers["x-notible-mcp"])
+          requireThat(row.scope === "server:mcp", 403, "MCP token required");
+        // Never promote the management bridge to the generic owner path.
+        if (row.scope === "server:mcp") {
+          if (!post && action === "status") {
+            a.audit(row.id, "mcp.status");
+            const { busy, last } = backups.status();
+            return send({
+              ready: a.db.health(),
+              version,
+              backupBusy: busy,
+              lastBackup: last?.created ?? null,
+            });
+          }
+          if (!post && action === "devices") {
+            a.audit(row.id, "mcp.devices");
+            return send(
+              a
+                .devices()
+                .map(({ id, name, seen, revoked }) => ({
+                  id,
+                  name,
+                  seen,
+                  revoked,
+                })),
+            );
+          }
+          if (post && action === "devices/revoke") {
+            requireThat(typeof input.id === "string", 400, "Missing device");
+            a.revoke(row.id, input.id);
+            return send({ ok: true });
+          }
+          if (post && action === "backups") {
+            const { id } = await backups.save(row.id);
+            return send({ id }, 201);
+          }
+          throw new Problem(403, "Insufficient scope");
+        }
         requireThat(
           row.scope === "server:admin" ||
             (row.scope === "server:read" &&

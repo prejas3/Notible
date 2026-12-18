@@ -531,6 +531,7 @@ export class Accounts {
       /^vault:([a-zA-Z0-9_-]+):read-ciphertext$/.exec(scope);
     requireThat(
       scope === "server:admin" ||
+        scope === "server:mcp" ||
         scope === "server:read" ||
         (vault &&
           this.db.one("SELECT 1 FROM ownership WHERE vault=?", vault[1])),

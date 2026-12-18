@@ -639,6 +639,31 @@ test("HTTPS admin login, scoped management, device quota and live CLI process", 
     await send(base + "tokens", { scope: "server:admin", days: 0 }, { cookie })
   ).value;
   const h = bearer(token.token);
+  const mcp = bearer(
+    (await send(base + "tokens", { scope: "server:mcp", days: 30 }, { cookie }))
+      .value.token,
+  );
+  for (const action of [
+    "tokens",
+    "pair",
+    "devices/revoke-all",
+    "backups/restore",
+    "users",
+  ]) {
+    assert.equal((await send(base + action, {}, mcp)).status, 403);
+  }
+  for (const action of ["users", "tokens", "audit", "backups"]) {
+    assert.equal((await send(base + action, undefined, mcp)).status, 403);
+  }
+  assert.equal(
+    (await send(base + "status", undefined, { ...h, "X-Notible-MCP": "1" }))
+      .status,
+    403,
+  );
+  assert.equal(
+    (await send("/v1/vaults/v/blobs", undefined, mcp, true)).status,
+    403,
+  );
   const member = (
     await send(base + "users", { username: "Sam", password: random() }, h)
   ).value;
