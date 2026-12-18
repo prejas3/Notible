@@ -1,0 +1,5 @@
+https://{$PUBLIC_DOMAIN} {
+    tls internal
+    reverse_proxy notible-server:7443
+}
+import /etc/caddy/admin

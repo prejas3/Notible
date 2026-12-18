@@ -1,0 +1,5 @@
+# Overlay for compose.own.yaml. IPv6 only on the extra sync mapping.
+services:
+  notible-server:
+    ports:
+      - "[${PUBLIC_IPV6:?set PUBLIC_IPV6}]:443:7443"

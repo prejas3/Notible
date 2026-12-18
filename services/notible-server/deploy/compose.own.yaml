@@ -1,0 +1,12 @@
+name: notible
+services:
+  notible-server:
+    extends: { file: compose.yaml, service: notible-server }
+    environment:
+      NOTIBLE_TLS: own
+      NOTIBLE_CERT_FILE: /certs/fullchain.pem
+      NOTIBLE_KEY_FILE: /certs/key.pem
+    volumes:
+      - ${CERT_DIR:?set CERT_DIR}:/certs:ro
+volumes:
+  notible-data:

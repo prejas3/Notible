@@ -1,0 +1,12 @@
+# WireGuard or ZeroTier installed on the host. Start the interface first.
+name: notible
+services:
+  notible-server:
+    extends: { file: backend.yaml, service: notible-server }
+    environment:
+      NOTIBLE_DOMAIN: ${OVERLAY_IP:?set OVERLAY_IP}
+    ports:
+      - "${OVERLAY_IP:?set OVERLAY_IP}:7443:7443"
+      - "${HOST_IP:?set HOST_IP}:7444:7444"
+volumes:
+  notible-data:

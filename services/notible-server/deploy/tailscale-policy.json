@@ -1,0 +1,11 @@
+{
+  "groups": {
+    "group:sync": ["reader@example.com", "owner@example.com"],
+    "group:operators": ["owner@example.com"]
+  },
+  "tagOwners": { "tag:notible": ["group:operators"] },
+  "grants": [
+    { "src": ["group:sync"], "dst": ["tag:notible"], "ip": ["tcp:443"] },
+    { "src": ["group:operators"], "dst": ["tag:notible"], "ip": ["tcp:7444"] }
+  ]
+}

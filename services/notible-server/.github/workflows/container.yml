@@ -105,6 +105,9 @@ jobs:
           docker logs notible-smoke | tail -n 20
           test "$(docker inspect -f '{{.State.ExitCode}}' notible-smoke)" = 0
 
+      - name: Check exposure stacks on loopback
+        run: bash test/exposure.sh
+
       - name: Non-root, labels and no secrets in the layers
         run: |
           test "$(docker image inspect -f '{{.Config.User}}' notible-server:test)" = "10001:10001"

@@ -1,0 +1,8 @@
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:443:443"
+      - "${HOST_IP:?set HOST_IP}:7444:7444"
+    volumes:
+      - ./Caddyfile.local:/etc/caddy/Caddyfile:ro
+      - ./Caddyfile.admin:/etc/caddy/admin:ro

@@ -10,9 +10,15 @@
 import { request } from "node:https";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const [base, separator, ...exec] = process.argv.slice(2);
+const identity = process.env.SMOKE_CLIENT_CERT ? {
+  cert: readFileSync(process.env.SMOKE_CLIENT_CERT),
+  key: readFileSync(process.env.SMOKE_CLIENT_KEY!),
+} : {};
+const labName = process.env.SMOKE_SERVER_NAME;
 if (!base || separator !== "--" || !exec.length) {
   console.error("Usage: node test/smoke.ts BASE_URL -- EXEC_PREFIX...");
   process.exit(2);
@@ -32,9 +38,13 @@ function call(
         {
           method,
           // The image's own self-signed certificate; a smoke test, not pairing.
-          rejectUnauthorized: false,
+          ...identity,
+          servername: labName,
+          rejectUnauthorized: !!process.env.SMOKE_CA,
+          ca: process.env.SMOKE_CA ? readFileSync(process.env.SMOKE_CA) : undefined,
           agent: false,
           headers: {
+            ...(labName ? { Host: labName } : {}),
             "X-Notible-Protocol": "1",
             "User-Agent": "Notible/smoke",
             ...(body ? { "Content-Length": String(body.length) } : {}),

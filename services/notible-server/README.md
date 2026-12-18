@@ -22,6 +22,7 @@ Follow [installation](docs/install.md) to start and provision a persistent insta
 
 ## Operator and client guides
 
+- [Choose a private or public connection, configure TLS and verify exposure](docs/self-host/README.md)
 - [Local AI with Ollama or LM Studio and server management over MCP](docs/mcp.md)
 - [Backups, storage, and disaster recovery](docs/backups.md)
 - [Installation and lifecycle](docs/install.md)

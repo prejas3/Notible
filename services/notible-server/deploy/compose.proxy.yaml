@@ -1,0 +1,33 @@
+# Combine with one proxy overlay.
+name: notible
+services:
+  notible-server:
+    extends: { file: backend.yaml, service: notible-server }
+    environment:
+      NOTIBLE_TLS: "off"
+      NOTIBLE_BEHIND_PROXY: "true"
+      NOTIBLE_TRUSTED_PROXIES: 172.31.73.2,172.31.73.4
+    networks:
+      edge:
+        ipv4_address: 172.31.73.3
+  admin:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "${HOST_IP:?set HOST_IP}:7444:7444"
+    environment:
+      HOST_IP: ${HOST_IP}
+    volumes:
+      - ./Caddyfile.admin:/etc/caddy/Caddyfile:ro
+      - admin-data:/data
+    networks:
+      edge:
+        ipv4_address: 172.31.73.4
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.31.73.0/24
+volumes:
+  notible-data:
+  admin-data:

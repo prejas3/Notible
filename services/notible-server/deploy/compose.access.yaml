@@ -1,0 +1,8 @@
+# Add to compose.cloudflared.yaml only after setting the private Access policy.
+services:
+  admin-proxy:
+    ports: !reset []
+    environment:
+      HOST_IP: "172.31.72.4"
+    volumes:
+      - ./Caddyfile.access:/etc/caddy/Caddyfile:ro

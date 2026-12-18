@@ -1,0 +1,23 @@
+# Shared service definition without any published ports. Use via extends.
+services:
+  notible-server:
+    image: ${NOTIBLE_IMAGE:-ghcr.io/prejas3/notible-server:1.3}
+    restart: unless-stopped
+    environment:
+      NOTIBLE_NAME: ${NOTIBLE_SERVER_NAME:-Notible}
+      NOTIBLE_DOMAIN: ${NOTIBLE_DOMAIN:?set NOTIBLE_DOMAIN in .env}
+      NOTIBLE_MDNS: "false"
+    volumes:
+      - notible-data:/data
+      - ${BACKUP_PATH:?set BACKUP_PATH in .env}:/backups
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+volumes:
+  notible-data:

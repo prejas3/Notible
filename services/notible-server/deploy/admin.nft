@@ -1,0 +1,8 @@
+# Load on the Linux Docker host before DNAT. Change interface and operator IP.
+table inet notible_admin {
+  chain protect {
+    type filter hook prerouting priority -110; policy accept;
+    fib daddr type local tcp dport 7444 iifname "lan0" ip saddr 192.168.1.25 accept
+    fib daddr type local tcp dport 7444 drop
+  }
+}

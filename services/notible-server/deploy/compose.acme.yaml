@@ -1,0 +1,16 @@
+name: notible
+services:
+  notible-server:
+    extends: { file: backend.yaml, service: notible-server }
+    environment:
+      NOTIBLE_DOMAIN: ${PUBLIC_DOMAIN:?set PUBLIC_DOMAIN}
+      NOTIBLE_TLS: acme
+      NOTIBLE_ACME_PORT: "8080"
+      NOTIBLE_ACME_AGREE: ${ACME_AGREE:?accept CA terms first}
+      NOTIBLE_ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+    ports:
+      - "${HOST_IP:?set HOST_IP}:80:8080"
+      - "${HOST_IP:?set HOST_IP}:443:7443"
+      - "${HOST_IP:?set HOST_IP}:7444:7444"
+volumes:
+  notible-data:

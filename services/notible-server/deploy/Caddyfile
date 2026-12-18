@@ -9,6 +9,12 @@
 
 # Sync API on the public name, certificate from Let's Encrypt.
 {$PUBLIC_DOMAIN} {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			disable_tlsalpn_challenge
+		}
+	}
 	reverse_proxy notible-server:7443 {
 		# Long polls on the change feed wait up to 30 s: never buffer.
 		flush_interval -1

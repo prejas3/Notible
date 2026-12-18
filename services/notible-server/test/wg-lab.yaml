@@ -1,0 +1,22 @@
+services:
+  notible-server:
+    extends: { file: ../deploy/backend.yaml, service: notible-server }
+    networks: [lab]
+  hub:
+    build: { context: ., dockerfile: Dockerfile.wg-lab }
+    network_mode: service:notible-server
+    cap_add: [NET_ADMIN]
+    command: ["sh", "-ec", "wg-quick up /run/wg0.conf && exec sleep infinity"]
+    volumes: ["${LAB:?}/wg-server.conf:/run/wg0.conf:ro"]
+  phone:
+    build: { context: ., dockerfile: Dockerfile.wg-lab }
+    networks: [lab]
+    cap_add: [NET_ADMIN]
+    depends_on: [hub]
+    command: ["sh", "-ec", "wg-quick up /run/wg0.conf && exec sleep infinity"]
+    volumes: ["${LAB:?}/wg-phone.conf:/run/wg0.conf:ro"]
+networks:
+  lab:
+    internal: true
+volumes:
+  notible-data:

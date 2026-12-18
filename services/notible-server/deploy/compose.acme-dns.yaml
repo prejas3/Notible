@@ -1,0 +1,11 @@
+services:
+  notible-server:
+    environment:
+      NOTIBLE_ACME_CHALLENGE: dns-01
+      NOTIBLE_DNS_ZONE: ${DNS_ZONE:?set DNS_ZONE}
+      NOTIBLE_DNS_TOKEN_FILE: /run/secrets/cloudflare
+    volumes:
+      - ${DNS_TOKEN_FILE:?set DNS_TOKEN_FILE}:/run/secrets/cloudflare:ro
+    ports: !override
+      - "${HOST_IP:?set HOST_IP}:443:7443"
+      - "${HOST_IP:?set HOST_IP}:7444:7444"

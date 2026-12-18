@@ -1,0 +1,7 @@
+{
+  "name": "Private Notible operators",
+  "decision": "allow",
+  "include": [{ "email": { "email": "owner@example.com" } }],
+  "require": [{ "ip": { "ip": "198.51.100.27/32" } }],
+  "exclude": []
+}

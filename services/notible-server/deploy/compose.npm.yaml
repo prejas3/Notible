@@ -1,0 +1,14 @@
+services:
+  npm:
+    image: jc21/nginx-proxy-manager:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "127.0.0.1:8181:81"]
+    volumes:
+      - npm-data:/data
+      - npm-certs:/etc/letsencrypt
+    networks:
+      edge:
+        ipv4_address: 172.31.73.2
+volumes:
+  npm-data:
+  npm-certs:

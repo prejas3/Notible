@@ -1,0 +1,12 @@
+{
+    email {$ACME_EMAIL}
+    acme_ca https://acme-v02.api.letsencrypt.org/directory
+    auto_https disable_redirects
+}
+{$PUBLIC_DOMAIN} {
+    tls {
+        dns cloudflare {env.CF_API_TOKEN}
+    }
+    reverse_proxy notible-server:7443
+}
+import /etc/caddy/admin

@@ -1,0 +1,38 @@
+services:
+  notible-server:
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.notes.rule: "Host(`${PUBLIC_DOMAIN:?set PUBLIC_DOMAIN}`)"
+      traefik.http.routers.notes.entrypoints: websecure
+      traefik.http.routers.notes.tls.certresolver: le
+      traefik.http.services.notes.loadbalancer.server.port: "7443"
+  docker-api:
+    image: tecnativa/docker-socket-proxy:latest
+    environment: { CONTAINERS: "1", POST: "0" }
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+    networks: [control]
+    restart: unless-stopped
+  traefik:
+    image: traefik:v3
+    restart: unless-stopped
+    depends_on: [docker-api]
+    command:
+      - --providers.docker.endpoint=tcp://docker-api:2375
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.websecure.transport.respondingtimeouts.readtimeout=300s
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL:?set ACME_EMAIL}
+      - --certificatesresolvers.le.acme.storage=/acme/acme.json
+      - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web
+    ports: ["80:80", "443:443"]
+    networks:
+      edge:
+        ipv4_address: 172.31.73.2
+      control: {}
+    volumes: ["traefik-data:/acme"]
+networks:
+  control:
+    internal: true
+volumes:
+  traefik-data:

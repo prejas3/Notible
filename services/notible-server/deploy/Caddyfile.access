@@ -1,0 +1,8 @@
+https://172.31.72.4:7444 {
+    tls internal
+    @connector remote_ip 172.31.72.2
+    handle @connector {
+        reverse_proxy notible-server:7444
+    }
+    respond 403
+}
