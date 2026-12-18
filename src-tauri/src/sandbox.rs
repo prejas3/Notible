@@ -204,7 +204,7 @@ mod nofollow {
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
-    fn is_link(meta: &Metadata) -> bool {
+    pub(super) fn is_link(meta: &Metadata) -> bool {
         meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
     }
 
@@ -372,8 +372,18 @@ impl SharedDir {
                 files.push(SharedFile { name, modified: "conflicted-copy".into() });
                 continue;
             }
-            if !self.accepts(&name) || nofollow::open_file(&entry.path()).is_err() {
-                continue; // dot-files (temp, lock), links, folders
+            if !self.accepts(&name) {
+                continue;
+            }
+            // DirEntry metadata does not follow links. Let read() perform the
+            // no-follow open and propagate any failure instead of losing a peer.
+            let meta = entry.metadata().map_err(|e| format!("{name}: {e}"))?;
+            if !meta.is_file() {
+                continue;
+            }
+            #[cfg(windows)]
+            if nofollow::is_link(&meta) {
+                continue;
             }
             if files.len() >= SHARED_MAX_FILES {
                 // An error, not a cut-off list: sync would read a short list as
@@ -553,6 +563,23 @@ mod shared_folder_tests {
     }
     fn gate(env: &HashMap<&'static str, String>) -> Result<(PathBuf, PathBuf), String> {
         shared_config(|key| env.get(key).cloned())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unreadable_peer_fails_the_whole_listing() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = Root::new("unreadable");
+        let dir = SharedDir::granted(&temp.0.canonicalize().unwrap(), false, true).unwrap();
+        let peer = "device-peer.json";
+        dir.write(peer, b"ciphertext", false).unwrap();
+        dir.write("device-other.json", b"other", false).unwrap();
+        std::fs::create_dir(dir.path.join("device-directory.json")).unwrap();
+        let exclusive = std::fs::OpenOptions::new().read(true).share_mode(0)
+            .open(dir.path.join(peer)).unwrap();
+        assert!(dir.list().err().unwrap().contains(peer));
+        drop(exclusive);
+        assert_eq!(dir.list().unwrap().len(), 2);
     }
 
     #[cfg(windows)]
