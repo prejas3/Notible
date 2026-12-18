@@ -6,7 +6,25 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fixture } from "./fixture.ts";
 // @ts-ignore plain JavaScript plugin module
-import { ServerRemote, parsePairLink, serverOrigin, serverProblem } from "../../../plugins/notible-sync/main.js";
+import { ServerRemote, pairChecked, parsePairLink, serverOrigin, serverProblem } from "../../../plugins/notible-sync/main.js";
+
+test("editing a link after probing checks the current pin before sending anything", async () => {
+  const origin = "https://nas.local:7443";
+  const fingerprint = Array(32).fill("AA").join(":");
+  const state = {
+    origin, probe: { origin, fingerprint },
+    code: `notible://pair?u=${origin}&fp=sha256:${fingerprint.replace("AA", "BB")}&c=OLD#k=OLDKEY`,
+  };
+  const sent: string[] = [];
+  const api = { async pair(_origin: string, _pin: string, code: string) { sent.push(code); } };
+  await assert.rejects(pairChecked(api, state, "desktop"), { code: "certificate-changed" });
+  assert.deepEqual(sent, []);
+  state.code = state.code.replace("BB", "AA");
+  assert.equal((await pairChecked(api, state, "desktop")).key, "OLDKEY");
+  state.code = "NEW";
+  assert.equal((await pairChecked(api, state, "desktop")).key, undefined);
+  assert.deepEqual(sent, ["OLD", "NEW"]);
+});
 
 function route(method: string, path: string) {
   const endpoint = path.split("?")[0];

@@ -2671,6 +2671,24 @@ function serverStatus(sync, container, render) {
   container.append(box);
 }
 
+function checkLinkPin(link, probe) {
+  if (link?.badFingerprint) throw new ServerProblem("http", t("The link's certificate fingerprint is damaged. Copy the link again."));
+  if (link?.fingerprint && probe.fingerprint !== link.fingerprint) {
+    throw new ServerProblem("certificate-changed", t("The server's certificate does not match the pairing link. Do not pair: check the address and the link."));
+  }
+}
+
+export async function pairChecked(api, state, name) {
+  const { origin, probe, code, access } = state;
+  const link = parsePairLink(code);
+  if (!probe || probe.origin !== origin || (link && serverOrigin(link.origin) !== origin)) throw new ServerProblem("http", t("Check the server first."));
+  checkLinkPin(link, probe);
+  const value = (link?.code ?? code).trim();
+  if (!value) throw new ServerProblem("http", t("Enter the pairing code from the server's admin page or another device."));
+  const grant = await api.pair(origin, probe.fingerprint, value, name, access);
+  return { grant, key: link?.key };
+}
+
 /** "Own server": find or type the address, check the certificate, pair. */
 function serverSetup(sync, container, render) {
   const { data, storage } = sync.context;
@@ -2688,19 +2706,23 @@ function serverSetup(sync, container, render) {
   failure.setAttribute("role", "alert");
   const check = element("div", { className: "nsync-server-check" });
 
+  // Keep the original input so every submission derives its own pin and key.
+  code.oninput = () => {
+    state.code = code.value;
+    code.type = code.value.includes("#") ? "password" : "text";
+  };
+  code.oninput();
   const read = () => {
     const link = parsePairLink(code.value);
     if (link) {
       if (link.badFingerprint) throw new ServerProblem("http", t("The link's certificate fingerprint is damaged. Copy the link again."));
       address.value = link.origin;
-      code.value = link.code;
-      state.linkFingerprint = link.fingerprint;
-      if (link.key) state.key = link.key;
     }
     state.origin = serverOrigin(address.value);
     state.code = code.value.trim();
     state.access = accessId.value.trim() || accessSecret.value ? { id: accessId.value.trim(), secret: accessSecret.value } : null;
     if (!state.origin) throw new ServerProblem("http", t("Enter the server's address, for example https://notible.local:7443."));
+    return link;
   };
 
   const pair = element("button", { type: "button", className: "nsync-button--primary", textContent: t("Pair this device") });
@@ -2709,22 +2731,21 @@ function serverSetup(sync, container, render) {
     failure.textContent = "";
     try {
       read();
-      if (!state.probe || state.probe.origin !== state.origin) throw new ServerProblem("http", t("Check the server first."));
-      if (!state.code) throw new ServerProblem("http", t("Enter the pairing code from the server's admin page or another device."));
       const name = sync.deviceName() || t("Notible device");
-      const grant = await api.pair(state.origin, state.probe.fingerprint, state.code, name, state.access);
+      const { origin, probe: checked } = state;
+      const { grant, key } = await pairChecked(api, state, name);
       const next = {
         kind: "server",
         id: grant.id,
         vault: grant.vault,
         device: grant.device,
-        origin: state.origin,
-        fingerprint: state.probe.fingerprint,
-        name: state.probe.info?.name ?? "",
-        version: state.probe.info?.version ?? "",
+        origin,
+        fingerprint: checked.fingerprint,
+        name: checked.info?.name ?? "",
+        version: checked.info?.version ?? "",
         deviceName: name,
       };
-      if (state.key && !storage.get("key")) sync.usePairingKey(state.key);
+      if (key && !storage.get("key")) sync.usePairingKey(key);
       sync.serverSetup = null;
       await switchTarget(sync, next);
       sync.serverDeviceName = name;
@@ -2743,7 +2764,7 @@ function serverSetup(sync, container, render) {
     failure.textContent = "";
     check.replaceChildren();
     try {
-      read();
+      const link = read();
       const result = await api.probe(state.origin, state.access);
       const info = result.info;
       if (!info) throw new ServerProblem("http", result.status === 302 || result.status === 403
@@ -2752,16 +2773,14 @@ function serverSetup(sync, container, render) {
       if ((info.protocol.min ?? 1) > 1) throw new ServerProblem("version", t("This server needs a newer Notible. Update Notible first."));
       if ((info.protocol.max ?? 1) < 1) throw new ServerProblem("version", t("This server is too old for this Notible. Update the server first."));
       if (info.onboarded === false) throw new ServerProblem("http", t("Finish setting up the server on its admin page first."));
-      if (state.linkFingerprint && result.fingerprint !== state.linkFingerprint) {
-        throw new ServerProblem("certificate-changed", t("The server's certificate does not match the pairing link. Do not pair: check the address and the link."));
-      }
+      checkLinkPin(link, result);
       state.probe = result;
       check.append(row(t("Server"), `${info.name || t("Notible server")} ${info.version}`));
       if (result.trusted) {
         check.append(element("p", { className: "nsync-hint", textContent: t("Its certificate is checked by a trusted authority.") }));
       } else {
         check.append(
-          element("p", { textContent: state.linkFingerprint
+          element("p", { textContent: link?.fingerprint
             ? t("Its own certificate matches the pairing link:")
             : t("This server uses its own certificate. Compare this fingerprint with the one on the server's admin page or in its log. Pair only if they match:") }),
           element("div", { className: "nsync-key nsync-fingerprint" }, [element("code", { textContent: result.fingerprint })]),
