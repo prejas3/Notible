@@ -1,14 +1,62 @@
 # Private remote access with Tailscale Serve
 
-Use the host client for the recommended setup. No router forwards are needed. Devices use HTTPS on TCP 443 through the tailnet. Allow outbound HTTPS and Tailscale connectivity. Direct UDP connections improve performance. TCP 7443 stays on loopback and 7444 stays on the operator LAN.
+## Ports and protocol
 
-1. Complete [LAN setup](lan.md). Install Tailscale on the host and devices. Enable MagicDNS and HTTPS certificates in the tailnet. Certificate transparency can reveal machine names. Choose a neutral hostname.
-2. Merge [the policy example](../../deploy/tailscale-policy.json) in the tailnet policy editor. Replace identities, remove overlapping allow-all grants and test with an excluded identity before applying. Keep recovery access. Tag the server with `sudo tailscale up --advertise-tags=tag:notible`. Use interactive login or a single-use tagged key from a protected file. Approve only known devices.
-3. Switch to [compose.private.yaml](../../deploy/compose.private.yaml) using `docker compose -f compose.private.yaml up -d`. On this dedicated host run `sudo sh tailscale-serve.sh` ([script](../../deploy/tailscale-serve.sh)). Approve the prompted capability. [Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) terminates public-CA TLS and accepts the self-signed upstream **only on localhost**. Trust local processes and isolate the host. The server sees a shared proxy IP, so monitor shared throttling.
-4. Use the exact MagicDNS URL printed by `tailscale serve status`, for example `https://notible.example-tailnet.ts.net`. Pair with a fresh code from the private admin panel. Leave Access service token fields empty.
+Use host Serve for ordinary remote clients. Only tailnet TCP 443 carries sync. Docker publishes 7443 and 7444 on host loopback. Use [operator forwarding](admin.md) over the management LAN. Allow outbound HTTPS 443 for coordination and DERP fallback, UDP 3478 for STUN and outbound UDP for peers. Direct connections typically use UDP 41641. No router forward is required. Check `tailscale netcheck` for relay dependence.
 
-**Verify.** Run `tailscale ping notible` and request /v1/info over the full name. Check [sync and exposure](README.md#acceptance-checks-for-every-guide) from an approved client, then a denied member and a device signed out of the tailnet. Only the first should reach sync. Check `tailscale funnel status` for unwanted public listeners.
+## TLS and host setup
 
-**Sidecar alternative.** [compose.tailscale.yaml](../../deploy/compose.tailscale.yaml) uses /dev/net/tun and NET_ADMIN on the sidecar. Set TS_DOMAIN, TS_HOSTNAME and a short-lived single-use tagged TS_AUTHKEY in protected .env. Remove the key after enrollment and retain the state volume. This variant serves pinned HTTPS on tailnet TCP 7443. Replace tcp:443 in the grant with tcp:7443. Admin is namespace-local. From a non-operator device `nc -vz -w 3 notible.example-tailnet.ts.net 7444` must fail. Do not start host Serve for this variant.
+1. Complete [LAN onboarding](lan.md) and stop that stack without deleting volumes. Use a dedicated Linux host. Download and review the [installer](https://tailscale.com/download/linux), then install on both endpoints.
+2. In the admin console open **DNS**, enable **MagicDNS**, then enable **HTTPS Certificates**. Choose a neutral machine name because certificate transparency reveals it. These are tailnet settings. The client command below accepts DNS settings locally.
+3. Merge [the grants](../../deploy/tailscale-policy.json) after replacing identities. Remove overlapping wildcard grants, keep an independent operator session and tag only this server. Don't share it publicly.
 
-**Rollback.** Run `sudo tailscale serve --https=443 off` and confirm the status. For the sidecar stop its Compose stack. Remove the machine grant and key, return to [LAN](lan.md) and verify that the tailnet URL no longer works.
+```sh
+curl -fsSLo /tmp/notible-ts-install.sh https://tailscale.com/install.sh
+less /tmp/notible-ts-install.sh
+sudo sh /tmp/notible-ts-install.sh
+sudo systemctl enable --now tailscaled
+sudo tailscale up --hostname=notible --accept-dns=true --advertise-tags=tag:notible
+docker compose -f compose.private.yaml up -d --wait
+sudo sh tailscale-serve.sh
+tailscale serve status
+```
+
+Approve interactive login and any Serve prompt. Use the exact full name printed by [Serve](https://tailscale.com/docs/reference/tailscale-cli/serve). The daemon renews the HTTPS certificate. Only the local hop accepts an unverified self-signed certificate. Keep the host single-purpose. Pair through the private panel and leave Cloudflare credential fields empty.
+
+## Secrets and sidecar enrollment
+
+Protect `/var/lib/tailscale/` on the host. For a container-only deployment skip host Serve and use [the sidecar](../../deploy/compose.tailscale.yaml) with `/dev/net/tun` and NET_ADMIN. Change the grant from TCP 443 to 7443. Set TS_HOSTNAME and TS_DOMAIN to the assigned name in `.env`. Create a tagged single-use short-lived auth key under Settings → Keys. Save it without history using the following Bash commands from deploy.
+
+```bash
+sudo install -d -m 700 /etc/notible
+read -rsp 'One-time key ' key
+printf '%s' "$key" | sudo tee /etc/notible/tailscale.key >/dev/null
+unset key
+sudo chmod 600 /etc/notible/tailscale.key
+docker compose -f compose.tailscale.yaml -f compose.enroll.yaml up -d
+docker compose -f compose.tailscale.yaml exec tailscale tailscale status
+```
+
+After login run `docker compose -f compose.tailscale.yaml -f compose.enroll.yaml down`, retain tailscale-state, revoke the one-time key, remove its file and run `docker compose -f compose.tailscale.yaml up -d`. The [file argument](https://tailscale.com/docs/reference/tailscale-cli/up) keeps key material out of Compose metadata. This variant serves pinned HTTPS directly on 7443. Follow [LAN pin verification](lan.md) using the tailnet name and use the CLI for pairing. Admin is confined to namespace loopback even under permissive grants.
+
+## Hardening checklist
+
+- [ ] Remove broad grants and old machine shares. Require MFA on the identity provider.
+- [ ] Keep TCP 7444 out of all tailnet grants and never expose the Docker socket.
+- [ ] Protect state backups as machine credentials and remove lost devices immediately.
+- [ ] Check [shared pairing limits](funnel.md#recover-from-shared-pairing-limits) before enabling public access.
+
+## Verify sync and isolation
+
+```sh
+tailscale ping notible
+curl -fsS https://notible.example-tailnet.ts.net/v1/info
+nc -vz -w 3 notible.example-tailnet.ts.net 7444
+tailscale funnel status
+```
+
+An allowed user gets server info. The 7444 check must fail even from an allowed non-operator. Repeat both from an excluded member and off-tailnet. Neither should connect. For the sidecar replace the curl URL with port 7443 and supply `--cacert lan.pem` using the verified leaf. Confirm no public Funnel listeners and complete [device checks](README.md#acceptance-checks-for-every-guide).
+
+## Rollback
+
+Run `sudo tailscale serve --https=443 off` and `docker compose -f compose.private.yaml down` or stop the sidecar stack with its own file. Revoke the machine and obsolete grants, restore LAN and verify the tailnet URL fails.

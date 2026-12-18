@@ -1,12 +1,61 @@
 # Self-managed WireGuard
 
-Install [WireGuard tools](https://www.wireguard.com/quickstart/) on a Linux host with reachable UDP 51820. Forward only that UDP port to the host if behind NAT. With CGNAT use a reachable hub or choose [Serve](tailscale.md). The tunnel carries HTTPS to 10.77.0.1:7443. No default route, LAN subnet forwarding or NAT inside the VPN is needed.
+## Ports and protocol
 
-1. Choose a non-overlapping subnet. Generate [peer keys](secrets.md). Copy [wg-server.conf](../../deploy/wg-server.conf) to /etc/wireguard/wg0.conf as root, mode 600. Replace both placeholders. Each additional peer gets a unique key and /32.
-2. On the phone create a tunnel in WireGuard or import [wg-phone.conf](../../deploy/wg-phone.conf) after substituting its private key, the server public key and your real public endpoint. A QR code for the file contains the private key. Never send it to an online generator. Keep the 25-second keepalive for a NATed phone.
-3. Run `sudo systemctl enable --now wg-quick@wg0`. Set OVERLAY_IP=10.77.0.1 in .env. Switch from LAN to [compose.overlay.yaml](../../deploy/compose.overlay.yaml) with `docker compose -f compose.overlay.yaml up -d`. Start Docker publishing only once the address exists. Restrict ingress to wg0 on 7443 and the operator LAN on 7444 using the host's pre-DNAT filter. Deny peer forwarding to other destinations.
-4. Compare the new self-signed SHA-256 pin over a trusted channel as in [LAN setup](lan.md). Use a fresh Notible pairing code on a supported client. A phone browser can verify reachability independently of app support.
+Reserve a non-overlapping 10.77.0.0/24. Forward UDP 51820 alone to the Linux host and permit that port in its ordinary input policy. The phone routes only 10.77.0.1/32 through WireGuard. No TCP forwarding or masquerading is needed. With CGNAT choose a reachable hub or [Serve](tailscale.md).
 
-**Verify.** On mobile data enable the tunnel, check `sudo wg show wg0` for a recent handshake, then open `https://10.77.0.1:7443/v1/info`. Confirm that the panel is inaccessible through the tunnel, sync fails when disconnected and no TCP service is forwarded. Run the [common checks](README.md#acceptance-checks-for-every-guide).
+## Secrets and peers
 
-**Rollback.** Revoke lost peers immediately with `sudo wg set wg0 peer PUBLIC_KEY remove` and delete the matching config section. Revoke their Notible device too. Stop the overlay stack before `sudo systemctl disable --now wg-quick@wg0`. Remove UDP forwarding and return to LAN.
+On Debian run `sudo apt install wireguard-tools qrencode nftables`. Generate keys on each endpoint where possible. For an offline phone import, use a protected workstation and separate files.
+
+```sh
+umask 077
+mkdir "$HOME/wg-notible" && cd "$HOME/wg-notible"
+wg genkey | tee server.key | wg pubkey > server.pub
+wg genkey | tee phone.key | wg pubkey > phone.pub
+```
+
+Copy [the server template](../../deploy/wg-server.conf) to `/etc/wireguard/wg0.conf` as root, mode 600. Replace SERVER_PRIVATE_KEY and PHONE_PUBLIC_KEY with the corresponding single lines. In [the phone template](../../deploy/wg-phone.conf) substitute PHONE_PRIVATE_KEY, SERVER_PUBLIC_KEY and the public endpoint. Save as phone.conf mode 600. Display `qrencode -t ansiutf8 < phone.conf` only on a private terminal, import it in WireGuard, then clear the terminal history and retire the import copy. The QR contains a private key. Keep the 25-second NAT keepalive.
+
+Apply the firewall below first. Run `sudo systemctl enable --now wg-quick@wg0`. To add a laptop append a separate [Peer] with its own PublicKey and AllowedIPs = 10.77.0.3/32. Reload from the persistent file in Bash with `sudo bash -c 'wg syncconf wg0 <(wg-quick strip wg0)'`. For loss run `sudo wg set wg0 peer PUBLIC_KEY remove`, remove that stanza on disk too and revoke the paired device.
+
+## TLS and startup
+
+Complete [LAN onboarding](lan.md), stop that stack and preserve the data volume. Set `OVERLAY_IP=10.77.0.1` in deploy/.env. [Compose](../../deploy/compose.overlay.yaml) publishes HTTPS at `10.77.0.1:7443` and admin on localhost. Use [operator forwarding](admin.md). The tunnel protects packets, while the pinned certificate verifies the sync server.
+
+Use a root-owned checkout in `/opt/notible/deploy` with Python 3, iproute2 and Docker Compose. [The service](../../deploy/notible-overlay.service) requires Docker and the VPN daemon. [Its readiness check](../../deploy/wait-overlay.sh) waits for the configured IP on the intended interface because daemon readiness alone can precede address assignment. Use wg0 as shown.
+
+```sh
+sudo install -m 644 notible-overlay.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now notible-overlay.service
+sudo systemctl status notible-overlay.service
+ip -4 addr show dev wg0
+```
+
+After a delayed boot check `sudo journalctl -u notible-overlay.service -b`. A missing IP causes a timeout and retry. Fix the address or authorization and run `sudo systemctl restart notible-overlay.service`. After a Docker-only restart or interface replacement restart this unit too. Avoid starting Compose separately at boot.
+
+## Hardening checklist
+
+- [ ] Use a dedicated overlay and restrict membership to known keys. Disable LAN routing and bridging.
+- [ ] Load [overlay.nft](../../deploy/overlay.nft) before admitting peers. It affects **all** wg0 and zt* ingress. Narrow it to the actual dedicated interface on a shared host.
+- [ ] Run `sudo nft -c -f overlay.nft` then `sudo nft -f overlay.nft` from a separate console. Persist it before network startup. It allows only local IPv4 TCP 7443 before Docker DNAT and drops other ingress including forwarded traffic and IPv6. Keep other host bindings on that port closed.
+- [ ] Keep direct routing to Docker bridges disabled and revoke both VPN and Notible credentials on device loss.
+
+## Verify sync and isolation
+
+From a managed peer with the tunnel enabled run the following. Compare the SHA-256 fingerprint with the private server console before using the leaf. An existing certificate might name the previous LAN IP. In that case use its verified DNS SAN with curl `--resolve` or provision a matching certificate before pairing. Never silently replace a saved pin.
+
+```sh
+openssl s_client -connect 10.77.0.1:7443 </dev/null 2>/dev/null | openssl x509 -out overlay.pem
+openssl x509 -in overlay.pem -noout -fingerprint -sha256
+curl --fail --cacert overlay.pem https://10.77.0.1:7443/v1/info
+nc -vz -w 3 10.77.0.1 7444
+nc -vz -w 3 10.77.0.1 22
+```
+
+Expect server info and two failed connections. Check `sudo nft list table inet notible_overlay` for drops and `docker compose -f compose.overlay.yaml ps` for only the two expected bindings. Check `sudo wg show wg0` for a recent handshake while the phone uses mobile data. Pair with a fresh code, [sync both ways](README.md#acceptance-checks-for-every-guide) and verify that disconnecting the tunnel removes access.
+
+## Rollback
+
+Run `sudo systemctl disable --now notible-overlay.service` then `docker compose -f compose.overlay.yaml down`. Disable the dedicated tunnel with `sudo systemctl disable --now wg-quick@wg0` and remove the UDP forwarding rule. Only after retiring all protected interfaces remove the table with `sudo nft delete table inet notible_overlay` and its persistence entry. Restore LAN, check its fingerprint and confirm the overlay endpoint is gone.
