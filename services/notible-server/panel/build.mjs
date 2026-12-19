@@ -58,7 +58,10 @@ license.push(
     .replace(/^Copyright .*$/m, "Copyright (c) 2009 Kazuhiko Arase")
     .replaceAll("\r", "").trimEnd(),
 );
-writeFileSync(
-  resolve(outDir, "NOTICES.txt"),
-  license.join("\n").trimEnd() + "\n",
-);
+const notices = license.join("\n").trimEnd() + "\n";
+writeFileSync(resolve(outDir, "NOTICES.txt"), notices);
+
+// Browser clients receive panel.js without the image's notice file.
+const script = resolve(outDir, "panel.js");
+if (notices.includes("*/")) throw new Error("Unsafe licence comment terminator");
+writeFileSync(script, "/*!\n" + notices + "*/\n" + readFileSync(script, "utf8"));
