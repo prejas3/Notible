@@ -3295,7 +3295,9 @@ export class Sync {
           this.context.storage.set(`bases:${validated.deviceId}`, result.next.bases);
           this.context.storage.set(`tableBases:${validated.deviceId}`, result.next.tables);
           // Held back (open note) or lost to a newer local edit: offer again.
-          if (!deferred.length && !result.retry && !quota && !(this.target?.moving && (rejectedData || validated.rejected.length))) {
+          // A migration retries the previous transport before switching targets.
+          // Never let an unchanged, partially rejected peer pass that retry.
+          if (!deferred.length && !result.retry && !rejectedData && !validated.rejected.length) {
             this.seen.set(file.id, file.modifiedTime);
           }
         } catch (error) {

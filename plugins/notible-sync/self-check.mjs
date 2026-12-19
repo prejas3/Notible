@@ -177,6 +177,33 @@ assert.deepEqual(mixed.objects.map((item) => item.id), ["ok"], "only the clean o
 assert.equal(mixed.rejected.length, 5, "every dropped object must be reported, not swallowed");
 assert.ok(mixed.rejected.some((line) => line.includes("unknown type")));
 
+// The final pre-migration run must retry a rejected, unchanged peer.
+{
+  const peer = await seal(key, snapshot({ objects: [object({ type: "missing.plugin" })] }));
+  let downloads = 0;
+  const sync = new Sync({
+    storage: new Map([["key", encodeKey(key)]]),
+    data: {
+      types: { list: async () => [{ name: "note" }] },
+      sync: {
+        export: async () => snapshot({ deviceId: "local", objects: [] }),
+        apply: async () => ({ applied: 0, pluginDataRejected: [] }),
+      },
+    },
+  });
+  sync.remote = {
+    list: async () => [{ id: "peer", name: "device-peer.json", modifiedTime: "same" }],
+    download: async () => { downloads++; return peer; },
+    upload: async () => {},
+  };
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const result = await sync.run();
+    assert.equal(downloads, attempt);
+    assert.equal(result.incomplete, true);
+    assert.match(result.notes.join(" "), /skipped 1 object/);
+  }
+}
+
 // Malformed relations and tombstones are dropped, never passed through: a
 // tombstone with a bad timestamp reaching sync_apply would delete an object.
 const junk = validateSnapshot(snapshot({
