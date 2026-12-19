@@ -35,15 +35,15 @@ LABEL org.opencontainers.image.title="Notible Server" \
       org.opencontainers.image.documentation="https://github.com/prejas3/notible-server/blob/main/docs/docker.md" \
       org.opencontainers.image.base.name="docker.io/library/node:${NODE_VERSION}-trixie-slim"
 
-# Debian security fixes released after the pinned Node image was built are
-# applied on every build (the digest pins Node, not Debian's patch level).
+# Refresh the base digest for Debian security fixes (see docs/releases.md).
+# Keep Debian copyright files, including those installed with tini.
 # tini reaps and forwards signals as PID 1. npm, npx, corepack and yarn are
 # not needed at run time, so they leave the image (and its scan surface).
 # The service user owns only /data and /backups; the app stays root-owned.
-# hadolint ignore=DL3005,DL3008
 RUN apt-get update \
- && apt-get upgrade -y --no-install-recommends \
- && apt-get install -y --no-install-recommends tini \
+ && apt-get install -y --no-install-recommends tini=0.19.0-3+b7 \
+ && test -s /usr/share/doc/tini/copyright \
+ && test -s /usr/share/doc/base-files/copyright \
  && rm -rf /var/lib/apt/lists/* \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
            /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \

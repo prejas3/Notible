@@ -8,7 +8,25 @@ Use semantic versioning for the server. Bump patch for fixes, minor for backward
 
 Each desktop release must speak every protocol shipped by a stable server during the previous 12 months plus the current stable protocol. If the last stable server carrying v1 ships in June 2027, clients must retain v1 at least through June 2028. Announce retirement and offer a migration path first. Test each desktop candidate against the oldest supported image and the newest image. Record the exact digests and results before release.
 
+## Debian base licence exception
+
+The server application is MIT licensed. The image retains Debian 13 as an
+OS-level exception. Debian packages, including GPL and LGPL components,
+remain under their own terms. Read the notices in
+`/usr/share/doc/<package>/copyright` inside the image. Match the package
+versions in the image SBOM to [Debian sources](https://sources.debian.org/)
+or the [Debian snapshot archive](https://snapshot.debian.org/). When
+redistributing images, provide corresponding source as required by each
+licence.
+
 ## Server checklist
+
+- [ ] Review Debian security updates before each release. Refresh the Node
+  image digest for base OS fixes and check the exact [tini version](https://packages.debian.org/trixie/tini)
+  on amd64 and arm64. Rebuilding with unchanged pins skips OS upgrades.
+  Check both images for copyright files and corresponding source availability.
+  [Verify the cosign signature and inspect the SBOM](docker.md#verify-an-image)
+  for the published digest.
 
 - [ ] Change the version in package.json and its lockfile together. Run `npm version X.Y.Z --no-git-tag-version` in the server package. Check upgrade and rollback requirements, including the database schema.
 - [ ] Set `securityFix` in package.json explicitly for each release. Use true for a security fix and false for ordinary releases. Document affected versions, mitigations and upgrade steps.
