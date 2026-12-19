@@ -122,14 +122,14 @@ jobs:
           docker save notible-server:test -o "$RUNNER_TEMP/image.tar"
 
       - name: Secret scan of the image layers
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           input: ${{ runner.temp }}/image.tar
           scanners: secret
           exit-code: "1"
 
       - name: Vulnerability scan
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           input: ${{ runner.temp }}/image.tar
           scanners: vuln
