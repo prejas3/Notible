@@ -17,7 +17,7 @@ The exchange supports 64 MiB per file, 20,000 files and 1 GiB total.
 
 ## Own server
 
-Run [notible-server](../../services/notible-server) yourself, then open
+Run [Notible Server](https://github.com/prejas3/notible-server) yourself, then open
 **Settings → Sync → Use own server** on the first device.
 
 1. **Find on this network** lists servers announced over mDNS on the same

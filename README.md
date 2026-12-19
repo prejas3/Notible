@@ -115,6 +115,17 @@ The standard app bundles plugins through the same public contract available to t
 
 The in-app market can install more plugins. Themes and language packs use their own package formats.
 
+## Self-hosting
+
+Notible keeps your notes on your computers. To sync them without Google Drive, run **Notible Server** yourself: on a home server, a Proxmox VM or LXC, a NAS or a rented Linux machine. Devices upload encrypted snapshots, and the workspace key never leaves them.
+
+- Image: `ghcr.io/prejas3/notible-server` for amd64 and arm64, signed with cosign and shipped with an SBOM.
+- Source, releases and guides: [prejas3/notible-server](https://github.com/prejas3/notible-server). The server has its own version numbers. Notible 1.3 works with Notible Server 1.0 and later v1 servers.
+- Guides: [installation](https://github.com/prejas3/notible-server/blob/main/docs/install.md), [Docker](https://github.com/prejas3/notible-server/blob/main/docs/docker.md), [Proxmox](https://github.com/prejas3/notible-server/blob/main/docs/proxmox.md), [private or public access with TLS](https://github.com/prejas3/notible-server/blob/main/docs/self-host/README.md), [backups](https://github.com/prejas3/notible-server/blob/main/docs/backups.md), and [moving an existing Notible to your own server](https://github.com/prejas3/notible-server/blob/main/docs/self-host/moving.md).
+- In Notible, open **Settings → Sync → Use own server** with the Sync plugin 0.5.0 or later. **Choose sync folder** syncs through a NAS share or a Syncthing folder without any server.
+
+The server's source also lives in this repository under [`services/notible-server/`](services/notible-server/).
+
 ## Architecture
 
 Notible uses Tauri 2 and Rust for native services and SQLite persistence, with a React 19 and TypeScript frontend. Core and plugins communicate through the versioned public [`@notible/plugin-api`](packages/) contract.
@@ -164,6 +175,7 @@ plugins/                  Additional first-party plugin packages
 mcp-server/               Bundled Model Context Protocol server
 server/                   Optional sign-in, market, and sync services
 services/notible-teams/   Optional team collaboration service
+services/notible-server/  Self-hosted sync server (published separately)
 examples/                 Example plugins and integrations
 docs/                     Architecture, authoring, and product docs
 scripts/                  Checks, packaging, demo, and sandbox automation

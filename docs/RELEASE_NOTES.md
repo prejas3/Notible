@@ -1,5 +1,45 @@
 # Notible release notes
 
+## 1.3.0
+
+Core 1.3.0 · plugin API 1.31 · MCP server 1.5.2 · official plugins: Sync 0.5.0, Sync Simple 0.5.15 and ReportIt 0.12.0. Released alongside **Notible Server 1.0.0**, which has its own version numbers. Other plugins are unchanged.
+
+### Sync with your own server
+
+- **Notible Server** is a small sync server you run yourself, in Docker or on Proxmox, at home or on a rented machine. Your computers send it encrypted copies of the workspace. The server never gets the key, so it can't read your notes.
+- In **Settings → Sync → Use own server**, choose **Find on this network** or type the server's address. Enter a pairing code from the server's admin page, compare the certificate fingerprint, then pair. Notible remembers that certificate and stops syncing if it changes.
+- **Add a device** on a paired computer shows a QR code and a pairing link. The new computer takes the workspace key from the link, and the key never passes through the server.
+- Changes from another computer arrive within seconds. Offline, you keep working, and Notible sends what waited once the server answers.
+- The server's admin page covers setup step by step: accounts, two-factor sign-in with recovery codes, devices, backups and restore drills, and update checks that mark security fixes.
+- Already syncing through Google Drive? **Moving an existing Notible to your own server** in the server guides walks you through it. Your notes stay on your computers during the move.
+- Server and app versions are independent. Notible 1.3 works with Notible Server 1.0 and later v1 servers. A feature the server doesn't offer is greyed out, and sync keeps working.
+
+### Sync to a folder
+
+- **Settings → Sync → Choose sync folder** syncs through a folder instead of Google Drive: a NAS share, a USB disk, or a folder kept in step by Syncthing or Nextcloud. Choose the same folder on each computer. Sync and Sync Simple both support it on Windows.
+- Only encrypted snapshots and media go into the folder. With Sync Simple, anyone who can open the folder can read the workspace, because Simple keeps its key there.
+- **Use Google Drive** switches back and leaves the folder as it is.
+
+### ReportIt 0.12
+
+- **Export** in the preview saves a PDF, a Word file or a Markdown file of what the selected profile shows. Pictures go into a .zip with an assets folder.
+- Profiles can hide properties and block types, such as code in one language, images or tables. Templates can print chosen properties under each note's heading.
+- The side menu is searchable with Ctrl+K. The preview has zoom, and PDF contents links can be turned off. Quick report search filters by type and can select all matching results.
+- Long Mermaid chains continue on the next page and fit beside their introduction.
+
+### Notes
+
+- A link to a heading, such as `[Setup](#setup)`, jumps to that heading in the note.
+- Long Mermaid node names show in full.
+
+### Privacy
+
+- Removed an unused AI connection that could send recent notes to a cloud service. Leftover responses from it are cleared when Notible starts.
+
+### For plugin authors
+
+- `context.data.sync.folder` (with `data.sync`) and `context.data.sync.server` (with `network` and `data.sync`) give sync plugins folder and own-server destinations. They appear only on Core 1.3, so check for them before offering them. See docs/plugin-api/REFERENCE.md, "Sync destinations".
+
 ## 1.2.0
 
 Core 1.2.0 · plugin API 1.31 · MCP server 1.5.2 · official plugins: ReportIt 0.8.2, Sync 0.4.13 and Sync Simple 0.5.14. Other plugins are unchanged.
