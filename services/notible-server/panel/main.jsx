@@ -538,7 +538,7 @@ function Authenticator({ uri, secret }) {
 function Checklist({ overview, owner, paired, save, busy, enroll }) {
   const b = overview.backups;
   const steps = remaining({
-    mfa: owner.mfa, saved: overview.codes === "saved", paired,
+    mfa: owner.mfa, saved: overview.codes === "saved", exhausted: overview.codes === null, paired,
     plan: overview.plan, backup: !!b.last, tested: !!b.lastTest,
   });
   if (!steps.length) return null;

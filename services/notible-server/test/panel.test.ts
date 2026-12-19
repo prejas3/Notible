@@ -81,6 +81,28 @@ test("owner routes enforce session, CSRF, locks and audited atomic settings", as
     ).n,
     0,
   );
+  await t.test("the last recovery login requires a new sheet before acknowledgement", async () => {
+    const { recovery } = await (await api("recovery", {})).json();
+    const sheet = (await overview()).codes;
+    assert.equal((await api("checklist", { codes: sheet })).status, 200);
+    for (const code of recovery) {
+      assert.equal((await overview()).codes, "saved");
+      const response = await api("login", { username: "owner", recovery: code });
+      assert.equal(response.status, 200);
+      cookie = response.headers.get("set-cookie")!.split(";")[0];
+    }
+    const { codes } = await overview();
+    assert.equal(codes, null);
+    const steps = remaining({ mfa: true, saved: false, exhausted: codes === null,
+      plan: "serve", paired: true, backup: true, tested: true });
+    assert.equal(steps[0].title, "Generate new recovery codes");
+    assert.ok(!steps[0].confirm);
+    for (const stale of [sheet, "saved", null])
+      assert.equal((await api("checklist", { codes: stale })).status, 409);
+    assert.equal((await api("recovery", {})).status, 200);
+    assert.equal((await api("checklist", { codes: (await overview()).codes })).status, 200);
+    assert.equal((await overview()).codes, "saved");
+  });
   const fakeRegistry: typeof fetch = async (url, options) => {
     assert.equal(options?.redirect, "error");
     return Response.json(
