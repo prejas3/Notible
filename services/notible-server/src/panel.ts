@@ -221,13 +221,30 @@ export async function checkRelease(a: Accounts, actor: string, get = fetch) {
     if (!auth.ok) throw Error();
     const { token } = (await auth.json()) as { token: string };
     if (!token) throw Error();
-    const result = await get(registry + "/v2/" + repo + "/tags/list", {
-      signal,
-      redirect: "error",
-      headers: { authorization: "Bearer " + token },
-    });
-    if (!result.ok) throw Error();
-    const { tags } = (await result.json()) as { tags: string[] };
+    const endpoint = new URL("/v2/" + repo + "/tags/list", registry);
+    let page = endpoint;
+    const tags: string[] = [];
+    // Keep the previous check if pagination fails or exceeds the shared budget.
+    for (let count = 0; ; count++) {
+      if (count >= 20) throw Error();
+      const result = await get(page.href, {
+        signal,
+        redirect: "error",
+        headers: { authorization: "Bearer " + token },
+      });
+      if (!result.ok) throw Error();
+      const body = await result.json();
+      if (!Array.isArray(body.tags)) throw Error();
+      for (const tag of body.tags) tags.push(tag);
+      const link = result.headers.get("link");
+      if (!link) break;
+      const next = link.match(/<([^>]+)>\s*;\s*rel\s*=\s*(?:"next"|next\b)/i);
+      if (!next) break;
+      page = new URL(next[1], page);
+      // Only a pagination query may change on an authenticated request.
+      if (page.origin !== registry || page.pathname !== endpoint.pathname ||
+          page.username || page.password || page.hash) throw Error();
+    }
     const latest = tags
       .filter((tag) => /^v?[0-9]{1,6}([.][0-9]{1,6}){1,2}$/.test(tag))
       .map((tag) => tag.replace(/^v/, ""))

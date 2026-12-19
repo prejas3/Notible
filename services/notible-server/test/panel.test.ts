@@ -74,6 +74,31 @@ test("owner routes enforce session, CSRF, locks and audited atomic settings", as
   );
   assert.equal(lastCheck(a).security, "1.9.1");
   assert.equal(lastCheck(a).important, true);
+  const endpoint = "https://ghcr.io/v2/prejas3/notible-server/tags/list";
+  await checkRelease(a, a.users()[0].id, async (url) => {
+    if (String(url).includes("/token?")) return Response.json({ token: "temporary" });
+    if (String(url) === endpoint)
+      return Response.json({ tags: ["1.0.0", "1.0.1"] }, {
+        headers: { Link: '<?last=1.0.1>; rel="next"' },
+      });
+    assert.equal(String(url), endpoint + "?last=1.0.1");
+    return Response.json({ tags: ["1.1.0", "security-1.0.1"] });
+  });
+  assert.equal(lastCheck(a).latest, "1.1.0");
+  assert.equal(lastCheck(a).security, "1.0.1");
+  assert.equal(lastCheck(a).important, true);
+  for (const next of ["https://example.com/tags", endpoint + "?loop=1"]) {
+    let pages = 0;
+    await assert.rejects(checkRelease(a, a.users()[0].id, async (url) => {
+      if (String(url).includes("/token?")) return Response.json({ token: "temporary" });
+      pages++;
+      return Response.json({ tags: ["2.0.0"] }, {
+        headers: { Link: '<' + next + '>; rel="next"' },
+      });
+    }), /Could not read stable tags/);
+    assert.equal(pages, next.startsWith(endpoint) ? 20 : 1);
+    assert.equal(lastCheck(a).latest, "1.1.0");
+  }
   assert(!JSON.stringify(a.events()).includes("temporary"));
   const admin = a.api(a.users()[0].id, "server:admin", 30);
   assert.equal(
