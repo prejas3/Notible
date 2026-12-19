@@ -114,6 +114,33 @@ function reply(id, result, error) {
   );
 }
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+let active = 0;
+let backupPending = false;
+async function dispatch(id, tool, args) {
+  const backup = tool.definition.name === "backup";
+  if ((backup && backupPending) || active >= 16) {
+    const text = backup && backupPending
+      ? "Backup already in progress."
+      : "Too many active requests. Try again later.";
+    reply(id, { isError: true, content: [{ type: "text", text }] });
+    return;
+  }
+  active++;
+  if (backup) backupPending = true;
+  try {
+    const value = await call(tool, args);
+    reply(id, { content: [{ type: "text", text: JSON.stringify(value) }] });
+  } catch (error) {
+    const text = /^Admin HTTP \d{3}$/.test(error.message)
+      ? error.message
+      : "Admin request failed. Check TLS and connectivity.";
+    reply(id, { isError: true, content: [{ type: "text", text }] });
+  } finally {
+    if (backup) backupPending = false;
+    active--;
+  }
+}
+
 let initialized = false;
 for await (const line of createInterface({
   input: process.stdin,
@@ -165,14 +192,7 @@ for await (const line of createInterface({
       });
       continue;
     }
-    try {
-      const value = await call(tool, args);
-      reply(id, { content: [{ type: "text", text: JSON.stringify(value) }] });
-    } catch (error) {
-      const text = /^Admin HTTP \d{3}$/.test(error.message)
-        ? error.message
-        : "Admin request failed. Check TLS and connectivity.";
-      reply(id, { isError: true, content: [{ type: "text", text }] });
-    }
+    // Each response carries its request ID, so stdin can keep servicing ping.
+    void dispatch(id, tool, args);
   } else reply(id, undefined, { code: -32601, message: "Method not found" });
 }

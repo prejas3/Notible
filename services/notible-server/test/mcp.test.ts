@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { temporary } from "./fixture.ts";
 import { Accounts } from "../src/accounts.ts";
+import { Backups } from "../src/backups.ts";
 import { defaults } from "../src/config.ts";
 import { start } from "../src/server.ts";
 import { random } from "../src/password.ts";
@@ -70,16 +71,20 @@ test(
       Symbol.asyncIterator
     ]();
     let id = 0;
-    async function rpc(method: string, params: object = {}) {
+    function send(method: string, params: object = {}) {
       child.stdin.write(
         JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) + "\n",
       );
+      return id;
+    }
+    async function receive(expected: number) {
       const line = (await lines.next()).value!;
       assert(!line.includes(token.token));
       const reply = JSON.parse(line);
-      assert.equal(reply.id, id);
+      assert.equal(reply.id, expected);
       return reply;
     }
+    const rpc = (method: string, params = {}) => receive(send(method, params));
     const call = async (name: string, args = {}) => {
       const { result } = await rpc("tools/call", { name, arguments: args });
       assert(!result.isError, result.content[0].text);
@@ -128,7 +133,32 @@ test(
       "revoked",
       "seen",
     ]);
-    const backup = await call("backup");
+    // Hold the real HTTPS request open until the same bridge answers other IDs.
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const save = Backups.prototype.save;
+    const held = t.mock.method(Backups.prototype, "save", async function (
+      this: Backups, ...args: Parameters<typeof save>
+    ) {
+      started.resolve();
+      await release.promise;
+      return save.apply(this, args);
+    });
+    const backupId = send("tools/call", { name: "backup" });
+    const safety = setTimeout(() => release.resolve(), 5000);
+    try {
+      await started.promise;
+      assert.deepEqual((await rpc("ping")).result, {});
+      assert((await call("status")).ready);
+      const duplicate = await rpc("tools/call", { name: "backup" });
+      assert(duplicate.result.isError);
+      assert.match(duplicate.result.content[0].text, /already in progress/);
+      assert.equal(held.mock.callCount(), 1);
+    } finally {
+      clearTimeout(safety);
+      release.resolve();
+    }
+    const backup = JSON.parse((await receive(backupId)).result.content[0].text);
     assert(backup.id);
     assert.deepEqual(Object.keys(backup), ["id"]);
     assert((await call("revoke", { id: peer.id })).ok);
@@ -139,7 +169,7 @@ test(
     );
     assert.deepEqual(
       events.map((row) => row.event),
-      ["mcp.status", "mcp.devices", "backup.created", "device.revoked"],
+      ["mcp.status", "mcp.devices", "mcp.status", "backup.created", "device.revoked"],
     );
     a.revokeToken(owner.id, token.id);
     assert.equal(
