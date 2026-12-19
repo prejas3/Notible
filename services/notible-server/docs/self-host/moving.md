@@ -2,6 +2,8 @@
 
 Use **Settings → Sync** in the encrypted **Notible Sync** plugin. Start with the device that has the most complete workspace. Keep working in the same workspace. You do not need to export and reimport notes, even if another device already has copies of them.
 
+Before you begin, back up every device. **Revision history stays on each device.** A new device receives current objects, including trash, and managed images. Keep separate copies of external files and non-image attachments.
+
 ## Ports and protocol
 
 Complete [server setup](lan.md) and create an owner before moving a device. For the first transfer use a new, empty vault. Choose one HTTPS sync address reachable by all devices, for example `https://192.168.1.10:7443` on your LAN or `https://notes.example.com` behind a proxy. The same steps work over either address. Only the operator uses the private admin panel on TCP 7444.
@@ -20,7 +22,9 @@ The pairing code authorizes a device. The workspace key decrypts the data. A loc
 
 On the first device choose **Add a device**. On the second device open its existing workspace, select **Use own server** and paste the full one-time link in the pairing field. Check the server and pair. Generate a new link for each device. The link can include the workspace key after `#`. Share it privately and clear the clipboard afterwards.
 
-If invitations are unavailable, create another code in the admin panel and use the first device's workspace key when prompted. A device with a different stored key will refuse a conflicting link. Stop and confirm you selected the right workspace and vault. If verification used up a code, generate a fresh one. Never replace a key just to dismiss a warning.
+To restore onto an empty device, follow the same steps with a fresh link. Wait for the transfer to finish before opening notes. You do not need to import a backup first.
+
+If **Add a device** stays disabled after the transfer, the server may lack invitation support. Create another code in the admin panel and use the first device's workspace key when prompted. A device with a different stored key will refuse a conflicting link. Stop and confirm you selected the right workspace and vault. If verification used up a code, generate a fresh one. Never replace a key just to dismiss a warning.
 
 ## Hardening checklist
 
