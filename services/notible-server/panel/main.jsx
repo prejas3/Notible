@@ -30,6 +30,7 @@ import { Button, Toggle, Segmented } from "../../../src/core/ui/Controls.tsx";
 import { Select } from "../../../src/core/ui/Select.tsx";
 import mark from "../../../public/brand/notible-icon.svg?raw";
 import "./panel.css";
+import { remaining, alerts } from "./setup.ts";
 
 const groups = [
   [
@@ -492,6 +493,42 @@ function Logs({ initial = "Requests", events, logs, refresh }) {
     </>
   );
 }
+function Guide({ doc, children = "Guide" }) {
+  return <a href={"https://github.com/prejas3/notible-server/blob/main/docs/" + doc + ".md"}
+    target="_blank" rel="noreferrer">{children}</a>;
+}
+
+function Checklist({ overview, owner, paired, save, busy }) {
+  const b = overview.backups;
+  const steps = remaining({
+    mfa: owner.mfa, saved: overview.codes === "saved", paired,
+    plan: overview.plan, backup: !!b.last, tested: !!b.lastTest,
+  });
+  if (!steps.length) return null;
+  return (
+    <Block title="Finish setup" action={<span className="progress">{6 - steps.length} of 6 complete</span>}>
+      <div className="steps">
+        {steps.map((s, i) => (
+          <div className="step" key={s.title}>
+            <span className="step-icon">{i === 0 ? <ArrowRight /> : React.createElement(pages[s.page])}</span>
+            <div>
+              <strong>{s.title}</strong>
+              <small>{s.detail} <Guide doc={s.doc} /></small>
+              {s.title === "Create your first backup" && (
+                <small>Destination: {b.backupDir} · <a href="#Storage">Review storage</a></small>
+              )}
+            </div>
+            <div className="actions">
+              {s.confirm && <Button disabled={busy} onClick={() => save({ codes: overview.codes })}>I saved the codes</Button>}
+              <a href={"#" + s.page}>{s.page} <ChevronRight /></a>
+            </div>
+          </div>
+        ))}
+      </div>
+    </Block>
+  );
+}
+
 function App() {
   const [setup, setSetup] = useState(root.dataset.setup === "true");
   const current = () =>
@@ -709,15 +746,8 @@ function App() {
     );
     const warnings = [...b.warnings];
     if (b.error) warnings.push(b.error);
-    if (page === "Status" && o.release?.important)
-      warnings.push(
-        "Important security fixes in Server " + o.release.security + ". See Updates.",
-      );
-    if (
-      o.certificateExpiry &&
-      Date.parse(o.certificateExpiry) - now() < 30 * 86400000
-    )
-      warnings.push("TLS certificate expires " + time(o.certificateExpiry));
+    const hints = alerts(o.certificateExpiry, o.release);
+    const saveStep = (data) => act("checklist", data, () => tell("Setup progress saved."));
     const usage = o.vaults.reduce((sum, v) => sum + v.bytes, 0);
     const lastSeen = (d) => (d.seen ? time(d.seen) : "Never");
     const deviceRows = devices.map((d) => [
@@ -797,12 +827,19 @@ function App() {
                 </div>
               ))}
             </div>
-            {warnings.length > 0 && (
+            <Checklist overview={o} owner={owner} paired={active.length > 0} save={saveStep} busy={busy} />
+            {(warnings.length > 0 || hints.length > 0) && (
               <Block title="Needs attention">
+                {hints.map((h) => (
+                  <div className="warning" key={h.page}>
+                    <TriangleAlert />
+                    <span>{h.text} · <a href={"#" + h.page}>{h.page}</a> · <Guide doc={h.doc} /></span>
+                  </div>
+                ))}
                 {warnings.map((w) => (
                   <div className="warning" key={w}>
                     <TriangleAlert />
-                    {w}
+                    <span>{w} · <a href="#Backups">Backups</a> · <Guide doc="backups" /></span>
                   </div>
                 ))}
               </Block>
@@ -1432,6 +1469,9 @@ function App() {
       case "Exposure":
         return (
           <>
+            <Block title="How will your devices connect?">
+              <Guides plan={o.plan} choose={(plan) => saveStep({ plan })} busy={busy} />
+            </Block>
             <Block title="Listeners">
               <Facts
                 items={{
@@ -1462,9 +1502,6 @@ function App() {
               >
                 Check listener
               </Button>
-            </Block>
-            <Block title="Access guides">
-              <Guides />
             </Block>
           </>
         );
@@ -1737,27 +1774,46 @@ function App() {
     </>
   );
 }
-function Guides() {
+function Guides({ plan, choose, busy }) {
+  const option = (id, label) => choose && (
+    plan === id ? <Badge>Selected · {label}</Badge> :
+      <Button disabled={busy} onClick={() => choose(id)}>{label}</Button>
+  );
   return (
     <>
-      <h3 id="lan">LAN</h3>
-      <p>
-        Bind the admin listener to a private address. Allow port 7444 only from
-        your management subnet. Confirm the self-signed fingerprint on each
-        client.
-      </p>
-      <h3 id="tailnet">Tailscale</h3>
-      <p>
-        Bind the admin listener to the host’s tailnet address and restrict port
-        7444 to administrators in your tailnet policy. Give devices access to
-        the sync port only.
-      </p>
-      <h3 id="proxy">HTTPS proxy or tunnel</h3>
-      <p>
-        Forward only the sync listener on 7443. Keep the management port
-        private. Configure trusted proxies explicitly and replace forwarded
-        headers at the edge.
-      </p>
+      <div className="warning"><ShieldCheck /><span>Keep admin port 7444 on a trusted LAN or restricted tailnet. Never forward it publicly. <Guide doc="self-host/admin">Check admin access</Guide></span></div>
+      {choose && <p>Save your plan here, then follow its guide on the host. Choosing a plan does not change network settings. <a href="#Status">Back to Status</a></p>}
+      <div className="plans">
+        <div id="lan">
+          <strong>At home · LAN</strong>
+          <p>Start here. Connect on port 7443 and pin the certificate after checking its fingerprint against the server console. <Guide doc="self-host/lan" /></p>
+          {option("lan", "LAN only")}
+        </div>
+        <div id="tailnet">
+          <strong>Away · Tailscale Serve</strong>
+          <p>Keep LAN access at home. Install Tailscale on remote devices for private HTTPS over port 443 without router forwarding. <Guide doc="self-host/tailscale" /></p>
+          {option("serve", "LAN + Tailscale Serve")}
+        </div>
+      </div>
+      <h3 id="proxy">Advanced connections</h3>
+      <div className="methods">
+        {[
+          ["wireguard", "WireGuard", "Private tunnel. Manage peer keys and firewall rules."],
+          ["zerotier", "ZeroTier", "Private network. Approve members and filter peer traffic."],
+          ["cloudflare", "Cloudflare Tunnel", "No inbound ports. Cloudflare terminates TLS."],
+          ["funnel", "Tailscale Funnel", "Public HTTPS. Anyone can reach the sync endpoint."],
+          ["caddy", "Caddy", "Automatic HTTPS. Requires a domain for public certificates."],
+          ["traefik", "Traefik", "Automatic routing. Restrict access to Docker metadata."],
+          ["npm", "Nginx Proxy Manager", "Visual setup. Secure its separate admin interface."],
+          ["nginx", "nginx + certbot", "Fine-grained routing. Maintain certificate renewal."],
+          ["tls", "Built-in TLS", "Skip a proxy. Manage certificates or ACME validation."],
+          ["router", "Router, DDNS and IPv6", "Direct exposure. Maintain DNS and firewall rules."],
+          ["mtls", "Mutual TLS", "Client certificates require compatible devices and renewal."],
+        ].map(([doc, label, detail]) => (
+          <div key={doc}><Guide doc={"self-host/" + doc}>{label}</Guide><span>{detail}</span></div>
+        ))}
+      </div>
+      {option("advanced", "Advanced setup")}
     </>
   );
 }

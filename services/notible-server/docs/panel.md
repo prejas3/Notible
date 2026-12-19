@@ -4,6 +4,16 @@ Open **https://localhost:7444/** on the server. Use the actual management hostna
 
 The panel runs from the installed server. It loads no remote scripts, fonts or styles. It never asks for a workspace key and has no reader for notes or attachments. Usernames, vault IDs, addresses, device names and retained history are private metadata. Protect screenshots and log exports accordingly.
 
+## Finish setup on Status
+
+After creating the owner, sign in and open **Status**. The checklist shows the steps still open. Enable two-factor authentication in **Security** and confirm that you saved the current recovery codes offline. The server records your confirmation for that set. It cannot verify the copy you keep.
+
+Choose a plan in **Exposure**. Start with [pinned LAN access](self-host/lan.md) and add [Tailscale Serve](self-host/tailscale.md) for private remote access. The selection records your plan without changing listeners or firewall rules. Follow the linked guide on the host and check access from a client.
+
+Use **Pairing** to connect your [first device](self-host/moving.md). Review the destination in **Storage**, then use **Backups → Back up now**. Select **Test restore** on a saved backup to exercise recovery without replacing live data. **Verify** alone does not complete this step. See [backup operations](backups.md).
+
+Return to **Status** to check progress. Completed steps disappear. Disk warnings, certificate expiry and the result of a manual update check can still require attention after setup.
+
 ## Restrict access before pairing
 
 - **One host.** Keep both listeners on 127.0.0.1. Use HTTPS and check the self-signed SHA-256 fingerprint against the server console over a trusted channel before entering credentials. Prefer a trusted certificate on managed networks.
