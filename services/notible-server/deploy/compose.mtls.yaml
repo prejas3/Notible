@@ -14,7 +14,14 @@ services:
   mtls:
     image: ${NOTIBLE_IMAGE:-ghcr.io/prejas3/notible-server:1.0}
     command: ["node", "/mtls.mjs"]
-    healthcheck: { disable: true }
+    # The image's own check probes the sync server, not this gateway. Check
+    # that the gateway accepts TCP instead, so "up --wait" works.
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('node:net').connect(8443, '127.0.0.1').on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     depends_on: [notible-server]
     restart: unless-stopped
     read_only: true
