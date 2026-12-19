@@ -24,6 +24,21 @@ tailscale serve status
 
 Approve interactive login and any Serve prompt. Use the exact full name printed by [Serve](https://tailscale.com/docs/reference/tailscale-cli/serve). The daemon renews the HTTPS certificate. Only the local hop accepts an unverified self-signed certificate. Keep the host single-purpose. Pair through the private panel and leave Cloudflare credential fields empty.
 
+## Keep pinned LAN sync alongside Serve
+
+For a dual-access deployment, keep the existing [LAN stack](lan.md) running. Skip the switch to Compose private and the Serve helper above. Keep 7443 and 7444 bound to the LAN address and restrict 7444 to management clients. Use the same tailnet grant for TCP 443 only.
+
+On the server host, run a dedicated reverse proxy listening only on `127.0.0.1:17443`. Forward only `/v1/*` to the LAN sync listener over HTTPS. Trust the independently verified server certificate and verify its LAN address. Return 404 for every other path. Never forward the admin port. Check the relay before enabling Serve.
+
+```sh
+curl -fsS http://127.0.0.1:17443/v1/info
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:17443/admin/api/status
+sudo tailscale serve --bg --https=443 http://127.0.0.1:17443
+sudo tailscale serve status
+```
+
+Expect server information and 404 respectively. Repeat both checks over the Serve URL from an authorized remote device. After rotating the LAN certificate, verify the new fingerprint, update the relay trust file and restart the relay. To remove remote access, run `sudo tailscale serve --https=443 off` and stop the dedicated relay. Leave the LAN stack running.
+
 ## Secrets and sidecar enrollment
 
 Protect `/var/lib/tailscale/` on the host. For a container-only deployment skip host Serve and use [the sidecar](../../deploy/compose.tailscale.yaml) with `/dev/net/tun` and NET_ADMIN. Change the grant from TCP 443 to 7443. Set TS_HOSTNAME and TS_DOMAIN to the assigned name in `.env`. Create a tagged single-use short-lived auth key under Settings → Keys. Save it without history using the following Bash commands from deploy.
