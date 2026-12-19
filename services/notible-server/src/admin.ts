@@ -121,6 +121,26 @@ export function adminHandler(
               lastBackup: last?.created ?? null,
             });
           }
+          if (!post && action === "storage") {
+            const { freeBytes, warnings, backupTime } = backups.status();
+            const usage = a.db.one(
+              "SELECT coalesce(sum(bytes),0) AS usedBytes, coalesce(max(bytes),0) AS largestVaultBytes, coalesce(sum(total),0) AS blobs FROM vaults",
+            );
+            a.audit(row.id, "mcp.storage");
+            // Omit paths, configured targets, account identities and vault IDs.
+            return send({
+              ...usage,
+              quotaBytesPerVault: a.db.c.quotaBytes,
+              maxBlobsPerVault: a.db.c.maxBlobs,
+              freeBytes,
+              backupTime,
+              warnings,
+            });
+          }
+          if (post && action === "updates/check") {
+            await checkRelease(a, row.id);
+            return send({ version, ...lastCheck(a) });
+          }
           if (!post && action === "devices") {
             a.audit(row.id, "mcp.devices");
             return send(

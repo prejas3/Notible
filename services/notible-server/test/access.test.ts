@@ -648,6 +648,9 @@ test("HTTPS admin login, scoped management, device quota and live CLI process", 
     "pair",
     "devices/revoke-all",
     "backups/restore",
+    "storage",
+    "backups/reclaim",
+    "updates/install",
     "users",
   ]) {
     assert.equal((await send(base + action, {}, mcp)).status, 403);

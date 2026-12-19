@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { request } from "node:https";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
@@ -27,6 +28,7 @@ test(
         domain: "127.0.0.1",
         backupDir: join(data, "copies"),
         backupTime: "off",
+        quotaBytes: 4096,
         tls: "self-signed",
         logLevel: "error",
       },
@@ -102,7 +104,7 @@ test(
       (await rpc("tools/list")).result.tools.map(
         (v: { name: string }) => v.name,
       ),
-      ["status", "devices", "revoke", "backup"],
+      ["status", "devices", "storage", "check_updates", "revoke", "backup"],
     );
     assert.equal(
       (await rpc("tools/call", { name: "pair" })).error.code,
@@ -133,6 +135,49 @@ test(
       "revoked",
       "seen",
     ]);
+    const vault = a.vaults(owner.id)[0];
+    await new Promise<void>((resolve, reject) => {
+      const req = request({
+        host: "127.0.0.1", port: server.port, ca: readFileSync(ca),
+        method: "PUT", path: `/v1/vaults/${vault}/blobs/device-${peer.id}.json`,
+        headers: { Authorization: "Bearer " + device.token, "If-None-Match": "*", "Content-Length": 16 },
+      }, (res) => {
+        res.resume();
+        if (res.statusCode === 200) resolve();
+        else reject(Error("Fixture upload failed: " + res.statusCode));
+      });
+      req.on("error", reject);
+      req.end(Buffer.alloc(16));
+    });
+    const storage = await call("storage");
+    assert.deepEqual(Object.keys(storage).sort(), [
+      "backupTime", "blobs", "freeBytes", "largestVaultBytes",
+      "maxBlobsPerVault", "quotaBytesPerVault", "usedBytes", "warnings",
+    ]);
+    assert.equal(storage.usedBytes, 16);
+    assert.equal(storage.largestVaultBytes, 16);
+    assert.equal(storage.blobs, 1);
+    assert.equal(storage.quotaBytesPerVault, 4096);
+    assert.equal(storage.backupTime, "off");
+    assert(!JSON.stringify(storage).includes(vault));
+    assert(!JSON.stringify(storage).includes("copies"));
+    for (const name of ["storage", "check_updates"]) {
+      const invalid = await rpc("tools/call", { name, arguments: { target: "other" } });
+      assert.equal(invalid.error.code, -32602);
+    }
+    // Keep the bridge and server real. Only GHCR is simulated.
+    const registry = t.mock.method(globalThis, "fetch", async (url: string) => {
+      if (url.startsWith("https://ghcr.io/token?")) return Response.json({ token: "fixture" });
+      assert.equal(url, "https://ghcr.io/v2/prejas3/notible-server/tags/list");
+      return Response.json({ tags: ["1.0.1", "security-1.0.1", "1.1.0"] });
+    });
+    const update = await call("check_updates");
+    assert.equal(update.version, status.version);
+    assert.equal(update.latest, "1.1.0");
+    assert.equal(update.security, "1.0.1");
+    assert(update.available && update.important);
+    assert.equal(registry.mock.callCount(), 2);
+    registry.mock.restore();
     // Hold the real HTTPS request open until the same bridge answers other IDs.
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -161,6 +206,9 @@ test(
     const backup = JSON.parse((await receive(backupId)).result.content[0].text);
     assert(backup.id);
     assert.deepEqual(Object.keys(backup), ["id"]);
+    const afterBackup = await call("storage");
+    assert.equal(typeof afterBackup.freeBytes.backups, "number");
+    assert(afterBackup.warnings.includes("Backups share the data filesystem"));
     assert((await call("revoke", { id: peer.id })).ok);
     assert.throws(() => a.authenticate(device.token));
     const events = server.store.all(
@@ -169,7 +217,8 @@ test(
     );
     assert.deepEqual(
       events.map((row) => row.event),
-      ["mcp.status", "mcp.devices", "mcp.status", "backup.created", "device.revoked"],
+      ["mcp.status", "mcp.devices", "mcp.storage", "release.checked",
+        "mcp.status", "backup.created", "mcp.storage", "device.revoked"],
     );
     a.revokeToken(owner.id, token.id);
     assert.equal(
