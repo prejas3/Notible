@@ -10,7 +10,7 @@ import { defaults, config, type Settings } from "../src/config.ts";
 import { execute } from "../src/cli.ts";
 import { Accounts } from "../src/accounts.ts";
 import { Store } from "../src/store.ts";
-import { otp, random } from "../src/password.ts";
+import { digest, otp, random } from "../src/password.ts";
 import { addresses } from "../src/network.ts";
 const day = 86400000,
   password = random();
@@ -315,6 +315,9 @@ test("TOTP, session idle and absolute expiry, recovery replay, lockout and CLI r
     totp.secret.base32,
     current(),
   ).recovery;
+  // Assert only booleans and status, never include recovery material in diagnostics.
+  assert(user.recovery.every((code) => !db.one("SELECT 1 FROM recovery WHERE hash=?", digest(code))));
+  await assert.rejects(a.login({ username, password: "", recovery: user.recovery[0] }));
   assert.notEqual(db.one("SELECT totp FROM accounts").totp, totp.secret.base32);
   assert.throws(() => a.session(session));
   await assert.rejects(a.login({ username, password, totp: current() }));

@@ -651,9 +651,11 @@ function App() {
   }, [user]);
   const secret = (title, text, extra = {}) =>
     show({ secret: { title, text, ...extra } });
-  const codes = (r) =>
-    secret("Recovery codes", r.recovery.join("\n"), {
-      hint: "Save these codes offline. Each works once. They cannot recover the workspace encryption key.",
+  const codes = (r, replacement = false) =>
+    secret(replacement ? "Replacement recovery codes" : "Recovery codes", r.recovery.join("\n"), {
+      hint: replacement
+        ? "Your previous codes no longer work. Save this new set securely offline, then securely dispose of every old copy. Each code works once. These codes cannot recover your workspace encryption key."
+        : "Save these codes offline. Each works once. They cannot recover the workspace encryption key.",
     });
   async function perform(path, body, after) {
     const result = await request(path, body);
@@ -1257,10 +1259,16 @@ function App() {
                         "totp/confirm",
                         { secret: r.secret },
                         [["code", "Six-digit code"]],
-                        codes,
-                        "Enter this secret in your authenticator: " +
-                          r.secret +
-                          ". Confirmation signs you out. Wait for a new code before signing in.",
+                        (result) => codes(result, true),
+                        <>
+                          <span className="warning">
+                            <TriangleAlert />
+                            Confirming 2FA immediately invalidates all previous recovery codes.
+                            Save the replacement set on the next screen.
+                          </span>
+                          Enter this secret in your authenticator: {r.secret}.
+                          Confirmation signs you out. Wait for a new code before signing in.
+                        </>,
                       );
                     })
                   }

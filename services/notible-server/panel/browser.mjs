@@ -130,6 +130,7 @@ try {
   await fill("Username", "owner");
   await fill("Password (12 characters minimum)", password);
   await click("Create owner");
+  await page.getByRole("heading", { name: "Recovery codes", exact: true }).waitFor();
   await click("Done");
   await capture("Login");
   await fill("Username", "owner");
@@ -255,9 +256,13 @@ try {
   const enrollment = page.waitForResponse(r => r.url().endsWith("/totp/start"));
   await click("Enable 2FA");
   const generator = otp((await (await enrollment).json()).secret);
+  await dialog.getByText(/immediately invalidates all previous recovery codes/).waitFor();
   const timestamp = Date.now();
   await fill("Six-digit code", generator.generate({ timestamp }));
   await click("Confirm");
+  await dialog.getByRole("heading", { name: "Replacement recovery codes" }).waitFor();
+  await dialog.getByText(/previous codes no longer work/).waitFor();
+  await dialog.getByText(/securely dispose of every old copy/).waitFor();
   await click("Done");
   await fill("Username", "owner");
   await fill("Password", password);

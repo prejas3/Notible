@@ -9,7 +9,7 @@ type Progress = {
 
 export function remaining(p: Progress) {
   return [
-    { done: p.mfa, title: "Enable two-factor authentication", detail: "Add an authenticator app, then sign in again with a fresh code.", page: "Security", doc: "accounts" },
+    { done: p.mfa, title: "Enable two-factor authentication", detail: "Add an authenticator app. Confirming replaces your recovery codes.", page: "Security", doc: "accounts" },
     { done: p.saved, title: "Save recovery codes offline", detail: "Confirm you have the current set. If you lost it, open Security to replace it.", page: "Security", doc: "accounts", confirm: true },
     { done: !!p.plan, title: "Choose how devices connect", detail: "Start with your home network. Add Tailscale Serve for travel.", page: "Exposure", doc: "self-host/README" },
     { done: p.paired, title: "Pair your first device", detail: "Create a single-use code and enter it in Notible under Settings → Sync → Use own server.", page: "Pairing", doc: "self-host/moving" },

@@ -27,7 +27,7 @@ Check **Exposure** for the effective listeners, TLS mode, certificate fingerprin
 
 1. On a new installation, use the single-use setup code printed locally. Create the owner with a 12–512 character password. See [accounts](accounts.md) for unattended setup.
 2. Save the ten single-use recovery codes offline. They are displayed once. Sign in as owner. Member credentials do not open the owner dashboard.
-3. On **Security**, choose **Enable 2FA**, enter the secret in a trusted authenticator and confirm one six-digit code. Save the replacement recovery sheet. Confirmation ends existing sessions. Wait for a new code before signing in again.
+3. On **Security**, choose **Enable 2FA**, enter the secret in a trusted authenticator and confirm one six-digit code. Confirmation immediately invalidates the first recovery set and ends existing sessions. Save the replacement codes securely offline, then securely dispose of all old copies. Wait for a new authenticator code before signing in again.
 4. **Change password** requires the current password and ends browser sessions. It preserves TOTP. **Replace recovery codes** requires a login within five minutes and invalidates the previous sheet. If locked out, select **Use a recovery code** at login, then **Recovery reset** to replace the password, clear TOTP and issue new recovery codes. Enroll again. Account recovery cannot recover a lost workspace encryption key.
 
 Without the server at-rest key, TOTP seeds are plaintext in SQLite and its backups. Use disk encryption and protect backup copies separately. See [backup protection](backups.md#protect-authenticator-secrets).
