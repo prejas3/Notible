@@ -31,6 +31,7 @@ import { Select } from "../../../src/core/ui/Select.tsx";
 import mark from "../../../public/brand/notible-icon.svg?raw";
 import "./panel.css";
 import { remaining, alerts } from "./setup.ts";
+import qrcode from "qrcode-generator";
 
 const groups = [
   [
@@ -498,7 +499,43 @@ function Guide({ doc, children = "Guide" }) {
     target="_blank" rel="noreferrer">{children}</a>;
 }
 
-function Checklist({ overview, owner, paired, save, busy }) {
+function Authenticator({ uri, secret }) {
+  const canvas = useRef(null);
+  useEffect(() => {
+    const node = canvas.current;
+    const ctx = node.getContext("2d");
+    if (!ctx) return;
+    const qr = qrcode(0, "M");
+    qr.addData(uri);
+    qr.make();
+    const count = qr.getModuleCount();
+    const scale = 5;
+    node.width = node.height = (count + 8) * scale;
+    // Four modules of white space around the code, including in Night mode.
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, node.width, node.height);
+    ctx.fillStyle = "#000";
+    for (let y = 0; y < count; y++)
+      for (let x = 0; x < count; x++)
+        if (qr.isDark(y, x))
+          ctx.fillRect((x + 4) * scale, (y + 4) * scale, scale, scale);
+  }, [uri]);
+  return (
+    <>
+      Scan with your authenticator app or enter the setup key manually.
+      <canvas ref={canvas} className="auth-qr" role="img" aria-label="Authenticator QR code" />
+      <code className="auth-key">{secret}</code>
+      <span className="warning">
+        <TriangleAlert />
+        Confirming 2FA immediately invalidates all previous recovery codes.
+        Save the replacement set on the next screen.
+      </span>
+      Confirmation signs you out. Wait for a new code before signing in.
+    </>
+  );
+}
+
+function Checklist({ overview, owner, paired, save, busy, enroll }) {
   const b = overview.backups;
   const steps = remaining({
     mfa: owner.mfa, saved: overview.codes === "saved", paired,
@@ -520,7 +557,8 @@ function Checklist({ overview, owner, paired, save, busy }) {
             </div>
             <div className="actions">
               {s.confirm && <Button disabled={busy} onClick={() => save({ codes: overview.codes })}>I saved the codes</Button>}
-              <a href={"#" + s.page}>{s.page} <ChevronRight /></a>
+              {s.enroll ? <Button variant="primary" disabled={busy} onClick={enroll}>Enable 2FA</Button>
+                : <a href={"#" + s.page}>{s.page} <ChevronRight /></a>}
             </div>
           </div>
         ))}
@@ -711,6 +749,17 @@ function App() {
   const confirm = (title, path, data, note, after) =>
     ask(title, path, data, [], after, note, true);
   const act = (path, data = {}, after) => run(() => perform(path, data, after));
+  const enroll = () => run(async () => {
+    const { secret, uri } = await request("totp/start", {});
+    ask(
+      "Set up authenticator",
+      "totp/confirm",
+      { secret },
+      [["code", "Six-digit code"]],
+      (result) => codes(result, true),
+      <Authenticator uri={uri} secret={secret} />,
+    );
+  });
   const toggle = (
     <button
       className="icon"
@@ -829,7 +878,7 @@ function App() {
                 </div>
               ))}
             </div>
-            <Checklist overview={o} owner={owner} paired={active.length > 0} save={saveStep} busy={busy} />
+            <Checklist overview={o} owner={owner} paired={active.length > 0} save={saveStep} busy={busy} enroll={enroll} />
             {(warnings.length > 0 || hints.length > 0) && (
               <Block title="Needs attention">
                 {hints.map((h) => (
@@ -1250,29 +1299,7 @@ function App() {
               {owner.mfa ? (
                 <Badge>Authenticator enabled</Badge>
               ) : (
-                <Button
-                  onClick={() =>
-                    run(async () => {
-                      const r = await request("totp/start", {});
-                      ask(
-                        "Set up authenticator",
-                        "totp/confirm",
-                        { secret: r.secret },
-                        [["code", "Six-digit code"]],
-                        (result) => codes(result, true),
-                        <>
-                          <span className="warning">
-                            <TriangleAlert />
-                            Confirming 2FA immediately invalidates all previous recovery codes.
-                            Save the replacement set on the next screen.
-                          </span>
-                          Enter this secret in your authenticator: {r.secret}.
-                          Confirmation signs you out. Wait for a new code before signing in.
-                        </>,
-                      );
-                    })
-                  }
-                >
+                <Button disabled={busy} onClick={enroll}>
                   Enable 2FA
                 </Button>
               )}

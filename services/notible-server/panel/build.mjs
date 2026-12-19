@@ -53,6 +53,11 @@ const license = ["react", "react-dom", "scheduler", "lucide-react"].map(
       .map((line) => line.trimEnd())
       .join("\n"),
 );
+license.push(
+  "qrcode-generator\n" + readFileSync(file("../../../node_modules/react/LICENSE"), "utf8")
+    .replace(/^Copyright .*$/m, "Copyright (c) 2009 Kazuhiko Arase")
+    .replaceAll("\r", "").trimEnd(),
+);
 writeFileSync(
   resolve(outDir, "NOTICES.txt"),
   license.join("\n").trimEnd() + "\n",

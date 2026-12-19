@@ -659,3 +659,17 @@ button.nb-button.nb-button-primary:hover {
   .step .actions { grid-column: 2; }
   .methods > div { grid-template-columns: 1fr; gap: 2px; }
 }
+.auth-qr, .auth-key {
+  display: block;
+  margin: 10px auto;
+  max-width: 100%;
+}
+.auth-qr {
+  width: 210px;
+  image-rendering: pixelated;
+}
+.auth-key {
+  text-align: center;
+  user-select: all;
+  color: var(--text);
+}

@@ -7,6 +7,7 @@ import { start } from "../src/server.ts";
 import { defaults } from "../src/config.ts";
 import { Accounts } from "../src/accounts.ts";
 import { otp } from "../src/password.ts";
+import jsQR from "jsqr";
 
 const { chromium } = createRequire(import.meta.url)("playwright-core");
 const base = mkdtempSync(join(tmpdir(), "notible-admin-"));
@@ -97,6 +98,7 @@ try {
     );
   }
   async function capture(name) {
+    if (process.env.PANEL_NO_SCREENSHOTS) return check(name);
     for (const mode of ["Paper", "Night"]) {
       if (
         !(await page.evaluate(
@@ -138,6 +140,20 @@ try {
   await click("Sign in");
   await page.getByText("Server online").waitFor();
   await page.getByText("0 of 6 complete").waitFor();
+  await click("Enable 2FA");
+  const prompt = page.getByRole("dialog");
+  const qr = prompt.getByRole("img", { name: "Authenticator QR code" });
+  await qr.waitFor();
+  const pixels = await qr.evaluate((canvas) => {
+    const { width, height } = canvas;
+    return { width, height, data: Array.from(canvas.getContext("2d").getImageData(0, 0, width, height).data) };
+  });
+  const decoded = jsQR(Uint8ClampedArray.from(pixels.data), pixels.width, pixels.height);
+  assert(decoded?.data.startsWith("otpauth://totp/"), "Expected a scannable TOTP URI");
+  const manual = await prompt.locator(".auth-key").innerText();
+  assert(new URL(decoded.data).searchParams.get("secret") === manual, "QR and setup key differ");
+  await click("Cancel");
+  await button("Enable 2FA").waitFor();
   await capture("First-run");
   await click("I saved the codes");
   await page.getByText("1 of 6 complete").waitFor();
@@ -276,6 +292,7 @@ try {
   await page.reload();
   await page.getByText("Server online").waitFor();
   assert.equal(await page.locator(".step").count(), 0);
+  assert.equal(await button("Enable 2FA").count(), 0);
   await capture("Complete");
   await click("Sign out");
   await button("Sign in").waitFor();
