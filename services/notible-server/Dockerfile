@@ -41,7 +41,7 @@ LABEL org.opencontainers.image.title="Notible Server" \
 # not needed at run time, so they leave the image (and its scan surface).
 # The service user owns only /data and /backups; the app stays root-owned.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends tini=0.19.0-3+b7 \
+ && apt-get install -y --no-install-recommends tini=0.19.0-3+b8 \
  && test -s /usr/share/doc/tini/copyright \
  && test -s /usr/share/doc/base-files/copyright \
  && rm -rf /var/lib/apt/lists/* \
