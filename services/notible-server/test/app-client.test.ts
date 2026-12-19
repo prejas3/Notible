@@ -1,12 +1,17 @@
 // NO-383: the app's server transport (plugins/notible-sync ServerRemote)
 // against this server. `core` stands in for Core's sync_request: the same
 // route filter, the bearer token it would hold, base64 both ways.
-import test from "node:test";
+import nodeTest from "node:test";
+import { existsSync } from "node:fs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fixture } from "./fixture.ts";
-// @ts-ignore plain JavaScript plugin module
-import { ServerRemote, pairChecked, parsePairLink, serverOrigin, serverProblem } from "../../../plugins/notible-sync/main.js";
+// The plugin lives in the Notible desktop repository. In the standalone
+// server repository it is absent, and these tests are skipped.
+const pluginUrl = new URL("../../../plugins/notible-sync/main.js", import.meta.url);
+const plugin: any = existsSync(pluginUrl) ? await import(pluginUrl.href) : null;
+const test = plugin ? nodeTest : nodeTest.skip;
+const { ServerRemote, pairChecked, parsePairLink, serverOrigin, serverProblem } = plugin ?? {};
 
 test("editing a link after probing checks the current pin before sending anything", async () => {
   const origin = "https://nas.local:7443";
