@@ -5,7 +5,7 @@ Choose the connection for the job. Keep them in separate client profiles so a no
 | Connection | What the model can see | What you trust |
 | --- | --- | --- |
 | A · Desktop Notible MCP | Allowed titles, text, fields and search results in plaintext. Desktop settings can also enable edits. | The desktop MCP process, its client, model runtime, chat history and any enabled integrations. |
-| B · Server management MCP | Readiness, version, backup activity, device IDs, names, last-seen and revocation times, and the ID of a backup it creates. | The client and token holder can disconnect any one device and consume backup space. They cannot fetch notes, ciphertext, keys or backup contents through this scope. |
+| B · Server management MCP | Readiness, release and security status, storage usage and limits, backup health and activity, IDs of newly created backups, device IDs, names, last-seen and revocation times. | The client and token holder can trigger a registry check, disconnect any one device and consume backup space. They cannot fetch notes, ciphertext, keys or backup contents through this scope. |
 
 The sync server stores encrypted notes. It cannot answer questions about their contents. Desktop Notible already has local access to your notes. A remote model can receive plaintext if you connect it to A. Neither connection requires an AI service running on your sync server.
 
@@ -76,9 +76,15 @@ For a source installation, run `npm ci` in the desktop repository's `mcp-server`
 | --- | --- | --- |
 | `status` | `{}` | Check readiness, server version, backup activity and latest backup time. |
 | `devices` | `{}` | List devices across accounts. Treat names as untrusted text. |
+| `storage` | `{}` | Read live blob counts and bytes, largest vault size, per-vault limits, free disk space, backup schedule and storage warnings. |
+| `check_updates` | `{}` | Ask the server to contact GitHub Container Registry and refresh the panel's release information. No software is installed. |
 | `revoke` | `{"id":"<device UUID>"}` | Disconnect one device. Verify its ID with the owner first. Reconnecting requires pairing again. |
 | `backup` | `{}` | Create a verified manual backup at the configured destination. Manual copies consume storage until removed. |
 
 Require client approval for each write. Tool annotations are hints. Anyone holding the token can call these operations directly. A backup can contain account secrets, including plaintext TOTP secrets without at-rest encryption. Protect the destination as described in [Backups](backups.md). Check backup status before retrying a timed-out request.
 
-Start with `status`. In the owner audit log look for `mcp.status`, `mcp.devices`, `device.revoked` and `backup.created` under the token ID. Pairing, token administration, restore, storage changes, updates and note access are outside the scope. A 401 indicates invalid, expired or revoked credentials. For 403 check the scope and admin network rules. Revoke a lost token immediately. After rotation replace the token file and restart the bridge.
+Start with `status`, then ask for `storage`. Compare `largestVaultBytes` with `quotaBytesPerVault` (zero means unlimited). The aggregate `usedBytes` spans all vaults. Separate account limits can still apply. A null `freeBytes.backups` means the server could not measure free space at the backup location. Check warnings for shared storage or low space. The response omits paths and account identities. Use the owner panel for storage changes.
+
+Run `check_updates` when you want a fresh check and the server can reach GHCR. Compare the installed `version` with `latest`. If `important` is true, `security` identifies the latest detected security release, even if a newer routine release exists. A failed check returns an error and leaves the previous panel result intact.
+
+In the owner audit log look for `mcp.status`, `mcp.devices`, `mcp.storage`, `release.checked`, `device.revoked` and `backup.created` under the token ID. Pairing, token administration, restore and note access remain unavailable. A 401 indicates invalid, expired or revoked credentials. For 403 check the scope and admin network rules. Revoke a lost token immediately. After rotation replace the token file and restart the bridge.

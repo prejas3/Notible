@@ -58,7 +58,7 @@ TOTP uses [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238.html), SHA-1, six di
 API tokens start with `nts_a_` and have the same random length. Choose one scope and an expiry of 30, 90, 365 or 0 days. Zero deliberately means no expiry. Prefer a short lifetime. Use a bearer header and the usual admin POST header for writes.
 
 - `server:read` permits GET status, users and devices on the admin listener.
-- `server:mcp` permits limited GET status and devices, POST devices/revoke for one device and POST backups at the configured destination. See [management MCP](mcp.md). It cannot pair devices, manage tokens or read vaults.
+- `server:mcp` permits limited GET status, devices and storage, POST updates/check for registry metadata, POST devices/revoke for one device and POST backups at the configured destination. See [management MCP](mcp.md). It cannot change storage, install updates, pair devices, manage tokens or read vaults.
 - `server:admin` permits management including user, device and token administration and audit access. Keep it as private as an owner credential. It can issue other tokens. Interactive account actions still require a session.
 - `vault:VAULT_ID:read-ciphertext` permits GET listing, downloads and changes only for the named vault on the sync listener. It cannot pair, write, lease or rotate a device token.
 
