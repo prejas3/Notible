@@ -127,3 +127,18 @@ You now have two independent layers: PBS restores the whole VM, the server's own
 ## 7. Upgrades
 
 Inside the VM, follow [Docker, upgrade and roll back](docker.md#upgrade-and-roll-back). Taking a manual PBS backup of the VM right before a server upgrade gives a third way back. Keep Debian updated with `apt upgrade`, and Proxmox itself as usual.
+
+## 8. Recovery drill
+
+Use a disposable deployment with synthetic data and separate storage. Keep the original VM running. Record the server version, a file digest and the backup time. Keep credentials and recovery material out of the report.
+
+| Exercise | Evidence to collect |
+| --- | --- |
+| Upgrade with the existing data volume | Check the new version via `/v1/info`. Read the original bytes with the existing device and compare the digest. |
+| Stop during a partial upload | Record the exit code. After restart the last committed version must still read back intact. Retry the write with the original revision and verify the new bytes. |
+| Revoke the test device | Repeat a previously successful authenticated read. Expect HTTP 401. |
+| Rotate the self-signed certificate | A client trusting only the previous leaf must reject the connection. Verify the replacement fingerprint through the console before trusting it and reading the data again. |
+| Application backup | Verify the backup, restore it offline into isolated storage and read the fixture with a freshly paired device. |
+| Whole VM backup | Restore to an unused VM ID with all network adapters disconnected. Check that the restored disks are independent before booting. From its console verify the server, backup timestamp and expected fixture. Keep the duplicate off the live network. |
+
+Record the two restores separately. An application restore does not exercise the hypervisor archive, guest boot or disk selection.
