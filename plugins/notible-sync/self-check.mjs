@@ -99,7 +99,37 @@ await verifyDestination(occupied, encodeKey(key));
 await assert.rejects(verifyDestination(occupied, encodeKey(raw)), /already contains data/);
 await assert.rejects(verifyDestination(occupied), /already contains data/);
 const empty = { list: async () => [], mediaFolderId: async () => "media/" };
-await verifyDestination(empty);
+// Both clients finish listing an empty vault before either conditional PUT.
+{
+  let claim, puts = 0;
+  const api = {
+    async request(id, method, path, data, revision) {
+      if (method === "GET" && path.startsWith("blobs?"))
+        return { status: 200, data: btoa('{"items":[]}') };
+      if (method === "GET") {
+        assert.equal(path, claim.path);
+        return { status: 200, data: claim.data };
+      }
+      assert.equal(method, "PUT");
+      assert.equal(revision, "*");
+      puts++;
+      if (claim) {
+        assert.equal(path, claim.path);
+        return { status: 412 };
+      }
+      claim = { path, data };
+      return { status: 200 };
+    },
+  };
+  const join = (id, supplied) => verifyDestination(new ServerRemote(api, { id, vault: "one" }), supplied, [], new Map());
+  const results = await Promise.allSettled([join("a"), join("b")]);
+  assert.equal(puts, 2);
+  const winners = results.filter(r => r.status === "fulfilled");
+  assert.equal(winners.length, 1);
+  assert.match(results.find(r => r.status === "rejected").reason.message, /already contains data/);
+  await assert.rejects(join("b", encodeKey(raw)), /already contains data/);
+  assert.equal(await join("b", winners[0].value), winners[0].value);
+}
 await assert.rejects(verifyDestination(empty, undefined, ["missing.png"]), /images/);
 await assert.rejects(verifyDestination({ ...empty, list: async prefix => prefix ? [{ id: "media" }] : [] }), /already contains data/);
 

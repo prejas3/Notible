@@ -2771,14 +2771,29 @@ async function prepareMove(sync) {
   return [];
 }
 
-export async function verifyDestination(remote, key, missing = []) {
+// Reserve the nil UUID in v1's immutable media namespace. A sealed constant
+// survives the last device leaving and contains no workspace key or user data.
+const VAULT_CLAIM = "media/00000000-0000-0000-0000-000000000000.notible";
+
+export async function verifyDestination(remote, key, missing = [], storage) {
   const snapshots = await remote.list();
   // A vault can still have attachments after the last device left.
   const media = missing.length || !snapshots.length ? await remote.list(await remote.mediaFolderId()) : [];
   const names = new Set(media.map(file => file.name));
   if (missing.some(name => !names.has(name + ".bin"))) throw new Error(t("Not all images are available. Sync the original device and allow pasted image access in Settings → Plugins → Access, then retry."));
   const files = snapshots.length ? snapshots : media.slice(0, 1);
-  if (!files.length) return;
+  if (!files.length) {
+    // Keep a generated candidate recoverable across a lost PUT response or
+    // interrupted setup. Never activate it until the conditional create wins.
+    const candidate = key ?? encodeKey(crypto.getRandomValues(new Uint8Array(32)));
+    if (!key) storage.set(pendingKey(remote.target), candidate);
+    const proof = await seal(decodeKey(candidate), "notible-vault-v1");
+    const response = await remote.call("PUT", "blobs/" + VAULT_CLAIM, toBase64(proof), "*");
+    if (response.status === 200) return candidate;
+    if (response.status !== 412) throw remote.fail(response, "upload");
+    // Another device won. Only a matching key can proceed.
+    files.push({ id: VAULT_CLAIM });
+  }
   if (!key) throw new Error(t("This vault already contains data. Use its workspace key and a fresh pairing code or link. Your previous sync is unchanged."));
   const bytes = decodeKey(key);
   for (const file of files) {
@@ -2786,7 +2801,10 @@ export async function verifyDestination(remote, key, missing = []) {
     try { await unseal(bytes, encrypted); }
     catch { throw new Error(t("This vault already contains data. Use its workspace key and a fresh pairing code or link. Your previous sync is unchanged.")); }
   }
+  return key;
 }
+
+const pendingKey = target => "pendingVaultKey:" + target.origin + "/" + target.vault;
 
 /** "Own server": find or type the address, check the certificate, pair. */
 function serverSetup(sync, container, render) {
@@ -2863,10 +2881,11 @@ function serverSetup(sync, container, render) {
         deviceName: name,
       };
       try {
-        await verifyDestination(new ServerRemote(api, next), key, missing);
+        const selected = await verifyDestination(new ServerRemote(api, next), key ?? storage.get(pendingKey(next)), missing, storage);
         if (sync.serverSetup !== state) return;
         next.moving = true;
-        await switchTarget(sync, next, key ?? encodeKey(crypto.getRandomValues(new Uint8Array(32))));
+        await switchTarget(sync, next, selected);
+        storage.delete(pendingKey(next));
         sync.serverSetup = null;
       } finally {
         if (sync.target !== next) {

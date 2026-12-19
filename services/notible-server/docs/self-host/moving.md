@@ -10,6 +10,8 @@ Complete [server setup](lan.md) and create an owner before moving a device. For 
 
 ## TLS and first connection
 
+The first device claims an empty vault with a small encrypted marker that remains after disconnecting. If two devices start together, only one new key can win. Wait for that device to finish, then use its **Add a device** link on the other computer. Keep the key even after the last device disconnects. Use a new vault to start over with another key.
+
 1. Back up the local workspace, including media and local history. If you already use Drive or a folder, finish editing, close open notes and click **Synchronise now** on each device. Run it again on the first device to collect the last changes. Resolve outstanding warnings before switching. Keep the old encrypted files as a fallback.
 2. In the server panel open **Pairing**, select the correct account and vault, then create a single-use code. On your first computer select **Use own server**. Review the counts of items, images and plugin records. Enter the sync address and code. Use **Behind Cloudflare Access** only if your operator configured it.
 3. Choose **Check server**. Compare a self-signed certificate fingerprint with the operator's trusted console. For public HTTPS, verify the hostname and trusted certificate. Stop if anything differs.
