@@ -7,8 +7,8 @@
 # Node is pinned to an exact release and image digest. The server needs
 # node:sqlite and TypeScript type stripping, both stable from 24.16. Bump
 # NODE_VERSION and NODE_DIGEST together (docs/docker.md, "Updating Node").
-ARG NODE_VERSION=24.16.0
-ARG NODE_DIGEST=sha256:45fbb3ca3b6c7e6646cd2889d0ac7bf314bb180036da792221fc2f48fe4d43fb
+ARG NODE_VERSION=24.24.0
+ARG NODE_DIGEST=sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
 
 # ---- dependencies ------------------------------------------------------------
 # Production dependencies are plain JavaScript (no native modules), so this

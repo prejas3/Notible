@@ -20,7 +20,7 @@ The image `ghcr.io/prejas3/notible-server` runs the same server as [the plain No
 
 | | |
 |---|---|
-| Base | `node:24.16.0-trixie-slim` (Debian 13), pinned by digest. The server needs Node's built-in `node:sqlite` and TypeScript type stripping, stable from Node 24.16. Node is not upgraded behind your back: a new Node comes with a new image release. |
+| Base | `node:24.24.0-trixie-slim` (Debian 13), pinned by digest. The server needs Node's built-in `node:sqlite` and TypeScript type stripping, stable from Node 24.16. Node is not upgraded behind your back: a new Node comes with a new image release. |
 | Process | `tini` as PID 1, then `node /app/src/main.ts`. SIGTERM (`docker stop`) drains connections and closes SQLite cleanly. Allow 30 s (`stop_grace_period`). |
 | User | `notible`, uid and gid **10001**. Never root. |
 | Filesystem | The app in `/app` is owned by root and read-only to the service. The server writes only to `/data`, `/backups` and `/tmp`. Run it with `read_only: true` and a tmpfs on `/tmp`. |
