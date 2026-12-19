@@ -67,6 +67,14 @@ Record the image digest, network path, expected and actual port bindings, issuer
 
 From a denied device check `nc -vz -w 3 192.168.1.10 7444` with the actual address. It must fail. Confirm `curl --fail --cacert lan.pem https://192.168.1.10:7443/v1/info` succeeds on the allowed path using the verified leaf.
 
+### Distinguish a private panel from a login requirement
+
+1. On the management LAN, verify the certificate fingerprint against the server console. Open the panel on 7444 and confirm that the login page loads. An unauthenticated request to its `/admin/api/status` should return 401.
+2. From a separate network with Wi-Fi and private tunnels disabled, check your own configured public address. On a sync-only HTTPS gateway, confirm that `/v1/info` identifies the expected server. Neither `/` nor `/admin/api/status` should serve the panel. Check the proxy routes too. A 401 alone cannot tell you which listener answered.
+3. Check TCP 7444 on the gateway and any separately reachable origin, including IPv6 where configured. Expect refusal or timeout. A login prompt, TLS handshake or HTTP 401 on that port means the listener is reachable. For LAN-only installations expect no external sync access either.
+
+Record which network each check used. An isolated proxy test cannot verify the actual router or public firewall.
+
 ## Rollback
 
 The script removes its temporary project on exit. If interrupted check `docker compose ls -a` and inspect project labels before cleaning up only its disposable resources. Keep production volumes and other projects intact. Verify the baseline listeners and device sync again.
