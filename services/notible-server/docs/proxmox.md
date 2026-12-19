@@ -141,4 +141,6 @@ Use a disposable deployment with synthetic data and separate storage. Keep the o
 | Application backup | Verify the backup, restore it offline into isolated storage and read the fixture with a freshly paired device. |
 | Whole VM backup | Restore to an unused VM ID with all network adapters disconnected. Check that the restored disks are independent before booting. From its console verify the server, backup timestamp and expected fixture. Keep the duplicate off the live network. |
 
+On a disconnected restore, Docker can leave the container exited until the guest has the configured `HOST_IP`. Assign that address with the adapter still disconnected, then start the container again.
+
 Record the two restores separately. An application restore does not exercise the hypervisor archive, guest boot or disk selection.
