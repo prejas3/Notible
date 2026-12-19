@@ -253,9 +253,24 @@ export function adminHandler(
       if (!bearer) {
         const db = a.db,
           c = db.c;
+        const codesKey = "panel.codes." + actor;
+        const codes = () =>
+          db.one("SELECT value FROM settings WHERE key=?", codesKey)?.value ?? "legacy";
+        if (post && action === "checklist") {
+          if (input.plan !== undefined) {
+            requireThat(["lan", "serve", "advanced"].includes(input.plan), 400, "Invalid plan");
+            db.run("INSERT OR REPLACE INTO settings VALUES('panel.plan',?)", input.plan);
+          } else {
+            requireThat(input.codes === codes(), 409, "Refresh and check your current recovery codes.");
+            db.run("INSERT OR REPLACE INTO settings VALUES(?,?)", codesKey, "saved");
+          }
+          return send({ ok: true });
+        }
         if (!post && action === "overview")
           return send({
             version,
+            codes: codes(),
+            plan: db.one("SELECT value FROM settings WHERE key='panel.plan'")?.value,
             release: lastCheck(a),
             ...runtime.info(),
             certificateExpiry:

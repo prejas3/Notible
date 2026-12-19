@@ -148,6 +148,12 @@ export class Accounts {
       randomBytes(16).toString("hex"),
     );
     this.db.run("DELETE FROM recovery WHERE user=?", user);
+    // Invalidate the owner's acknowledgement whenever a new set is issued.
+    this.db.run(
+      "INSERT OR REPLACE INTO settings VALUES(?,?)",
+      "panel.codes." + user,
+      randomUUID(),
+    );
     for (const code of codes)
       this.db.run("INSERT INTO recovery VALUES(?,?)", digest(code), user);
     return codes;

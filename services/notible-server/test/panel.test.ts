@@ -8,6 +8,22 @@ import { Accounts } from "../src/accounts.ts";
 import { defaults } from "../src/config.ts";
 import { checkRelease, lastCheck } from "../src/panel.ts";
 import { random } from "../src/password.ts";
+import { remaining, alerts } from "../panel/setup.ts";
+
+test("owner setup follows current state and clears completed hints", () => {
+  const fresh = { mfa: false, saved: false, paired: false, backup: false, tested: false };
+  assert.equal(remaining(fresh).length, 6);
+  const done = { mfa: true, saved: true, plan: "lan", paired: true, backup: true, tested: true };
+  assert.deepEqual(remaining(done), []);
+  assert.deepEqual(remaining({ ...done, tested: false }).map(s => s.page), ["Backups"]);
+  assert.equal(remaining({ ...done, saved: false })[0].confirm, true);
+  const update = { available: true, important: false, latest: "1.2.0" };
+  assert.match(alerts(null, update)[0].text, /Optional/);
+  const hints = alerts("2026-01-05", { ...update, important: true, security: "1.1.0" }, Date.parse("2026-01-01"));
+  assert.equal(hints[0].page, "Exposure");
+  assert.match(hints[1].text, /security fixes in Server 1.1.0/);
+  assert.deepEqual(alerts("2026-06-01", { ...update, available: false }, Date.parse("2026-01-01")), []);
+});
 
 test("owner routes enforce session, CSRF, locks and audited atomic settings", async (t) => {
   const data = temporary(),
@@ -49,6 +65,16 @@ test("owner routes enforce session, CSRF, locks and audited atomic settings", as
   const login = await api("login", { username: "owner", password });
   cookie = login.headers.get("set-cookie")!.split(";")[0];
   const a = new Accounts(app.store);
+  const overview = async () => (await api("overview")).json();
+  const initial = await overview();
+  assert.equal((await api("checklist", { plan: "public-admin" })).status, 400);
+  assert.equal((await api("checklist", { plan: "serve" })).status, 200);
+  assert.equal((await api("checklist", { codes: initial.codes })).status, 200);
+  assert.equal((await overview()).codes, "saved");
+  assert.equal((await api("recovery", {})).status, 200);
+  assert.notEqual((await overview()).codes, "saved");
+  assert.equal((await api("checklist", { codes: initial.codes })).status, 409);
+  assert.equal((await overview()).plan, "serve");
   assert.equal(
     app.store.one(
       "SELECT count(*) n FROM throttles WHERE bucket LIKE 'login:%'",
