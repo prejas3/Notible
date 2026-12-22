@@ -2445,9 +2445,54 @@ function targetControls(sync, container, render) {
 const pairingFields = ["key", "syncServer", "syncFolder", "deviceName", "refreshToken", "drivePaused", "keyChange"];
 const privateField = key => pairingFields.includes(key) || key.startsWith("pendingVaultKey:");
 function pairingFailure(key) {
-  const error = new Error(t("Could not save or verify protected pairing data. Sync is paused. Save your key privately and restart Notible."));
+  const error = new Error(key
+    ? t("Could not save or verify protected pairing data. Sync is paused. Save your key privately and restart Notible.")
+    : t("Could not save or verify protected pairing data. Sync is paused. Restart Notible."));
   Object.defineProperty(error, "recoveryKey", { value: key });
   return error;
+}
+
+export async function recoverPairing(context, reset) {
+  const api = context.data.sync.pairing;
+  if (reset) {
+    if (!await context.ui.confirm(t("Remove the saved pairing and key from this device? Your notes will stay here. You may need the key from another device to open existing data."), {
+      title: t("Set up Sync again"), confirmLabel: t("Set up Sync again"), danger: true,
+    })) return null;
+    await api.clear();
+    if (await api.read() !== "{}") throw pairingFailure();
+  }
+  return pairingStorage(context.storage, api);
+}
+
+function recoveryPanel(plugin, context, container, key) {
+  const root = element("section", {});
+  const message = element("p", { role: "alert", textContent: t("Notible can’t read the saved pairing on this Windows account. Your notes are safe. Retry to keep the pairing.") });
+  root.append(message);
+  if (key) root.append(element("p", { textContent: t("Save this key privately before resetting.") }), element("code", { textContent: key }));
+  const retry = element("button", { type: "button", textContent: t("Retry") });
+  const reset = element("button", { type: "button", textContent: t("Set up Sync again") });
+  let active = true;
+  let panel;
+  async function attempt(clear) {
+    retry.disabled = reset.disabled = true;
+    try {
+      const storage = await recoverPairing(context, clear);
+      if (!storage || !active) return;
+      plugin.startSync({ ...context, storage }, plugin._disposables[0]);
+      root.remove();
+      panel = mountPanel(plugin._sync, container);
+    } catch {
+      message.textContent = t("Notible can’t read the saved pairing on this Windows account. Your notes are safe. Retry to keep the pairing.");
+      context.ui.notice(message.textContent);
+    } finally {
+      retry.disabled = reset.disabled = false;
+    }
+  }
+  retry.onclick = () => attempt(false);
+  reset.onclick = () => attempt(true);
+  root.append(retry, reset);
+  container.append(root);
+  return { dispose() { active = false; root.remove(); panel?.dispose(); } };
 }
 
 export async function pairingStorage(legacy, api) {
@@ -3275,18 +3320,21 @@ export default {
       try {
         context = { ...context, storage: await pairingStorage(context.storage, context.data.sync.pairing) };
       } catch (error) {
-        const problem = pairingFailure(error?.recoveryKey ?? context.storage.get("key"));
-        context.ui.notice(problem.message);
+        const key = error?.recoveryKey ?? context.storage.get("key");
+        context.ui.notice(t("Notible can’t read the saved pairing on this Windows account. Your notes are safe. Retry to keep the pairing."));
         this._disposables = [context.settings.register({
           id: "sync", title: t("Account & sync"),
-          mount: ({ container }) => {
-            container.append(element("p", { role: "alert", textContent: problem.message }));
-            if (problem.recoveryKey) container.append(element("code", { textContent: problem.recoveryKey }));
-          },
+          mount: ({ container }) => this._sync
+            ? mountPanel(this._sync, container)
+            : recoveryPanel(this, context, container, key),
         })];
         return;
       }
     }
+    this.startSync(context);
+  },
+
+  startSync(context, settings) {
     const sync = new Sync(context);
     this._sync = sync;
     // SYNC-TRANSPORT (Hive #9): in an agent sandbox with a shared folder,
@@ -3309,7 +3357,7 @@ export default {
     // Renders in this plugin's own detail pane on the Plugins screen (Core
     // draws `settings.register({ mount })` there), so it shows only when the
     // user picks this row — not on the empty Plugins screen for everyone.
-    this._disposables.push(context.settings.register({
+    this._disposables.push(settings ?? context.settings.register({
       id: "sync",
       title: t("Account & sync"),
       mount: ({ container }) => mountPanel(sync, container),

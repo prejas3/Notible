@@ -101,6 +101,15 @@ fn operate(
     let scope = scope(&profile, &device, owner)?;
     std::fs::create_dir_all(&dir)?;
     let local = Connection::open(dir.join("sync-pairing.db"))?;
+    access_record(&local, &scope, op, record)
+}
+
+fn access_record(
+    local: &Connection,
+    scope: &[u8],
+    op: &str,
+    record: Option<String>,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
     local.execute_batch("PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS pairing(scope BLOB PRIMARY KEY, value BLOB NOT NULL);")?;
     use rusqlite::OptionalExtension;
     let read = || -> Result<Option<String>, Box<dyn std::error::Error>> {
@@ -112,7 +121,7 @@ fn operate(
             )
             .optional()?;
         bytes
-            .map(|b| Ok(String::from_utf8(protect(&b, &scope, false)?)?))
+            .map(|b| Ok(String::from_utf8(protect(&b, scope, false)?)?))
             .transpose()
     };
     let value = match op {
@@ -126,14 +135,20 @@ fn operate(
             .ok_or(ERROR)?,
         _ => return Err(ERROR.into()),
     };
-    let old = if op == "uninstall" { read()? } else { None };
-    let encrypted = protect(value.as_bytes(), &scope, true)?;
+    // Credential cleanup needs the decrypted handle, but a damaged record
+    // must never prevent removal. The write still propagates database errors.
+    let old = if op == "uninstall" {
+        read().ok().flatten()
+    } else {
+        None
+    };
+    let encrypted = protect(value.as_bytes(), scope, true)?;
     local.execute(
         "INSERT OR REPLACE INTO pairing VALUES (?1,?2)",
         rusqlite::params![&scope[..], encrypted],
     )?;
     if let Some(old) = old {
-        let data: serde_json::Value = serde_json::from_str(&old)?;
+        let data: serde_json::Value = serde_json::from_str(&old).unwrap_or_default();
         if let Some(id) = data.pointer("/syncServer/id").and_then(|v| v.as_str()) {
             let _ = crate::sync_http::forget_token(id);
         }
@@ -203,5 +218,28 @@ fn protected_pairing_is_local_to_owner_workspace_and_profile() {
         scope(Path::new("sandbox-b"), "one", OWNERS[0]).unwrap(),
     ] {
         assert!(protect(&encrypted, &other, false).is_err());
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn unreadable_pairing_survives_retry_and_can_be_removed() {
+    let local = Connection::open_in_memory().unwrap();
+    let scope = b"fixture";
+    for action in ["clear", "uninstall"] {
+        access_record(&local, scope, "replace", Some("{}".into())).unwrap();
+        local
+            .execute("UPDATE pairing SET value=x'010203'", [])
+            .unwrap();
+        for _ in 0..2 {
+            assert!(access_record(&local, scope, "read", None).is_err());
+        }
+        access_record(&local, scope, action, None).unwrap();
+        assert_eq!(
+            access_record(&local, scope, "read", None)
+                .unwrap()
+                .as_deref(),
+            Some("{}")
+        );
     }
 }

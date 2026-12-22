@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-export async function checkPairing(open) {
+export async function checkPairing(open, recover) {
   const values = new Map([
     ["key", "candidate"], ["syncServer", { id: "original" }],
     ["keyChange", { id: "interrupted", previous: "previous" }],
@@ -33,7 +33,17 @@ export async function checkPairing(open) {
   await assert.rejects(storage.commit({ key: "fake-key-123" }), e =>
     e.recoveryKey === "fake-key-123" && !e.message.includes("unsafe detail") && !e.message.includes("fake-key-123"));
   assert.equal(storage.get("key"), "next");
-  await (await open(legacy, api)).commit(null);
+  let confirmed = false;
+  const context = { storage: legacy, data: { sync: { pairing: api } }, ui: { confirm: async () => confirmed } };
+  const read = api.read;
+  api.read = async () => { throw Error("locked"); };
+  await assert.rejects(recover(context, false));
+  assert.equal(await recover(context, true), null);
+  api.read = read;
+  assert.equal((await recover(context, false)).get("key"), "next");
+  confirmed = true;
+  assert.equal((await recover(context, true)).get("key"), undefined);
+  assert.equal(disk, "{}");
   values.set("key", "stale");
   values.set("syncServer", { id: "original" });
   const clean = await open(legacy, api);

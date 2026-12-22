@@ -275,6 +275,42 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     sandboxCli("pick", a.name, folderPath);
     await a.page.getByRole("button", { name: "Choose sync folder" }).click({ timeout: 10000 });
     await a.page.getByRole("button", { name: "Create a new key" }).click();
+    if (process.env.SYNC_RECOVER === "1") {
+      const { DatabaseSync } = require("node:sqlite");
+      const file = path.join(ROOT, a.name, "data", "sync-pairing.db");
+      const originalKey = await a.page.locator(".nsync-key code").last().textContent();
+      const db = new DatabaseSync(file);
+      const saved = db.prepare("SELECT value FROM pairing").get().value;
+      const damage = () => db.exec("UPDATE pairing SET value=x'010203'");
+      async function recovery() {
+        await a.page.reload();
+        await a.page.getByRole("button", CREATE).first().waitFor({ timeout: 30000 });
+        await a.page.getByRole("button", { name: "Settings", exact: true }).last().click();
+        await a.page.locator(".core-settings-nav button", { hasText: /^Sync$/ }).click();
+        await a.page.getByRole("button", { name: "Retry", exact: true }).waitFor({ timeout: 10000 });
+      }
+      try {
+        damage();
+        await recovery();
+        const reset = a.page.getByRole("button", { name: "Set up Sync again", exact: true });
+        await reset.click();
+        await a.page.getByRole("button", { name: "Cancel", exact: true }).last().click();
+        check(db.prepare("SELECT length(value) AS size FROM pairing").get().size === 3, "cancel leaves damaged record alone");
+        db.prepare("UPDATE pairing SET value=?").run(saved);
+        await a.page.getByRole("button", { name: "Retry", exact: true }).click();
+        check(await a.page.locator(".nsync-key code").last().textContent({ timeout: 10000 }) === originalKey, "retry retains the original key");
+        damage();
+        await recovery();
+        await reset.click();
+        await reset.nth(1).click({ timeout: 10000 });
+        await a.page.getByRole("button", { name: "Use own server" }).waitFor({ timeout: 10000 });
+        check(!await a.page.locator(".nsync-key code").count(), "confirmed reset returns to setup");
+        damage();
+        check(await invoke(a.page, "remove_plugin_registry", { pluginId: "notible.sync", version: null }) === 1, "uninstall succeeds with a damaged pairing");
+      } finally { db.close(); }
+      process.exitCode = failures.length ? 1 : 0;
+      return;
+    }
     const record = { pluginId: "example.probe", key: "shared:server" };
     await invoke(a.page, "plugin_data_request", { ...record, op: "set", expectedVersion: 0, value: "from A" });
     const n1 = await invoke(a.page, "create_object", { type: "note", title: "Made on A in a folder", content: doc("first"), props: "{}", parentId: null });

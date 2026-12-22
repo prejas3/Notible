@@ -1,5 +1,11 @@
 {
   "strings": {
+    "Notible can’t read the saved pairing on this Windows account. Your notes are safe. Retry to keep the pairing.": "Notible nie może odczytać zapisanego parowania na tym koncie Windows. Twoje notatki są bezpieczne. Spróbuj ponownie, aby zachować parowanie.",
+    "Retry": "Spróbuj ponownie",
+    "Set up Sync again": "Skonfiguruj synchronizację ponownie",
+    "Remove the saved pairing and key from this device? Your notes will stay here. You may need the key from another device to open existing data.": "Usunąć zapisane parowanie i klucz z tego urządzenia? Notatki pozostaną tutaj. Do otwarcia istniejących danych może być potrzebny klucz z innego urządzenia.",
+    "Save this key privately before resetting.": "Przed zresetowaniem zapisz ten klucz w bezpiecznym miejscu.",
+    "Could not save or verify protected pairing data. Sync is paused. Restart Notible.": "Nie udało się zapisać lub sprawdzić chronionych danych parowania. Synchronizacja jest wstrzymana. Uruchom Notible ponownie.",
     "Could not save or verify protected pairing data. Sync is paused. Save your key privately and restart Notible.": "Nie udało się zapisać lub sprawdzić chronionych danych parowania. Synchronizacja jest wstrzymana. Zapisz klucz w bezpiecznym miejscu i uruchom Notible ponownie.",
     "This device protects its local setup. Older versions require setup again.": "To urządzenie chroni lokalne ustawienia synchronizacji. Starsze wersje wymagają ponownej konfiguracji.",
     "A local note was held back. Try synchronising again.": "Wstrzymano wysyłanie lokalnej notatki. Spróbuj ponownie zsynchronizować.",
