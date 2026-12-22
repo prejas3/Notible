@@ -306,6 +306,17 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
 
     // 4. B moves from Drive (its default) with local data; a cancelled confirm pairs nothing.
     const n2 = await invoke(b.page, "create_object", { type: "note", title: "Made on B before the server", content: doc("b local"), props: "{}", parentId: null });
+    const sharedOpen = process.env.SYNC_OPEN_NOTE === "1";
+    if (sharedOpen) {
+      const { cursor } = await invoke(b.page, "sync_export");
+      await invoke(b.page, "sync_apply", { request: {
+        cursor, objects: [{ ...n1, content: doc("local variant"), title: "Shared draft" }],
+        relations: [], tombstones: [], relation_tombstones: [],
+      } });
+      await b.page.reload();
+      await b.page.getByText("Shared draft", { exact: true }).first().click();
+      await panel(b);
+    }
     sandboxCli("dialogs", b.name, "cancel");
     const differentKey = process.env.SYNC_DIFFERENT_KEY === "1";
     if (differentKey) {
@@ -370,6 +381,17 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       }
       const resumed = Date.now();
       check((await syncNow(a)).state === "ok" && Date.now() - resumed < 5000, "repeated auto toggles do not stall manual sync");
+      process.exitCode = failures.length ? 1 : 0;
+      return;
+    }
+    if (sharedOpen) {
+      await until("first transfer deferred", async () => (await state(b.page)) === "error", 10000);
+      const message = await b.page.locator(".nsync-status .status").textContent();
+      check(/Shared draft/.test(message) && /open a different note/i.test(message), "first transfer names the open note and explains how to retry");
+      await b.page.getByText("Made on B before the server", { exact: true }).first().click();
+      await b.page.locator(".nsync").waitFor({ state: "detached" });
+      await panel(b);
+      check((await syncNow(b)).state === "ok", "opening another note unblocks the transfer");
       process.exitCode = failures.length ? 1 : 0;
       return;
     }

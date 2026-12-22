@@ -1,5 +1,6 @@
 {
   "strings": {
+    "“{title}” is open. Save your changes, open a different note (create a new one if needed), then return to Sync and choose Synchronise now.": "Notatka „{title}” jest otwarta. Zapisz zmiany, otwórz inną notatkę (w razie potrzeby utwórz nową), wróć do Synchronizacji i wybierz Synchronizuj teraz.",
     "Your old workspace key still protects existing Drive or folder snapshots. Save it before switching. This device will use the vault key instead and merge local notes with the vault.": "Stary klucz przestrzeni nadal chroni migawki na Dysku lub w folderze. Zapisz go przed zmianą. Urządzenie użyje klucza sejfu i scali lokalne notatki z sejfem.",
     "Use the vault key and merge": "Użyj klucza sejfu i scal",
     "Show old workspace key": "Pokaż stary klucz przestrzeni",

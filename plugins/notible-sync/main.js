@@ -2688,7 +2688,7 @@ function serverStatus(sync, container, render) {
     );
     if (target.moving !== undefined) rows.append(element("p", {
       className: "nsync-hint nsync-transfer",
-      textContent: target.moving ? (sync.status.state === "busy" ? sync.status.text : t("First transfer pending. Check sync status and use Synchronise now to retry before adding devices.")) : t("Workspace transferred. Save your workspace key and use Add a device for your other devices. Disconnect keeps local data and stops server sync."),
+      textContent: target.moving ? (["busy", "error"].includes(sync.status.state) ? sync.status.text : t("First transfer pending. Check sync status and use Synchronise now to retry before adding devices.")) : t("Workspace transferred. Save your workspace key and use Add a device for your other devices. Disconnect keeps local data and stops server sync."),
     }));
     rows.dataset.connection = remote.problem?.code ?? (remote.reachable ? "ok" : "unknown");
     if (remote.problem) {
@@ -3438,6 +3438,11 @@ export class Sync {
           if (validated.rejected.length) incomplete = true;
           if (validated.rejected.length) notes.push(`${file.name}: skipped ${validated.rejected.length} object${validated.rejected.length === 1 ? "" : "s"}`);
           const { apply, deferred } = planApply(validated, this.openObjectId);
+          if (this.target?.moving && deferred.length && !skipped) {
+            const held = deferred[0];
+            const title = local.objects.find(item => item.id === held.id)?.title || held.title || held.id;
+            notes.unshift(t("“{title}” is open. Save your changes, open a different note (create a new one if needed), then return to Sync and choose Synchronise now.", { title }));
+          }
           skipped += deferred.length;
           const result = await pullPeer(lin, io, {
             validated,
