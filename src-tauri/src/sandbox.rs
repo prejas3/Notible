@@ -271,6 +271,11 @@ pub(crate) struct SharedDir {
 impl SharedDir {
     // A grant can only address one dedicated child of the picked directory.
     pub(crate) fn granted(root: &Path, simple: bool, create: bool) -> Result<Self, String> {
+        if create && root.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
+            name.eq_ignore_ascii_case("Notible Sync") || name.eq_ignore_ascii_case("Notible Sync Simple")
+        }) {
+            return Err("Choose the parent folder of Notible Sync or Notible Sync Simple.".into());
+        }
         let outer = nofollow::pin_dir(root)?;
         let path = root.join(if simple { "Notible Sync Simple" } else { "Notible Sync" });
         if root.canonicalize().map_err(|e| e.to_string())? != root {
@@ -589,6 +594,8 @@ mod shared_folder_tests {
         let root = temp.0.canonicalize().unwrap();
         let secure = SharedDir::granted(&root, false, true).unwrap();
         let simple = SharedDir::granted(&root, true, true).unwrap();
+        assert!(SharedDir::granted(&secure.path, false, true).is_err());
+        assert!(SharedDir::granted(&simple.path, true, true).is_err());
         for bad in ["../device-a.json", "workspace-key.txt", "notes.sqlite", "device-a.sync-conflict-1.json"] {
             assert!(secure.write(bad, b"x", false).is_err());
         }

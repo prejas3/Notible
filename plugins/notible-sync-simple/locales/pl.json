@@ -1,5 +1,8 @@
 {
   "strings": {
+    "No other device has synced here yet. Start here as the first device?": "Żadne inne urządzenie nie synchronizowało tu jeszcze danych. Zacząć jako pierwsze urządzenie?",
+    "Another device may have moved. Check its sync location. Sync here continues.": "Inne urządzenie mogło zmienić lokalizację. Sprawdź jego ustawienia. Synchronizacja trwa.",
+    "Other devices could not be notified. Change the sync location on each device.": "Nie udało się powiadomić pozostałych urządzeń. Zmień lokalizację synchronizacji na każdym urządzeniu.",
     "Could not reach Google Drive. You’re still signed in. Automatic sync will retry when enabled.": "Nie udało się połączyć z Dyskiem Google. Logowanie pozostaje aktywne. Jeśli automatyczna synchronizacja jest włączona, ponowi próbę.",
     "Sync pauses when you copy a profile, change workspaces or restore a backup, even the latest one. Your notes are safe here. Connect as a new device to avoid overwriting newer edits.": "Synchronizacja jest wstrzymywana po skopiowaniu profilu, zmianie przestrzeni lub przywróceniu kopii zapasowej, nawet tej najnowszej. Twoje notatki są tutaj bezpieczne. Połącz się jako nowe urządzenie, aby nie nadpisać nowszych zmian.",
     "Connect as a new device": "Połącz jako nowe urządzenie",

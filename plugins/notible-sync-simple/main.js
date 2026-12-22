@@ -2371,7 +2371,10 @@ export class SharedFolder {
   async folderId() { return ""; }
   async mediaFolderId() { return "media."; }
   async list(prefix = "") {
+    if (!prefix) this.listedMedia = null;
     const files = await this.folder.list();
+    if (!prefix) this.listedMedia = files.filter(f => f.modified !== "conflicted-copy" && f.name.startsWith("media."))
+      .map(f => ({ id: f.name, name: f.name.slice(6), modifiedTime: f.modified }));
     this.conflicted = files.some((file) => file.modified === "conflicted-copy");
     return files.filter((file) => file.modified !== "conflicted-copy")
       .filter((file) => file.name.startsWith(prefix) && (prefix || !file.name.startsWith("media.")))
@@ -2389,6 +2392,98 @@ export class SharedFolder {
   async delete(id) { await this.folder.remove(id); }
 }
 
+
+// <sync-place>
+// Reserved attachment extension. Older clients only download referenced
+// images. Never replace a snapshot or depend on a mutable media blob.
+export function folderProblem(error, path, readable = false) {
+  const message = String(error?.message ?? error);
+  const limit = /max 64 MB/.test(message) ? "file" : /20000 files/.test(message) ? "files"
+    : /shared folder is full \(1 GB\)/.test(message) ? "size" : null;
+  if (limit) return { code: "folder-limit", limit };
+  if (/os error (5|19|65|86|1219|1326|1331)\b|access (is )?denied/i.test(message))
+    return { code: "folder-denied", access: readable ? "read" : "none", path };
+  return null;
+}
+
+export function emptyPlace(files, id, role, location) {
+  if (role !== "other" || files.some(f => /^device-.+\.json$/.test(f.name) && f.name !== "device-" + id + ".json")) return null;
+  return { code: "empty", ...location };
+}
+
+export async function publishMove(remote, key, device, place, time = Date.now()) {
+  const folder = await remote.mediaFolderId();
+  const bytes = await seal(key, { device, place, time });
+  await remote.upload(crypto.randomUUID() + ".move.bin", bytes, undefined, folder);
+}
+
+export async function readMoves(remote, key, files, cache = new Map()) {
+  const latest = new Map();
+  files ??= await remote.list(await remote.mediaFolderId());
+  for (const file of files) {
+    if (!/^[\da-f-]{36}\.move\.bin$/.test(file.name)) continue;
+    const cached = cache.get(file.id);
+    let value = file.modifiedTime && cached?.version === file.modifiedTime ? cached.value : null;
+    if (!value) {
+      const bytes = await remote.download(file.id);
+      if (bytes.length > 4096) continue;
+      try { value = await unseal(key, bytes); } catch { continue; }
+      if (!value || !["folder", "drive", "server", null].includes(value.place)
+          || !Number.isSafeInteger(value.time) || value.time <= 0
+          || typeof value.device !== "string" || !/^[\w-]{1,128}$/.test(value.device)) continue;
+      cache.set(file.id, { version: file.modifiedTime, value });
+    }
+    const previous = latest.get(value.device);
+    if (!previous || previous.time < value.time || (previous.time === value.time && !value.place))
+      latest.set(value.device, value);
+  }
+  return latest;
+}
+
+async function checkMoves(sync, key, id) {
+  const { remote, context: { storage } } = sync;
+  if (!remote.mediaFolderId) return;
+  if (sync.moveRemote !== remote || sync.moveKey !== storage.get("key")) {
+    sync.moveRemote = remote;
+    sync.moveKey = storage.get("key");
+    sync.moveCache = new Map();
+  }
+  const media = remote.listedMedia ?? await remote.list(await remote.mediaFolderId());
+  sync.mediaListing = media;
+  const latest = await readMoves(remote, key, media, sync.moveCache);
+  sync.moves = new Map();
+  sync.placeProblem = null;
+  for (const [device, move] of latest) {
+    if (!move.place || device === id) continue;
+    sync.moves.set(device, move);
+    if (storage.get("keptMove:" + device) === move.time) continue;
+    if (!sync.placeProblem || move.time > sync.placeProblem.time)
+      sync.placeProblem = { code: "moved", ...move };
+  }
+  sync.returnMove = latest.get(id)?.place ? latest.get(id) : null;
+
+}
+
+export function prepareNotice(sync, next, disconnect = false) {
+  const previous = sync.target;
+  const key = sync.context.storage.get("key");
+  if (disconnect || !key || !sync.remote.signedIn()) return;
+  if (!previous && !next) return;
+  if (previous?.path && previous.path === next?.path) return;
+  if (previous?.kind === "server" && previous.origin === next?.origin && previous.vault === next?.vault) return;
+  const old = transport(sync.context, previous);
+  const place = !next ? "drive" : next.kind === "server" ? "server" : "folder";
+  return async () => {
+    try {
+      const local = await sync.context.data.sync.export();
+      await publishMove(old, decodeKey(key), local.deviceId, place);
+    } catch {
+      sync.moveFailed = true;
+      sync.context.ui.notice(t("Other devices could not be notified. Change the sync location on each device."), { timeoutMs: 15000 });
+    }
+  };
+}
+// </sync-place>
 
 function transport(context, target) {
   if (!target) return new Google(context.storage, context.oauth);
@@ -2415,6 +2510,9 @@ function targetControls(sync, container, render) {
       const next = pick ? await api.pick(true) : null;
       if (pick && !next) return;
       const previous = sync.target;
+      if (next && storage.get("lastSync") && await sync.checkEmpty(transport(sync.context, next), "other", { path: next.path })
+          && !await sync.context.ui.confirm(t("No other device has synced here yet. Start here as the first device?"))) return;
+      const notify = prepareNotice(sync, next);
       await savePairing(storage, { key: undefined, syncFolder: next ?? undefined });
       await sync.forgetLineage();
       for (const id of Object.keys(storage.get("peers") ?? {})) {
@@ -2426,8 +2524,12 @@ function targetControls(sync, container, render) {
       sync.seenTypes = sync.pushedDigest = undefined;
 
       sync.target = next;
-      sync.watchFolder?.();
+      sync.placeProblem = null;
+      sync.moves = new Map();
+      sync.moveFailed = false;
+      await notify?.();
       sync.remote = transport(sync.context, next);
+      sync.watchFolder?.();
       sync.setStatus("idle", t("Never synchronised."));
       render();
       if (previous && api) await api.forget(previous.id);
@@ -2778,7 +2880,7 @@ export class Sync {
       return { pulled: 0, pushed: 0 };
     }
     const folder = await this.remote.mediaFolderId();
-    const remote = new Map((await this.remote.list(folder)).map((file) => [file.name, file.id]));
+    const remote = new Map((this.mediaListing ?? await this.remote.list(folder)).map((file) => [file.name, file.id]));
 
     let pulled = 0;
     for (const name of missing) {
@@ -2815,6 +2917,18 @@ export class Sync {
     return { pulled, pushed };
   }
 
+  async checkEmpty(remote, role, location) {
+    if (role !== "other" || !remote.signedIn()) return null;
+    const { deviceId } = await this.context.data.sync.export();
+    return emptyPlace(await remote.list(), deviceId, role, location);
+  }
+
+  keepOldPlace() {
+    const move = this.placeProblem;
+    if (move?.code === "moved") this.context.storage.set("keptMove:" + move.device, move.time);
+    this.placeProblem = null;
+  }
+
   async run() {
     if (this.context.storage.pairingFailed) {
       this.setStatus("error", pairingFailure().message);
@@ -2836,6 +2950,7 @@ export class Sync {
       const files = (await this.remote.list()).filter((file) => /^device-.+\.json$/.test(file.name));
       const mine = `device-${local.deviceId}.json`;
 
+      await checkMoves(this, key, local.deviceId);
       let pulled = 0;
       let skipped = 0;
       let conflicts = 0;
@@ -2962,6 +3077,7 @@ export class Sync {
       }
       if (held?.size) throw new Error([t("A local note was held back. Try synchronising again."), ...notes].join(" "));
 
+      if (this.returnMove) await publishMove(this.remote, key, local.deviceId, null, Math.max(Date.now(), this.returnMove.time + 1));
       this.context.storage.set("lastSync", Date.now());
       // One short line; every per-note sentence goes to `notes`, which the
       // panel folds away. Joined into this line they grew to a wall of text.
@@ -2975,13 +3091,16 @@ export class Sync {
         skipped ? t("{count} held back until you close the open note", { count: skipped }) : null,
       ].filter(Boolean).join(" · ");
       if (this.remote.conflicted) notes.push(t("Ignored conflicted copies in the sync folder."));
-      this.setStatus(pendingImages ? "error" : "ok", pendingImages ? notes.join(" ") : detail || t("Nothing new on either side"), pendingImages ? [] : notes);
+      if (this.placeProblem?.code === "moved") this.setStatus("error", t("Another device may have moved. Check its sync location. Sync here continues."), notes);
+      else this.setStatus(pendingImages ? "error" : "ok", pendingImages ? notes.join(" ") : detail || t("Nothing new on either side"), pendingImages ? [] : notes);
       return { pulled, skipped, notes, events, media, pushed, conflicts };
     } catch (error) {
       if (error?.retryDrive === this.remote) this.retryDrive?.(this.remote);
+      if (this.target?.path) this.placeProblem = folderProblem(error, this.target.path, !!this.remote.listedMedia) ?? this.placeProblem;
       this.setStatus("error", error.message || String(error));
       throw error;
     } finally {
+      this.mediaListing = null;
       this.applying = false;
       this.release();
       try { this.notifyMerges(events); } catch (error) { console.warn("[sync] merge notice failed", error); }

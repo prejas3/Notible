@@ -1,5 +1,9 @@
 {
   "strings": {
+    "No other device has synced here yet. Start here as the first device?": "Żadne inne urządzenie nie synchronizowało tu jeszcze danych. Zacząć jako pierwsze urządzenie?",
+    "Keep using this location": "Nadal używaj tej lokalizacji",
+    "Another device moved. Sync here is paused. Choose the new location or keep using this one.": "Inne urządzenie zmieniło lokalizację. Synchronizacja tutaj jest wstrzymana. Wybierz nową lokalizację lub nadal używaj tej.",
+    "Other devices could not be notified. Change the sync location on each device.": "Nie udało się powiadomić pozostałych urządzeń. Zmień lokalizację synchronizacji na każdym urządzeniu.",
     "Waiting for {plugin} to open {title}.": "Do otwarcia pozycji „{title}” potrzebna jest wtyczka {plugin}.",
     "Could not reach Google Drive. You’re still signed in. Automatic sync will retry when enabled.": "Nie udało się połączyć z Dyskiem Google. Logowanie pozostaje aktywne. Jeśli automatyczna synchronizacja jest włączona, ponowi próbę.",
     "Disconnected here. The server didn’t confirm removal. If this device is still listed, remove it in the server’s admin panel.": "Rozłączono na tym urządzeniu. Serwer nie potwierdził usunięcia. Jeśli urządzenie nadal jest na liście, usuń je w panelu administracyjnym serwera.",

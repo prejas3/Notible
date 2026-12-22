@@ -431,6 +431,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       process.exitCode = failures.length ? 1 : 0;
     }
     if (process.env.SYNC_COPY === "folder") return await checkCopy("folder");
+    if (process.env.SYNC_MOVE === "1") await checkCopy("folder");
     const folderTime = statSync(path.join(exchange, folderSnapshot)).mtimeMs;
 
     // 2. Folder -> own server. The fingerprint shown is the server's; Core asks once.
@@ -505,6 +506,14 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     const stored = await a.page.evaluate(() => JSON.stringify({ ...localStorage }));
     check(!stored.includes("nts_d_"), "no device token in the webview's storage");
     await shoot(a.page, "2-connected");
+    if (process.env.SYNC_MOVE === "1") {
+      const paused = await syncNow(b);
+      check(paused.state === "error" && /moved/.test(paused.text), "B pauses when A moves to the server", paused.text);
+      await b.page.getByRole("button", { name: "Keep using this location" }).click();
+      check((await syncNow(b)).state === "ok", "B can explicitly stay on the original folder");
+      process.exitCode = failures.length ? 1 : 0;
+      return;
+    }
     if (process.env.SYNC_COPY === "server") return await checkCopy("server");
 
     if (restore) {

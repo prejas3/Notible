@@ -436,3 +436,6 @@ await checkSharedFolder(SharedFolder);
 }
 
 console.log("Notible Sync Simple self-check passed.");
+
+import { checkPlaces } from "../shared/sync-place.check.mjs";
+await checkPlaces(await import("./main.js"), true);
