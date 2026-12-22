@@ -63,7 +63,7 @@ from the link, and the key is never sent to the server.
   server needs.
 - **Disconnect** deletes this device's snapshot on the server and removes
   the device while the server answers, then forgets the credential and
-  returns to Google Drive. Notes stay on the device. Moving between Drive, a
+  clears the local key on Core with protected pairing. Notes stay on the device. Moving between Drive, a
   folder and a server uploads this device's workspace to the new
   destination and leaves the old one as it was.
 
@@ -165,10 +165,17 @@ at `drive.file`.
 **Signing in needs no code to copy.** Core opens the browser and catches the
 response on `127.0.0.1`, the flow meant for desktop apps.
 
-**The refresh token is kept in `context.storage`**, that is, the webview's
-`localStorage`. Any other installed plugin can read it. That is why
-"Sign out" also revokes the token at Google: sign out when you stop using the
-plugin.
+**Local pairing data**. On Windows with protected pairing, Notible saves the
+key, device name, destination and Google refresh token in a local encrypted
+record. The plugin verifies the new copy before removing the old one.
+Older Core versions use WebView storage, which other plugins can read and
+which can lose recent changes in a crash. Sign out to revoke Google access.
+
+**Before downgrading**, save your workspace key privately. Sync 0.5.1 and
+0.5.2 cannot read the protected copy. Expect to pair again. On returning to
+the new version, the protected state wins over any changes made by an older
+plugin, including after Disconnect. Save the key before disconnecting if
+you will need to reopen an encrypted folder.
 
 **The `Notible Sync` folder is visible on your Drive** and you can delete it.
 That deletes nothing in your notes: a missing peer file is never read as a

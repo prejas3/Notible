@@ -1,5 +1,7 @@
 {
   "strings": {
+    "Could not save or verify protected pairing data. Sync is paused. Save your key privately and restart Notible.": "Nie udało się zapisać lub sprawdzić chronionych danych parowania. Synchronizacja jest wstrzymana. Zapisz klucz w bezpiecznym miejscu i uruchom Notible ponownie.",
+    "This device protects its local setup. Older versions require setup again.": "To urządzenie chroni lokalne ustawienia synchronizacji. Starsze wersje wymagają ponownej konfiguracji.",
     "A local note was held back. Try synchronising again.": "Wstrzymano wysyłanie lokalnej notatki. Spróbuj ponownie zsynchronizować.",
     "Could not verify the conflict copy. The original note is still on this device.": "Nie udało się potwierdzić zapisu kopii konfliktowej. Oryginał notatki nadal jest na tym urządzeniu.",
     "Skipped plugin data records: {count}": "Pominięte rekordy danych wtyczek: {count}",

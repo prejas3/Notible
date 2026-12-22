@@ -2200,7 +2200,7 @@ class Google {
       // used the device flow. That token was issued to a DIFFERENT OAuth
       // client, so the new one cannot refresh it. Same for a grant the user
       // revoked in their Google account.
-      this.storage.delete("refreshToken");
+      await savePairing(this.storage, { refreshToken: undefined });
       this.accessToken = null;
       throw new Error(t("Google would not renew this device's access, so it has been signed out. Sign in again. ({reason})", { reason: error.message || error }));
     }
@@ -2214,20 +2214,18 @@ class Google {
     // socket open for three minutes and gives up after that.
     const granted = await this.oauth.google.signIn(PROVIDER);
     if (!granted.refreshToken) throw new Error("Google did not return a refresh token.");
-    this.storage.set("refreshToken", granted.refreshToken);
+    await savePairing(this.storage, { refreshToken: granted.refreshToken, drivePaused: undefined });
     this.accessToken = granted.accessToken;
     this.expiresAt = Date.now() + (granted.expiresIn || 3600) * 1000;
   }
 
-  /**
-   * Revoking on the way out matters more than usual here: plugin storage is
-   * the webview's localStorage, so a token left behind is readable by every
-   * other plugin installed later.
-   */
+  // Remove local access even when revocation is offline.
   async signOut() {
     const refresh = this.refreshToken;
-    this.storage.delete("refreshToken");
+    if (this.storage.commit) await this.storage.commit(null);
+    else this.storage.delete("refreshToken");
     this.storage.delete("folderId");
+    this.storage.delete("mediaFolderId");
     this.accessToken = null;
     if (!refresh) return;
     try {
@@ -2402,16 +2400,16 @@ function targetControls(sync, container, render) {
       const next = pick ? await api.pick(true) : null;
       if (pick && !next) return;
       const previous = sync.target;
+      await savePairing(storage, { key: undefined, syncFolder: next ?? undefined });
       await sync.forgetLineage();
       for (const id of Object.keys(storage.get("peers") ?? {})) {
         storage.delete("bases:" + id);
         storage.delete("tableBases:" + id);
       }
-      for (const key of ["peers", "lastSync", "lastPush", "key"]) storage.delete(key);
+      for (const key of ["peers", "lastSync", "lastPush"]) storage.delete(key);
       sync.pendingNotices?.clear();
       sync.seenTypes = sync.pushedDigest = undefined;
-      if (next) storage.set("syncFolder", next);
-      else storage.delete("syncFolder");
+
       sync.target = next;
       sync.watchFolder?.();
       sync.remote = transport(sync.context, next);
@@ -2442,6 +2440,81 @@ function targetControls(sync, container, render) {
 }
 
 // ------------------------------------------------------------------ the sync
+
+// Only pairing data crosses this boundary. Other settings keep their usual store.
+const pairingFields = ["key", "syncServer", "syncFolder", "deviceName", "refreshToken", "drivePaused", "keyChange"];
+const privateField = key => pairingFields.includes(key) || key.startsWith("pendingVaultKey:");
+function pairingFailure(key) {
+  const error = new Error(t("Could not save or verify protected pairing data. Sync is paused. Save your key privately and restart Notible."));
+  Object.defineProperty(error, "recoveryKey", { value: key });
+  return error;
+}
+
+export async function pairingStorage(legacy, api) {
+  const fields = () => [...new Set([...pairingFields, ...legacy.keys().filter(privateField)])];
+  let current;
+  async function write(next) {
+    const encoded = JSON.stringify(next);
+    if (next === null) await api.clear();
+    else await api.replace(encoded);
+    if (await api.read() !== (next === null ? "{}" : encoded)) throw pairingFailure();
+    current = JSON.parse(next === null ? "{}" : encoded);
+  }
+  const saved = await api.read();
+  if (saved === null) {
+    const initial = {};
+    for (const key of fields()) {
+      const value = legacy.get(key);
+      if (value != null) initial[key] = value;
+    }
+    const change = initial.keyChange;
+    if (change && change.id !== initial.syncServer?.id) initial.key = change.previous;
+    delete initial.keyChange;
+    await write(initial);
+  } else current = JSON.parse(saved);
+  if (!current || typeof current !== "object" || Array.isArray(current)) throw pairingFailure();
+  // A killed WebView may replay a deletion. A verified record (even an
+  // empty one) always wins. Retry cleanup on every launch.
+  for (const key of fields()) {
+    legacy.delete(key);
+    if (legacy.get(key) != null) throw pairingFailure(current.key);
+  }
+  let queue = Promise.resolve();
+  let failed = false;
+  return {
+    get: key => privateField(key) ? current[key] : legacy.get(key),
+    set: (key, value) => {
+      if (privateField(key)) throw pairingFailure();
+      legacy.set(key, value);
+    },
+    delete: key => {
+      if (privateField(key)) throw pairingFailure();
+      legacy.delete(key);
+    },
+    keys: () => [...legacy.keys().filter(key => !privateField(key)), ...Object.keys(current)],
+    get pairingFailed() { return failed; },
+    commit(changes, recoveryKey) {
+      // Serialize read-modify-write, including device-name edits. A failed
+      // readback leaves the disk state uncertain until the next launch.
+      queue = queue.then(async () => {
+        if (failed) throw pairingFailure();
+        await write(changes === null ? null : { ...current, ...changes });
+      }).catch(() => {
+        failed = true;
+        throw pairingFailure(recoveryKey ?? changes?.key);
+      });
+      return queue;
+    },
+  };
+}
+
+async function savePairing(storage, changes, recoveryKey) {
+  if (storage.commit) return storage.commit(changes, recoveryKey);
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === undefined) storage.delete(key);
+    else storage.set(key, value);
+  }
+}
 
 export class Sync {
   constructor(context) {
@@ -2540,7 +2613,7 @@ export class Sync {
     if (!winner) throw new Error(this.target ? t("Sync folder unavailable.") : t("The key file could not be created on your Drive."));
     const text = dec.decode(await this.remote.download(winner.id));
     const bytes = decodeKey(text);
-    this.context.storage.set("key", encodeKey(bytes));
+    await savePairing(this.context.storage, { key: encodeKey(bytes) });
     return bytes;
   }
 
@@ -2605,6 +2678,10 @@ export class Sync {
   }
 
   async run() {
+    if (this.context.storage.pairingFailed) {
+      this.setStatus("error", pairingFailure().message);
+      return null;
+    }
     if (this.applying || this.switching) return null;
     this.applying = true;
     // SYNC-MERGE-A (Hive #5): forgetLineage waits on this; it settles in the finally below and never rejects.
@@ -3003,8 +3080,9 @@ function mountPanel(sync, container) {
     return `${sync.deviceName() || t("This device")}${others ? pluralText(t, OTHER_DEVICES, others, sync.context.i18n?.locale, { count: others }) : ""}`;
   };
   const badges = {};
-  nameInput.onchange = () => {
-    sync.context.storage.set("deviceName", nameInput.value.trim());
+  nameInput.onchange = async () => {
+    try { await savePairing(sync.context.storage, { deviceName: nameInput.value.trim() }); }
+    catch (error) { sync.setStatus("error", error.message); }
     if (badges.devices) badges.devices.textContent = devicesBadgeText();
   };
 
@@ -3070,7 +3148,13 @@ function mountPanel(sync, container) {
     if (signedIn) {
       const [accountRow, , account] = row("account", t("Google account"), t("Connected"));
       const out = element("button", { className: "nsync-button--danger", type: "button", textContent: t("Sign out and revoke access") });
-      out.onclick = async () => { await sync.remote.signOut(); await sync.forgetLineage(); render(); paint(sync.status); };
+      out.onclick = async () => {
+        try { await sync.remote.signOut(); }
+        catch (error) { sync.setStatus("error", error.message); return; }
+        await sync.forgetLineage();
+        render();
+        paint(sync.status);
+      };
       account.append(
         element("p", {
           textContent: t("Snapshots are kept in the “{folder}” folder on your Drive.", { folder: FOLDER_NAME }),
@@ -3162,6 +3246,7 @@ function mountPanel(sync, container) {
 
   const stopWatching = sync.onStatus(paint);
   render();
+  if (sync.context.storage.commit) root.append(element("p", { className: "nsync-hint", textContent: t("This device protects its local setup. Older versions require setup again.") }));
   container.append(root);
   return { dispose: () => { stopWatching(); root.remove(); } };
 }
@@ -3183,9 +3268,25 @@ export default {
     permissions: ["data.sync", "data.read", "workspace.ui", "network"],
   },
 
-  onload(context) {
+  async onload(context) {
 
     if (context.i18n?.t) t = (key, values) => context.i18n.t(key, values);
+    if (context.data.sync?.pairing) {
+      try {
+        context = { ...context, storage: await pairingStorage(context.storage, context.data.sync.pairing) };
+      } catch (error) {
+        const problem = pairingFailure(error?.recoveryKey ?? context.storage.get("key"));
+        context.ui.notice(problem.message);
+        this._disposables = [context.settings.register({
+          id: "sync", title: t("Account & sync"),
+          mount: ({ container }) => {
+            container.append(element("p", { role: "alert", textContent: problem.message }));
+            if (problem.recoveryKey) container.append(element("code", { textContent: problem.recoveryKey }));
+          },
+        })];
+        return;
+      }
+    }
     const sync = new Sync(context);
     this._sync = sync;
     // SYNC-TRANSPORT (Hive #9): in an agent sandbox with a shared folder,

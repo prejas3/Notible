@@ -9,6 +9,9 @@
 // with backoff and a server restart, a revoked device pairing again (its old
 // snapshot never overrides the new one), a changed certificate, Disconnect,
 // mDNS discovery over loopback, and that no token reaches the webview.
+// SYNC_CRASH=1 forces a process-tree stop after pairing and Disconnect.
+// SYNC_MIGRATE=1 starts with the 0.5.2 plugin, upgrades it, and exercises
+// forced stops and downgrade. Only the disposable profiles created here run.
 // SYNC_THEME=night|paper (default paper) and SYNC_SHOTS=<dir> for screenshots
 // at SYNC_SIZE (default 1024x700). Needs a fresh `npm run sandbox:build` and
 // the server's dependencies (services/notible-server `npm ci`).
@@ -105,11 +108,12 @@ const cli = (...args) => JSON.parse(execFileSync(process.execPath, ["src/cli.ts"
 
 // ------------------------------------------------------------------ sandboxes
 
-async function open(name) {
-  if (existsSync(path.join(ROOT, name))) throw new Error(`sandbox ${name} already exists; not this run's, left alone`);
+async function open(name, reuse = false) {
+  if (reuse && !owned.get(name)) throw new Error("Cannot restart an unowned sandbox");
+  if (!reuse && existsSync(path.join(ROOT, name))) throw new Error(`sandbox ${name} already exists; not this run's, left alone`);
   console.log("Sandbox", name);
   owned.set(name, null);
-  const info = JSON.parse(sandboxCli("start", name, "--size", SIZE));
+  const info = JSON.parse(sandboxCli("start", name, "--size", SIZE, ...(reuse ? ["--reuse"] : [])));
   owned.set(name, info.pid);
   const browser = await chromium.connectOverCDP(info.cdp);
   const page = browser.contexts()[0].pages()[0];
@@ -246,7 +250,15 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     ownFolder = true;
     a = await open(`codex-srv-a-${RUN}`);
     b = await open(`codex-srv-b-${RUN}`);
-    await install(a);
+    const migrate = process.env.SYNC_MIGRATE === "1";
+    if (migrate) {
+      const legacy = path.join(temp, "legacy-sync");
+      mkdirSync(path.join(legacy, "locales"), { recursive: true });
+      for (const file of ["main.js", "plugin.json", "locales/pl.json"]) {
+        writeFileSync(path.join(legacy, file), execFileSync("git", ["show", "dbd4833:plugins/notible-sync/" + file], { cwd: repo }));
+      }
+      await install(a, legacy);
+    } else await install(a);
     if (process.env.SYNC_RELEASED_B === "1") {
       const released = path.join(temp, "notible-sync");
       mkdirSync(path.join(released, "locales"), { recursive: true });
@@ -306,11 +318,50 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
         console.log(`SKIP mDNS discovery: ${error.message}`);
       }
     }
+    const crash = migrate || process.env.SYNC_CRASH === "1";
+    const key = () => a.page.locator(".nsync-key code").last().textContent();
+    const before = crash ? await key() : null;
     const firstCode = cli("device", "pair", vault).code;
     const shown = await checkServer(a, origin, firstCode);
     check(shown === original, "the panel shows the server's certificate fingerprint before pairing", `${shown} vs ${original}`);
     await shoot(a.page, "1-check-server");
     await pairNow(a);
+    if (crash) {
+      async function restart() {
+        sandboxCli("stop", a.name, "--keep", "--pid", String(owned.get(a.name)));
+        a = await open(a.name, true);
+        await panel(a);
+      }
+      if (migrate) {
+        check(await a.page.evaluate(k => JSON.stringify({ ...localStorage }).includes(k), before), "legacy key present before upgrade");
+        await install(a);
+        await panel(a);
+        check(await key() === before, "upgrade retains legacy key");
+      }
+      await restart();
+      check(!!before && await key() === before, "same workspace key after a forced process-tree stop");
+      check(await a.page.locator(".nsync-server-rows").count() === 1, "server retained");
+      check(await until("device", async () => await serverRow(a.page, "This device on the server") === "Desk"), "device retained");
+      check(!await a.page.evaluate(k => JSON.stringify({ ...localStorage }).includes(k), before), "key absent from WebView storage");
+      await panel(b);
+      check(!await b.page.locator(".nsync-server-rows, .nsync-key code").count(), "second profile has no pairing");
+      check(await invoke(a.page, "sync_pairing_claim").then(() => false, () => true), "cannot reclaim capabilities");
+      check(await invoke(a.page, "sync_pairing", { capability: "notible.sync", op: "read" }).then(() => false, () => true), "plugin ID cannot select a protected record");
+      if (migrate) {
+        await install(a, path.join(temp, "legacy-sync"));
+        await panel(a);
+        check(!await a.page.locator(".nsync-server-rows, .nsync-key code").count(), "0.5.2 cannot see the protected pairing");
+        await install(a);
+        await panel(a);
+        check(await key() === before, "returning from 0.5.2 restores protected pairing");
+      }
+      await a.page.getByRole("button", { name: "Disconnect" }).click();
+      await a.page.locator(".nsync-server-rows").waitFor({ state: "detached" });
+      await restart();
+      check(!await a.page.locator(".nsync-server-rows, .nsync-key code").count(), "disconnect survives a forced stop");
+      process.exitCode = failures.length ? 1 : 0;
+      return;
+    }
     check(sandboxCli("dialogs", a.name).includes("approve\tNotible Sync"), "Core asked once before pairing");
     check(await a.page.locator(".nsync-server-rows").count() === 1, "A is paired with the server");
     await until("A's first run on the server finishes", async () => (await state(a.page)) === "ok" || (await syncNow(a)).state === "ok", 60000);
@@ -567,12 +618,17 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
 
     // 10. Disconnect: the device leaves the server; back to a folder without loss.
     await panel(a);
+    const recovery = await a.page.locator(".nsync-key code").last().textContent();
     await a.page.getByRole("button", { name: "Disconnect" }).click();
     await a.page.getByRole("button", { name: "Use own server" }).waitFor({ timeout: 15000 });
     const aDevice = cli("device", "list").find((d) => d.name === "Desk");
     check(aDevice?.revoked != null, "Disconnect removed A from the server");
     sandboxCli("pick", a.name, folderPath);
     await a.page.getByRole("button", { name: "Choose sync folder" }).click({ timeout: 10000 });
+    await a.page.getByRole("button", { name: "Use Google Drive" }).waitFor();
+    await a.page.locator("#nsync-pairing-key").fill(recovery);
+    await a.page.getByRole("button", { name: "Use this key" }).click();
+    await a.page.locator(".nsync-key code").last().waitFor({ state: "attached" });
     check((await syncNow(a)).state === "ok", "A synchronises through the folder again");
     check(statSync(path.join(exchange, folderSnapshot)).mtimeMs > folderTime, "the folder has A's current snapshot");
     for (const id of [n1.id, n2.id]) check(Boolean(await title(a.page, id)), `A still has ${id.slice(0, 8)} after moving back`);

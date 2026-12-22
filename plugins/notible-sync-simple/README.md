@@ -139,10 +139,12 @@ at `drive.file`.
 **Signing in needs no code to copy.** Core opens the browser and catches the
 response on `127.0.0.1`, the flow meant for desktop apps.
 
-**The refresh token is kept in `context.storage`**, that is, the webview's
-`localStorage`. Any other installed plugin can read it. That is why
-"Sign out" also revokes the token at Google: sign out when you stop using the
-plugin.
+**Local pairing data**. On Windows with protected pairing, Notible saves the
+key, device name, destination and Google refresh token in a local encrypted
+record. The plugin verifies the new copy before removing the old one.
+Older Core versions use WebView storage, which other plugins can read and
+which can lose recent changes in a crash. Sign out to revoke Google access.
+The shared key file remains in the sync folder or on Drive. Older versions require setup again.
 
 **The `Notible Sync Simple` folder is visible on your Drive** and you can
 delete it. That deletes nothing in your notes: a missing peer file is never

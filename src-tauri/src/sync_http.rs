@@ -523,7 +523,11 @@ pub async fn sync_device(id: String, op: String, key: Option<String>) -> Result<
 
 #[tauri::command]
 pub async fn sync_unpair(id: String) -> Result<(), String> {
-    entry(&id)?.delete_credential().map_err(|e| e.to_string())
+    forget_token(&id)
+}
+
+pub(crate) fn forget_token(id: &str) -> Result<(), String> {
+    entry(id)?.delete_credential().map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

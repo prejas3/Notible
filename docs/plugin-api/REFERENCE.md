@@ -520,6 +520,23 @@ selects a dedicated child directory for paired or Simple sync.
 - `watch(id)` waits up to 15 seconds for a change. Keep polling too.
   `forget(id)` removes local access and retains the remote files.
 
+Desktop Core with protected pairing exposes optional `context.data.sync.pairing`
+to Notible Sync and Sync Simple with `data.sync`. Feature-detect this extension
+on API 1.31 and earlier. The host binds the owner and Core selects the current
+profile and workspace. No method accepts a scope or a credential handle.
+
+- `read(): Promise<string | null>` returns JSON or null before first use.
+- `replace(record: string): Promise<void>` commits one JSON object up to 64 KiB.
+- `clear(): Promise<void>` commits an empty object, so a stale WebView cannot
+  restore legacy credentials on the next launch.
+
+Windows protects the record with user-scoped DPAPI in a separate local database.
+Errors reject the call. Never fall back to plaintext after a rejection. Verify
+the committed string before removing a legacy copy. Updates keep the record.
+Removing the last installed version clears it. Workspace backups, exports and
+synchronisation omit it. The API scopes ordinary plugin access. Trusted plugins
+share a JavaScript realm and must be trusted with data displayed in that realm.
+
 `context.data.sync.server?` requires both `network` and `data.sync`.
 `pair(origin, pin, code, name)` asks for confirmation and returns an
 opaque ID, vault and device. Use HTTPS with normal certificate validation

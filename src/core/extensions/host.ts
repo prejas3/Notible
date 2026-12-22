@@ -1028,6 +1028,29 @@ function scopedOauthApi(manifest: PluginManifest): OauthApi {
   };
 }
 
+// Capture the desktop bridge before evaluating plugin modules. No plugin
+// receives the claim, an owner selector, or the other plugin's capability.
+const pairingBridge = (globalThis as {
+  __TAURI_INTERNALS__?: { invoke<T>(command: string, args?: object): Promise<T> };
+}).__TAURI_INTERNALS__;
+const invokePairing = pairingBridge?.invoke.bind(pairingBridge);
+const pairingClaim = invokePairing?.<string[]>("sync_pairing_claim").catch(() => null);
+
+function pairingFor(id: string): DataApi["sync"]["pairing"] {
+  const index = id === "notible.sync" ? 0 : id === "notible.sync.simple" ? 1 : -1;
+  if (index < 0 || !invokePairing) return undefined;
+  const call = async <T>(op: string, record?: string) => {
+    const capability = (await pairingClaim)?.[index];
+    if (!capability) throw new Error("Pairing storage unavailable");
+    return invokePairing<T>("sync_pairing", { capability, op, record });
+  };
+  return {
+    read: () => call<string | null>("read"),
+    replace: record => call<void>("replace", record),
+    clear: () => call<void>("clear"),
+  };
+}
+
 function scopedDataApi(dataApi: DataApi, manifest: PluginManifest, onTypeUpsert?: (name: string) => void, requireMediaGesture?: () => void): DataApi {
   const permissions = new Set(manifest.permissions ?? []);
   const guard = <Args extends unknown[], Result>(permission: PluginPermission, operation: (...args: Args) => Promise<Result>) =>
@@ -1151,6 +1174,7 @@ function scopedDataApi(dataApi: DataApi, manifest: PluginManifest, onTypeUpsert?
         remove: guard("data.sync", dataApi.sync.folder.remove),
         forget: guard("data.sync", dataApi.sync.folder.forget),
       },
+      pairing: permissions.has("data.sync") ? pairingFor(manifest.id) : undefined,
       server: permissions.has("network") && dataApi.sync?.server ? {
         pair: guard("data.sync", dataApi.sync.server.pair),
         probe: guard("data.sync", dataApi.sync.server.probe),

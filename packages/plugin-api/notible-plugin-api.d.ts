@@ -957,6 +957,12 @@ export interface MediaApi {
 export interface SyncServerAccess { id: string; secret: string }
 
 export interface SyncApi {
+  /** Optional desktop facility for the owning Sync plugin. Local protected JSON only. */
+  pairing?: {
+    read(): Promise<string | null>;
+    replace(record: string): Promise<void>;
+    clear(): Promise<void>;
+  };
   export(): Promise<SyncSnapshot>;
   apply(request: SyncApplyRequest): Promise<SyncApplyResult>;
   markOutboxAttempts(operationIds: string[]): Promise<void>;

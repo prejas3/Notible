@@ -12,6 +12,7 @@ mod cloud_oauth;
 mod sandbox;
 mod sync_target;
 mod sync_http;
+mod pairing;
 mod sync_discover;
 #[cfg(all(windows, debug_assertions))]
 mod dev_monitor;
@@ -956,6 +957,7 @@ fn set_plugin_registry_state(
 
 #[tauri::command]
 fn remove_plugin_registry(
+    app: tauri::AppHandle,
     state: tauri::State<AppState>,
     store: tauri::State<StoreState>,
     plugin_id: String,
@@ -967,6 +969,7 @@ fn remove_plugin_registry(
     // row exists and keeps the store; removing the last version wipes it.
     match plugin_store::is_registered(&conn, &plugin_id) {
         Ok(false) => {
+            pairing::uninstall(&app, &conn, &plugin_id)?;
             if let Err(e) = plugin_store::delete_plugin(&locked(&store.conn), &plugin_id) {
                 eprintln!("plugin store cleanup for {plugin_id} failed: {e}");
             }
@@ -3412,6 +3415,7 @@ pub fn run() {
             context,
         )
     };
+    let builder = builder.manage(pairing::Access::default()).on_page_load(pairing::reset);
     let state = tauri_plugin_window_state::Builder::default();
     #[cfg(all(windows, debug_assertions))]
     let area = dev_monitor::work_area();
@@ -3723,6 +3727,8 @@ pub fn run() {
             sync_http::sync_device,
             sync_discover::sync_discover,
             sync_http::sync_request,
+            pairing::sync_pairing_claim,
+            pairing::sync_pairing,
             sync_http::sync_unpair,
             sync_target::sync_pick,
             sync_target::sync_folder,

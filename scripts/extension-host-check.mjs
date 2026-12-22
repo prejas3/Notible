@@ -31,6 +31,40 @@ import { createSidebarBadges } from "../src/core/app/sidebarBadges.ts";
   first.dispose();
 }
 
+// Model a fresh desktop load. Only the two owners get a bound capability.
+{
+  const calls = [];
+  globalThis.__TAURI_INTERNALS__ = {
+    async invoke(command, args) {
+      if (command === "sync_pairing_claim") return ["secure", "simple"];
+      assert.equal(command, "sync_pairing");
+      calls.push(args);
+      return null;
+    },
+  };
+  try {
+    const { ExtensionHost: DesktopHost } = await import("../src/core/extensions/host.ts?pairing");
+    async function pairing(id, permissions = ["data.sync"]) {
+      let api;
+      await new DesktopHost().enable({
+        manifest: { id, name: "Fixture", version: "1.0.0", apiVersion: "1.26", permissions },
+        onload(ctx) { api = ctx.data.sync.pairing; },
+      });
+      return api;
+    }
+    assert.equal(await pairing("example.other"), undefined);
+    assert.equal(await pairing("notible.sync", []), undefined);
+    await (await pairing("notible.sync")).read("notible.sync.simple");
+    await (await pairing("notible.sync.simple")).clear();
+    assert.deepEqual(calls, [
+      { capability: "secure", op: "read", record: undefined },
+      { capability: "simple", op: "clear", record: undefined },
+    ]);
+  } finally {
+    delete globalThis.__TAURI_INTERNALS__;
+  }
+}
+
 const host = new ExtensionHost();
 let loaded = false;
 let unloaded = false;
