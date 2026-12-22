@@ -440,6 +440,18 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
           check(!objects.some(o => o.id === note.id || o.content === doc("already sent")), "ordinary deletion leaves no copy on " + s.name);
         }
       }
+      const trashed = await invoke(a.page, "create_object", {
+        type: "note", title: "Trash on both", content: doc("start"), props: "{}", parentId: null,
+      });
+      await invoke(a.page, "update_object", { id: trashed.id, content: doc("shared before trash") });
+      for (const s of [a, b, a]) check((await syncNow(s)).state === "ok", "share the note before trashing");
+      for (const s of [a, b]) await invoke(s.page, "trash_object", { id: trashed.id });
+      await invoke(b.page, "delete_object", { id: trashed.id });
+      for (const s of [b, a, b]) check((await syncNow(s)).state === "ok", "sync after emptying Trash");
+      for (const s of [a, b]) {
+        const { objects } = await invoke(s.page, "sync_export");
+        check(!objects.some(o => o.id === trashed.id || o.content === doc("shared before trash")), "trash alone creates no live copy");
+      }
       const draft = await invoke(a.page, "create_object", {
         type: "note", title: "Local edit", content: doc("first version"), props: "{}", parentId: null,
       });

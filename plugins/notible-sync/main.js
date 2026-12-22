@@ -1666,26 +1666,26 @@ function shortTitle(title) {
 // A peer can receive and delete our note without ever publishing a live
 // version of it. Compare content, not lastPush time: a save can happen
 // between exporting the snapshot and completing its upload.
+const withoutTrash = note => note.trashed_at == null ? objectHash(note) : objectHash({ ...note, trashed_at: null });
+
 async function alreadyShared(io, bases, note) {
   const hash = objectHash(note);
-  if (bases[note.id] === hash) return true;
+  const liveHash = note.trashed_at == null ? hash : withoutTrash(note);
+  const matches = versions => versions[note.id] === hash || versions[note.id] === liveHash;
+  if (matches(bases)) return true;
+  // Keep the bases separate so each successful pull can replace its own.
+  io.sharedBases ??= new Map();
+  for (const peer of io.knownPeers ?? []) {
+    if (!io.sharedBases.has(peer)) io.sharedBases.set(peer, io.peerBases(peer) ?? {});
+  }
+  for (const versions of io.sharedBases.values()) if (matches(versions)) return true;
   // Before the first exchange (including after a disconnect), even a
   // snapshot we just uploaded is no evidence that another device saw it.
   if (!io.knownPeers?.length) return false;
-  if (!io.sharedVersions) {
-    io.sharedVersions = new Map();
-    for (const peer of io.knownPeers) {
-      for (const [id, version] of Object.entries(io.peerBases(peer) ?? {})) {
-        if (!io.sharedVersions.has(id)) io.sharedVersions.set(id, new Set());
-        io.sharedVersions.get(id).add(version);
-      }
-    }
-  }
-  if (io.sharedVersions.get(note.id)?.has(hash)) return true;
   // Read the encrypted snapshot at most once per cycle, and only on a
   // deletion that no peer base resolves. Works with pre-update profiles.
-  io.published ??= io.readPublished().then(rows => new Map(rows.map(row => [row.id, objectHash(row)])));
-  return (await io.published).get(note.id) === hash;
+  io.published ??= io.readPublished().then(rows => new Map(rows.map(row => [row.id, withoutTrash(row)])));
+  return (await io.published).get(note.id) === liveHash;
 }
 
 /** Pull one peer: decide per object (§3.3), apply, verify, write lineage, copies. */
@@ -1965,6 +1965,8 @@ export async function pullPeer(lin, io, peer) {
     }
     await writeLineage(lin, ids, versions, purge, false, orphans);
   }
+  const next = nextBases(validated.objects, bases, tables, new Set([...deferredIds, ...retryIds]));
+  (io.sharedBases ??= new Map()).set(validated.deviceId, next.bases);
   return {
     applied: result.appliedObjects + rows.length,
     pluginDataRejected: result.pluginDataRejected ?? [],
@@ -1973,7 +1975,7 @@ export async function pullPeer(lin, io, peer) {
     conflicts: legacyPlan.conflicts + copies.length + saves.size,
     merged: merges,
     retry: retryIds.size > 0,
-    next: nextBases(validated.objects, bases, tables, new Set([...deferredIds, ...retryIds])),
+    next,
   };
 }
 
@@ -3034,7 +3036,7 @@ function serverSetup(sync, container, render) {
   selectMode(state.join ?? true);
   joining.onclick = () => selectMode(true);
   first.onclick = () => selectMode(false);
-  form.append(element("div", { className: "nsync-actions" }, [joining, first]), guide, element("p", { className: "nsync-hint", textContent: t("On first join, trashed notes stay in the Trash. Sync keeps a conflict copy of a note if deletion would erase an unsent edit. When you disconnect and rejoin, notes deleted in the meantime may return as copies. This protection applies only to notes.") }), element("p", { textContent: t("Back up this device first. Sync downloads the vault, merges by ID and uploads the result. Distinct items from both sides stay. For the same item, the newer edit wins and the older edit may become a conflict copy. Deletions sync too.") }));
+  form.append(element("div", { className: "nsync-actions" }, [joining, first]), guide, element("p", { className: "nsync-hint", textContent: t("Trashed notes stay in the Trash on first join. Sync saves unsent edits as conflict copies if a note is deleted. On first join or rejoining, notes deleted on one device may return as copies. This protection applies only to notes.") }), element("p", { textContent: t("Back up this device first. Sync downloads the vault, merges by ID and uploads the result. Distinct items from both sides stay. For the same item, the newer edit wins and the older edit may become a conflict copy. Deletions sync too.") }));
   const address = element("input", { id: "nsync-server-address", type: "text", placeholder: "https://notible.local:7443", value: state.origin ?? "", spellcheck: false, autocomplete: "off" });
   const code = element("input", { id: "nsync-server-code", type: "text", placeholder: t("Pairing code or notible://pair link"), value: state.code ?? "", spellcheck: false, autocomplete: "off" });
   const accessId = element("input", { id: "nsync-access-id", type: "text", placeholder: t("Client ID"), value: state.access?.id ?? "", spellcheck: false, autocomplete: "off" });

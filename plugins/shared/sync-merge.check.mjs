@@ -332,7 +332,7 @@ async function cycle(dev, view = drive) {
   for (const [peer, file] of [...view]) {
     if (peer === dev.name || dev.seen.get(peer) === file.rev) continue;
     const raw = clone(file.snap);
-    const validated = { deviceName: peer, objects: raw.objects, conflicts: raw.conflicts, tombstones: raw.tombstones, ...M.readLineage(raw) };
+    const validated = { deviceId: peer, deviceName: peer, objects: raw.objects, conflicts: raw.conflicts, tombstones: raw.tombstones, ...M.readLineage(raw) };
     const res = await M.pullPeer(dev.lin, io, {
       validated,
       apply: { objects: validated.objects, conflicts: validated.conflicts, relations: [], tombstones: validated.tombstones, relationTombstones: [] },
@@ -431,6 +431,48 @@ for (const name of ["notible-sync", "notible-sync-simple"]) {
     assert.ok((await sent()).some(o => o.id === "later"));
     if (["database", "refused"].includes(failure)) assert.ok(B.copies().some(c => c.includes("unsent")));
   }
+}
+// NO-450: before A has ever read B, a tombstone cannot tell A which
+// version B saw. This is indistinguishable from a reversed NO-440 join.
+{
+  drive.clear();
+  const A = new Device("A"), B = new Device("B");
+  A.put(note("n", ["first upload"], 3));
+  await cycle(A);
+  await cycle(B);
+  B.rows.delete("n");
+  B.tomb.set("n", 8);
+  await cycle(B);
+  await settle([A, B], 5);
+  copyCheck([A, B], 1);
+}
+// NO-450: reading A resolves a deletion and also establishes a new base
+// for x. C's subsequent deletion must see that base in this same cycle.
+{
+  const [A, B, C] = await world(["A", "B", "C"], [note("x", ["before"], 2)]);
+  B.put(note("y", ["from B"], 3));
+  await cycle(B);
+  await cycle(A);
+  A.edit("x", { content: doc(["from A"]) }, 4);
+  A.rows.delete("y");
+  A.tomb.set("y", 5);
+  C.rows.delete("x");
+  C.tomb.set("x", 6);
+  await together([A, C]);
+  await cycle(B);
+  assert.equal(B.rows.size, 0, "C deletes the version B just received from A");
+}
+for (const edited of [false, true]) {
+  const [A, B] = await world(["A", "B"], [note("n", ["original"], 2)]);
+  A.rows.delete("n");
+  A.tomb.set("n", 8);
+  await cycle(A);
+  if (edited) B.edit("n", { content: doc(["unpublished"]) }, 4);
+  B.put({ ...B.rows.get("n"), trashed_at: 5 });
+  await cycle(B);
+  await settle([A, B], 5);
+  copyCheck([A, B], edited ? 1 : 0);
+  if (edited) assert.ok(B.copies()[0].includes("unpublished"));
 }
 // NO-446: an offline device may see a new peer's deletion before it
 // sees any of the snapshots that carried the original note.
