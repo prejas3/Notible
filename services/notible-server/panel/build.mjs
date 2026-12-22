@@ -1,6 +1,7 @@
 // Run from the repository with both root and service dependencies installed.
 import { build } from "vite";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 const file = (...parts) => resolve(import.meta.dirname, ...parts);
 const ui = file("../../../src/core/app");
@@ -8,7 +9,10 @@ const tokens = (name) =>
   readFileSync(resolve(ui, name), "utf8")
     .match(/--notible-[\w-]+:[^;]+;/g)
     .filter((x) => !x.includes("url("));
-const outDir = file("../src/panel-dist");
+const committed = file("../src/panel-dist");
+const check = process.argv.includes("--check");
+const outDir = check ? mkdtempSync(resolve(tmpdir(), "notible-panel-")) : committed;
+if (check) process.once("exit", () => rmSync(outDir, { recursive: true, force: true }));
 await build({
   configFile: false,
   root: import.meta.dirname,
@@ -65,3 +69,11 @@ writeFileSync(resolve(outDir, "NOTICES.txt"), notices);
 const script = resolve(outDir, "panel.js");
 if (notices.includes("*/")) throw new Error("Unsafe licence comment terminator");
 writeFileSync(script, "/*!\n" + notices + "*/\n" + readFileSync(script, "utf8"));
+
+if (check) {
+  for (const name of ["panel.js", "panel.css", "NOTICES.txt"]) {
+    const read = dir => readFileSync(resolve(dir, name), "utf8").replaceAll("\r\n", "\n");
+    if (read(outDir) !== read(committed))
+      throw new Error(name + " is stale. Run node panel/build.mjs in services/notible-server.");
+  }
+}

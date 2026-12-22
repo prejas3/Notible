@@ -189,6 +189,7 @@ try {
   await click("Confirm");
   await page.getByText("Studio desktop").waitFor();
   await nav("Pairing");
+  assert.ok(await page.getByText("Settings → Sync → Own server → Add a device", { exact: true }).isVisible());
   await click("Create pairing code");
   await page.getByRole("dialog").locator(".nb-control-trigger").click();
   await page.getByRole("option").first().waitFor();
