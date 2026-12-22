@@ -288,6 +288,8 @@ export async function devInvoke<T>(cmd: string, args: Record<string, unknown> = 
         modified_at: Date.now() - index * 86_400_000,
         size: 4_200_000 + index * 11_000,
       }))) as T;
+    case "take_restore_notice":
+      return "clean" as T;
     case "backups_directory":
       return "(dev mock — no real backups directory)" as T;
     case "list_locales":

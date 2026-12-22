@@ -158,13 +158,10 @@ pub fn restore_db_copy(
         fs::create_dir_all(parent).map_err(|e| format!("create restore directory: {e}"))?;
     }
 
-    let nonce = uuid::Uuid::new_v4();
-    let file_name = destination_path
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("notible.db");
-    let staging_path = destination_path.with_file_name(format!(".{file_name}.restore-{nonce}.staging"));
-    let rollback_path = destination_path.with_file_name(format!(".{file_name}.restore-{nonce}.previous"));
+    // A stop at any point below is cleared up by restore_recovery at the next start.
+    use crate::restore_recovery::rename;
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let (staging_path, rollback_path) = crate::restore_recovery::paths(destination_path, &nonce);
 
     let result = (|| {
         fs::copy(backup_path, &staging_path)
@@ -179,28 +176,18 @@ pub fn restore_db_copy(
         }
         // Restoring even this device's own backup can replace a newer upload.
         // Commit a fresh identity before the file swap so that even a crash
-        // before reload leaves both plugins paused. Older schemas without
-        // sync_state get a fresh ID on first use after migration.
-        let has_sync: bool = validation.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_state')",
-            [], |row| row.get(0),
-        ).map_err(|e| e.to_string())?;
-        if has_sync {
-            set_sync_state(&validation, "device_id", &uuid::Uuid::new_v4().to_string())
-                .map_err(|e| format!("prepare restored sync identity: {e}"))?;
-            set_sync_state(&validation, "restored", "1")
-                .map_err(|e| format!("mark restored workspace: {e}"))?;
-        }
+        // before reload leaves both plugins paused.
+        mark_restored(&validation, &nonce)?;
         drop(validation);
 
         let had_destination = destination_path.exists();
         if had_destination {
-            fs::rename(destination_path, &rollback_path)
+            rename(destination_path, &rollback_path)
                 .map_err(|e| format!("move current database aside: {e}"))?;
         }
-        if let Err(error) = fs::rename(&staging_path, destination_path) {
+        if let Err(error) = rename(&staging_path, destination_path) {
             if had_destination {
-                let _ = fs::rename(&rollback_path, destination_path);
+                let _ = rename(&rollback_path, destination_path);
             }
             return Err(format!("install restored database: {error}"));
         }
@@ -214,6 +201,31 @@ pub fn restore_db_copy(
         let _ = fs::remove_file(&staging_path);
     }
     result
+}
+
+fn has_sync_state(conn: &Connection) -> Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_state')",
+        [], |row| row.get(0),
+    )
+}
+
+/// Give a restored workspace a fresh sync identity and record which restore
+/// made it. Older schemas without sync_state get a fresh ID on first use after
+/// migration.
+pub(crate) fn mark_restored(conn: &Connection, nonce: &str) -> std::result::Result<(), String> {
+    if has_sync_state(conn).map_err(|e| e.to_string())? {
+        set_sync_state(conn, "device_id", &uuid::Uuid::new_v4().to_string())
+            .map_err(|e| format!("prepare restored sync identity: {e}"))?;
+        set_sync_state(conn, "restored", nonce)
+            .map_err(|e| format!("mark restored workspace: {e}"))?;
+    }
+    Ok(())
+}
+
+/// The restore that produced this workspace, if one did.
+pub(crate) fn restored_by(conn: &Connection) -> Option<String> {
+    has_sync_state(conn).ok()?.then(|| get_sync_state(conn, "restored").ok().flatten())?
 }
 
 /// Max history snapshots kept per object. Older versions are pruned on write.
@@ -3299,6 +3311,9 @@ pub fn list_root_objects(conn: &Connection) -> Result<Vec<Object>> {
 
 // ---------- Backup ----------
 
+/// A workspace set aside after an interrupted restore (see restore_recovery).
+pub(crate) const BEFORE_RESTORE: &str = "notible-before-restore-";
+
 /// Snapshot the DB into `dir` via VACUUM INTO; keeps at most `keep` newest files.
 pub fn backup_db(
     conn: &Connection,
@@ -3317,6 +3332,8 @@ pub fn backup_db(
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| is_backup_file(p))
+        // Possibly the only copy of someone's notes: only the user deletes it.
+        .filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(BEFORE_RESTORE)))
         .collect();
     files.sort_by_key(|path| {
         std::fs::metadata(path)
@@ -7062,7 +7079,7 @@ mod backup_restore_tests {
             restore_db_copy(backup, &live).unwrap();
             let raw = Connection::open(&live).unwrap();
             let id = get_sync_state(&raw, "device_id").unwrap().unwrap();
-            assert_eq!(get_sync_state(&raw, "restored").unwrap().as_deref(), Some("1"));
+            assert!(restored_by(&raw).is_some());
             assert_ne!(id, "original");
             assert!(ids.insert(id));
         }

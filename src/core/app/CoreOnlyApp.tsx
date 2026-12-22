@@ -79,6 +79,8 @@ import {
   getBackupRetention,
   listBackups,
   restoreDatabase,
+  takeRestoreNotice,
+  type RestoreNotice,
   setBackupRetention,
   type BackupInfo,
   coreLocalPluginFileReader,
@@ -564,6 +566,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   const [settingsQuery, setSettingsQuery] = useState("");
   // NO-262: deleting a backup and removing a plugin ask first.
   const [deleteBackupTarget, setDeleteBackupTarget] = useState<BackupInfo | null>(null);
+  const [restoreNotice, setRestoreNotice] = useState<RestoreNotice>("clean");
+  // Answered once per start, so a reload of the window doesn't repeat it.
+  useEffect(() => { void takeRestoreNotice().then((value) => { if (value !== "clean") setRestoreNotice(value); }, () => {}); }, []);
   const [removePluginTarget, setRemovePluginTarget] = useState<typeof pluginEntries[number] | null>(null);
   const [showReleaseNotes, setShowReleaseNotes] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -3999,6 +4004,17 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   </p> : null;
   return (
     <main className={`core-shell core-${density}${focusModeOn ? " core-focus-mode" : ""}${sidebarOpen ? " is-sidebar-open" : ""}`} data-core-only="true" data-notible-density={density}>
+      {restoreNotice !== "clean" && <div className="core-modal-backdrop" role="presentation">
+        <div className="core-modal core-remove-plugin-dialog" role="alertdialog" aria-modal="true" aria-labelledby="core-restore-notice-title" aria-describedby="core-restore-notice-text" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setRestoreNotice("clean"); } }}>
+          <h3 id="core-restore-notice-title">{restoreNotice === "kept" ? t("An earlier workspace was found") : t("Restoring a backup was interrupted")}</h3>
+          <p id="core-restore-notice-text">{restoreNotice === "undone"
+            ? t("Notible stopped before the restore was finished. You have your workspace from before it, and nothing was replaced. You can restore the backup again in Settings → Backups and recovery.")
+            : restoreNotice === "finished"
+              ? t("Notible stopped before the restore was finished, and has completed it now. You have the workspace from the backup.")
+              : t("It was left behind by a restore that may not have finished. If notes are missing, restore the backup whose name starts with “notible-before-restore” in Settings → Backups and recovery.")}</p>
+          <div className="core-modal-actions"><button type="button" className="core-button core-button-primary" autoFocus onClick={() => setRestoreNotice("clean")}>{t("OK")}</button></div>
+        </div>
+      </div>}
       {removePluginTarget && <div className="core-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setRemovePluginTarget(null); }}>
         <div className="core-modal core-remove-plugin-dialog" role="alertdialog" aria-modal="true" aria-labelledby="core-remove-plugin-title" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setRemovePluginTarget(null); } }}>
           <h3 id="core-remove-plugin-title">{t("Remove {name}?", { name: pluginEntryName(removePluginTarget) })}</h3>

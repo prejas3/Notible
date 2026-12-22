@@ -13,6 +13,7 @@ mod sandbox;
 mod sync_target;
 mod sync_http;
 mod pairing;
+mod restore_recovery;
 mod sync_discover;
 #[cfg(all(windows, debug_assertions))]
 mod dev_monitor;
@@ -1575,6 +1576,16 @@ fn restore_database(
     *guard = in_memory;
 
     if let Err(error) = db::restore_db_copy(&backup, &destination) {
+        // CCS/1 RULE: opening a missing database creates an empty workspace. If
+        // the old one can't be put back, edits must fail, not land in memory.
+        if !destination.exists() {
+            let recovered = restore_recovery::recover(&destination, &destination.with_file_name("backups"));
+            if !destination.exists() {
+                let _ = guard.execute_batch("PRAGMA query_only=ON");
+                let reason = recovered.err().unwrap_or_default();
+                return Err(format!("{error}. Restart Notible to open your workspace. {reason}"));
+            }
+        }
         let reopened = db::open(destination.to_str().ok_or("database path is not UTF-8")?)
             .map_err(err_to_string)?;
         *guard = reopened;
@@ -3513,6 +3524,9 @@ pub fn run() {
             }
             std::fs::create_dir_all(&dir)?;
             let db_path = dir.join("notible.db");
+            let recovered = restore_recovery::recover(&db_path, &dir.join("backups"))
+                .unwrap_or_else(|error| restore_recovery::refuse_start(&error));
+            app.manage(restore_recovery::Notice(Mutex::new(recovered)));
             let conn = db::open(db_path.to_str().expect("db path not utf8"))
                 .expect("failed to open database");
             // STORE-API (Hive #5): a store that can't be opened must not stop
@@ -3672,6 +3686,7 @@ pub fn run() {
             backup_database,
             restore_database,
             backups_directory,
+            restore_recovery::take_restore_notice,
             list_backups,
             delete_backup,
             get_backup_retention,
