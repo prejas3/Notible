@@ -24,7 +24,7 @@ const first = (place, more = {}) => ({ role: "first", place, step: "connect", ..
 const qr = { size: 25, cells: Array.from({ length: 625 }, (_, i) => { const x = i % 25, y = Math.floor(i / 25); const eye = (a, b) => { const dx = Math.abs(x - a), dy = Math.abs(y - b), m = Math.max(dx, dy); return m <= 3 ? Number(m !== 2) : null; }; return eye(3, 3) ?? eye(21, 3) ?? eye(3, 21) ?? ((x * 7 + y * 13 + x * y) % 3 === 0 ? 1 : 0); }).join("") };
 const invite = { link: LINK, code: "K7QM-4XRD", qr, expiresAt: NOW + 9 * min + 58_000, hasKey: true };
 const problem = (code, more = {}) => on({ problem: { code, ...more } });
-const failed = (code, memory, more = {}) => [setup({ problem: { code, ...more } }), memory];
+const failed = (code, memory, more = {}, asked = {}) => [setup({ ...asked, problem: { code, ...more } }), memory];
 const S = (group, id, state, memory = {}, dialog) => ({ group, id, state, memory, dialog });
 const F = (id, [state, memory]) => S("setup-problem", id, state, memory);
 
@@ -58,6 +58,9 @@ export const STATES = [
   F("key-missing", failed("key-missing", other("folder"))),
   F("other-key", [setup({ problem: { code: "other-key" }, server: { ...found, matchesLink: true } }, { key: { value: KEY, saved: true } }), other("server", { step: "notes", link: LINK })]),
   F("not-empty", failed("not-empty", first("drive", { step: "notes" }))),
+  F("empty-folder", failed("empty", other("folder", { key: KEY }), { path: folder.path }, { folder: { path: folder.path } })),
+  F("empty-drive", failed("empty", other("drive", { key: KEY }), {}, { google: { signedIn: true, account: drive.account } })),
+  F("empty-server", failed("empty", other("server", { via: "code", address: found.origin, code: "K7QM-4XRD", key: KEY }))),
   F("link-mismatch", failed("link-mismatch", other("server", { link: LINK }))),
   F("no-server", failed("no-server", other("server", { link: LINK, accessOpen: true }))),
   F("server-not-ready", failed("server-not-ready", first("server"))),
@@ -102,7 +105,15 @@ export const STATES = [
   S("problem", "note-open", on({ lastSync: null, problem: { code: "note-open", title: "Renovation plan" } })),
   S("problem", "google-signed-out", on({ problem: { code: "google-signed-out" } }, drive)),
   S("problem", "folder-missing", on({ problem: { code: "folder-missing", path: folder.path } }, folder)),
+  S("problem", "moved-server", on({ pending: 5, problem: { code: "moved", place: "server", device: "Desktop" }, devices: [{ ...devices[0], movedTo: "server" }, devices[1]] }, folder)),
+  S("problem", "moved-folder", on({ problem: { code: "moved", place: "folder", device: "Desktop" } }, folder)),
+  S("problem", "moved-drive-unnamed", problem("moved", { place: "drive" })),
+  S("problem", "kept-old-place", on({ devices: [{ ...devices[0], movedTo: "server" }, devices[1]] }, folder)),
+  S("problem", "folder-limit", on({ problem: { code: "folder-limit", limit: "size" } }, folder)),
+  S("problem", "folder-limit-files", on({ problem: { code: "folder-limit", limit: "files" } }, folder)),
+  S("problem", "folder-limit-notes", on({ problem: { code: "folder-limit", limit: "file" } }, folder)),
   S("problem", "full", problem("full")),
+  S("problem", "full-folder", on({ problem: { code: "full" } }, folder)),
   S("problem", "full-drive", on({ problem: { code: "full" } }, drive)),
   S("problem", "too-many", problem("too-many", { retryAt: NOW + 5 * min })),
   S("problem", "app-old", problem("app-old", { app: "1.3.0", server: "2.0.0" })),
@@ -133,6 +144,10 @@ export const STATES = [
   S("simple", "simple-synced", simpleOn()),
   S("simple", "simple-synced-drive", simpleOn({}, drive), { tab: "place" }),
   S("simple", "simple-folder-missing", simpleOn({ problem: { code: "folder-missing", path: folder.path } })),
+  S("simple", "simple-empty-folder", { ...simpleBase, setup: { folder: { path: folder.path }, problem: { code: "empty", path: folder.path } } }, { place: "folder", step: "notes" }),
+  S("simple", "simple-empty-drive", { ...simpleBase, setup: { google: { signedIn: true, account: drive.account }, problem: { code: "empty" } } }, { place: "drive", step: "notes" }),
+  S("simple", "simple-moved", simpleOn({ problem: { code: "moved", place: "drive", device: "Desktop" } })),
+  S("simple", "simple-folder-limit", simpleOn({ problem: { code: "folder-limit", limit: "size" } })),
   S("simple", "simple-restored", simpleOn({ blocked: true, problem: { code: "restored" } })),
   S("simple", "simple-disconnect", simpleOn(), {}, "openDisconnect"),
 ];

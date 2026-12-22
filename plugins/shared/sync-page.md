@@ -46,7 +46,7 @@ All times are milliseconds (`Date.now()`). Leave out what you don't know.
 | `problem` | `null` or `{ code, … }`, see below |
 | `syncing`, `lastSync`, `pending` | running now; last success; number of changes waiting to be sent |
 | `transfer` | the first transfer: `{ sent, total, waitUntil }`, images. `null` when done |
-| `devices` | the others: `[{ id, name, kind, lastSeen }]` |
+| `devices` | the others: `[{ id, name, kind, lastSeen, movedTo }]`. `movedTo` (a place) says under the name that it now syncs somewhere else |
 | `waiting` | what didn't sync though the rest did: `[{ id, name, reason, plugin, pluginId, device }]`. `id` makes the name a link (`openItem`) |
 | `settings` | `{ auto, minutes, notices }` |
 | `canChangePlace` | `false` hides "Change place…" |
@@ -66,14 +66,16 @@ All times are milliseconds (`Date.now()`). Leave out what you don't know.
 | `checkServer(form)` | Next on the server step. Look at the server, use up nothing; answer with `setup.server` or `setup.problem` |
 | `connect(form)` | the user agreed. Ends with `connection`, or `setup.problem`. `form.replaceKey` is `true` only after "Use the server's key and merge" |
 | `findServers()` | search the network, answer in `setup.found` |
-| `signIn()`, `signOut()` | Google, in setup and when connected |
-| `chooseFolder()` | the folder picker, in setup and for `folder-missing` |
+| `signIn()`, `signOut()` | Google, in setup and when connected. In setup `signOut` is "Use another account": clear `setup.google` and `setup.problem` |
+| `chooseFolder()` | the folder picker, in setup and for `folder-missing`. A new folder clears `setup.problem` |
 | `dismissProblem()` | the user is correcting something: clear `problem` / `setup.problem` |
 | `cancelSetup()` | leave the change of place, back to the old connection |
 | `syncNow()` | also continues the first transfer |
 | `retry()` | Try now, Try again, Check connection: look again and sync if it works |
 | `connectAgain()` | after `removed` or `certificate`: a new setup, keeping the key |
 | `connectAsNew()` | after `restored` or `copied`: a new device identity, keeping the key |
+| `connectNewPlace()` | after `moved`: `setup` with `start: { role: "other", place }` (Simple: `{ place }`) and `canCancel`, keeping the key. Without `movingFrom`: the old place needs no last sync, what is here merges with the new place |
+| `keepOldPlace()` | after `moved`: clear the problem, go on in the old place and don't ask again about this move. Keep `movedTo` on that device |
 | `changePlace()` | confirmed: sync once more, then `setup` with `movingFrom` and `canCancel`, or the problem `move-unfinished` |
 | `disconnect()` | confirmed. If the server doesn't confirm the removal, answer with the problem `still-listed` and its `device` |
 | `startOver()` | confirmed, after `unreadable`: remove the saved connection |
@@ -85,7 +87,7 @@ All times are milliseconds (`Date.now()`). Leave out what you don't know.
 | `openPlugins(pluginId)` | Settings → Plugins, that plugin if given |
 | `openBackups()` | Settings → Backups and recovery. Optional: without it the page only names the place |
 
-`form`: `{ place, role, link, address, code, key, access: { id, secret }, deviceName }`. What wasn't asked is `null`; `role` is `null` in Sync Simple. For a link, `address`, `code` and `key` are `null`: they are in the link. `key: null` with role `other` and no link means "use the key this device has".
+`form`: `{ place, role, link, address, code, key, access: { id, secret }, deviceName }`. What wasn't asked is `null`; `role` is `null` in Sync Simple. For a link, `address`, `code` and `key` are `null`: they are in the link. `key: null` with role `other` and no link means "use the key this device has". After `empty`, "Go on as the first device" sends the same form with role `first` (in Simple too): start there with that key or the link's, don't create another and don't answer `empty` again.
 
 ## Problems
 
@@ -104,7 +106,9 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 | `note-open` | `title` | an open note holds up the first transfer |
 | `google-signed-out` | | Google refuses the saved sign-in. Not for being offline |
 | `folder-missing` | `path` | the folder isn't there |
-| `full` | | no space: server, Drive or folder |
+| `moved` | `place`, `device` | another device changed to a new place and this one still uses the old one, see below |
+| `full` | | really no space: server, Drive or the disk with the folder |
+| `folder-limit` | `limit`: `size`, `files` or `file` | Core's own limit for a shared folder, however large the disk: 1 GiB together, 20,000 files, 64 MiB for one file, see below |
 | `too-many` | `retryAt` | the server asks to slow down |
 | `app-old`, `server-old` | `app`, `server` | versions that don't fit |
 | `clock` | `device` | a wrong clock stops everything (NO-475); without `device` it is this computer |
@@ -115,6 +119,7 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 | `key-missing` | | the place has data, and no key was given |
 | `other-key` | | this device has another key than the link |
 | `not-empty` | | "the first device", but the place has data |
+| `empty` | `path` or `account` | the opposite of `not-empty`: another device should be there, but the place has no Notible data, see below |
 | `link-mismatch` | | the certificate isn't the one in the link |
 | `no-server` | | something answered, but not a Notible server (also Cloudflare Access) |
 | `server-not-ready` | | the server isn't set up |
@@ -122,7 +127,32 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 | `move-unfinished` | | the old place isn't synced yet |
 | `unknown` | `detail` | anything else |
 
-`bad-code`, `bad-link`, `wrong-key`, `key-missing`, `link-mismatch` and `no-server` bring the user back to the fields. `pending` in the state is shown with a problem too.
+`bad-code`, `bad-link`, `wrong-key`, `key-missing`, `link-mismatch`, `no-server` and `empty` bring the user back to the fields. `pending` in the state is shown with a problem too.
+
+### The place moved
+
+- A device that changes its place leaves a notice in the old one: the kind of the new place, its own id and the time. Nothing else: no address, path, account, link or key. In a Simple folder anyone can write such a notice, so it may only lead to a question, never to a connection.
+- `place` is the new kind; the page says "another" when it is the same kind as `connection.place`. Anything unknown gives the general text.
+- The latest notice of a device counts. When that device syncs in the old place again, its notice and `movedTo` are over.
+- Sync may go on in the old place meanwhile: devices that didn't move still use it.
+
+### Nothing at the place
+
+- A shared folder: only another device's data counts, not the empty folder Core creates.
+- Drive needs it as much: another Google account looks exactly like an empty one.
+- A server with a link or a code and key: just connect. Merging with an empty server is what a first device does. The text exists in case the wiring needs it.
+- Sync Simple never asks whether this is the first computer, so there `empty` is that question, asked once.
+
+### The folder's limits
+
+| Core says (`src-tauri/src/sandbox.rs`) | Code |
+|---|---|
+| "the shared folder is full (1 GB)" | `folder-limit`, `size` |
+| "the shared folder is full (20000 files)", "more than 20000 files in the shared folder" | `folder-limit`, `files` |
+| "file too large for the shared folder (max 64 MB)", "… is larger than the shared folder allows (max 64 MB)" | `folder-limit`, `file` |
+| the operating system's "no space" (112 or 39 on Windows, 28 elsewhere) | `full` |
+
+One file over the limit is a device's notes and tables: an image is at most 20 MB. The way out is another place, so `changePlace` must not end in `move-unfinished` only because the old folder is at its limit.
 
 Reasons for `waiting`: `conflict`, `open` (in the editor), `plugin` (not installed or off; give `plugin`, NO-469), `image-missing`, `image-type`, `image-refused` (NO-471), `image-access`, `clock` (give `device`), `space` (that plugin's data is full), `rejected`.
 

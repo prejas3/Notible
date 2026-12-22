@@ -39,7 +39,7 @@ const translate = (lang) => (key, values) => {
     return values?.[name] ?? all;
   });
 };
-const ACTIONS = ["retry", "syncNow", "connectAgain", "connectAsNew", "signIn", "signOut", "chooseFolder", "openPlugins", "openBackups", "openItem", "reviewConflicts", "dismissProblem", "cancelSetup", "findServers", "checkServer", "connect", "disconnect", "startOver", "changePlace", "keySaved", "setSetting", "createInvite", "closeInvite"];
+const ACTIONS = ["retry", "syncNow", "connectAgain", "connectAsNew", "connectNewPlace", "keepOldPlace", "signIn", "signOut", "chooseFolder", "openPlugins", "openBackups", "openItem", "reviewConflicts", "dismissProblem", "cancelSetup", "findServers", "checkServer", "connect", "disconnect", "startOver", "changePlace", "keySaved", "setSetting", "createInvite", "closeInvite"];
 function open(state, { lang = "en", memory = {}, on = {} } = {}) {
   const place = doc.createElement("div");
   doc.body.replaceChildren(place);
@@ -135,6 +135,24 @@ shows("simple-synced", /Anyone with access to this folder/);
 shows("add-old-server", /Notible Server 1\.0 or later/);
 shows("still-listed", /still lists this device/, /choose Devices and remove “Laptop”/);
 shows("certificate", /login page/, /renewed the certificate/);
+shows("moved-server", /“Desktop” now syncs somewhere else/, /uses your own server now/, /notes and encryption key are on this device/, /no longer exchanges changes/, /change it back on “Desktop”/, /different places/);
+shows("moved-folder", /uses another shared folder now/);
+shows("kept-old-place", /Everything is synced/, /now syncs somewhere else/);
+shows("simple-moved", /uses Google Drive now/);
+shows("empty-folder", /We looked in Z:/, /another folder, or it hasn't synced yet/, /Go on as the first device/);
+shows("empty-drive", /signed in as jan@example\.com/, /Use another account/);
+shows("full-folder", /out of space/);
+shows("simple-folder-limit", /change the place to Google Drive on all/);
+shows("first-place", /on a NAS or network drive/, /one place at a time/);
+shows("simple-start", /on a NAS or network drive/, /one place at a time/);
+shows("first-server", /Set the NAS up on the server/);
+// The limits in the texts are Core's.
+const core = readFileSync(new URL("../../src-tauri/src/sandbox.rs", import.meta.url), "utf8");
+for (const [id, text, limit] of [["folder-limit", /up to 1 GB/, "SHARED_MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;"], ["folder-limit-files", /20,000 files/, "SHARED_MAX_FILES: usize = 20_000;"], ["folder-limit-notes", /64 MB/, "SHARED_MAX_BYTES: u64 = 64 * 1024 * 1024;"]]) {
+  shows(id, text, /even when the drive has more room/);
+  assert.ok(core.includes(limit), `Core's limit changed: ${limit}`);
+  assert.doesNotMatch(open(STATES.find((s) => s.id === id).state).text(), /out of space/, id);
+}
 
 // --------------------------------------------------- setting up, step by step
 {
@@ -165,6 +183,48 @@ shows("certificate", /login page/, /renewed the certificate/);
   // Connected: nothing typed is kept, the key least of all.
   it.page.update(STATES.find((s) => s.id === "synced").state);
   assert.ok(!JSON.stringify(it.memory).includes("notible://"), "the link stays in memory");
+  it.page.dispose();
+}
+for (const id of ["empty-folder", "simple-empty-folder"]) {
+  // Nothing at the chosen place: back to the choice, look again, or go on knowingly.
+  const s = STATES.find((x) => x.id === id);
+  const clean = { ...s.state, setup: { ...s.state.setup, problem: null } };
+  const it = open(clean, { memory: { ...structuredClone(s.memory), step: "notes" } });
+  it.page.update(s.state);
+  assert.ok(it.find("[data-k=step-connect] [data-act=chooseFolder]"), `${id}: back at the folder`);
+  it.next();
+  it.page.update({ ...s.state });
+  assert.ok(it.find("[data-k=step-notes]"), `${id}: Next goes on, not back again`);
+  await settle();
+  it.next();
+  assert.equal(it.calls.at(-1)[0], "connect");
+  await settle();
+  assert.ok(it.find("[data-k=step-connect]"), `${id}: the same answer leads back again`);
+  it.act("goFirst");
+  const [name, form] = it.calls.at(-1);
+  assert.deepEqual([name, form.role, form.place, form.key], ["connect", "first", "folder", id === "empty-folder" ? KEY : null], "with the key that was typed");
+  it.page.dispose();
+}
+{
+  // Another place is another question: the old answer goes.
+  const s = STATES.find((x) => x.id === "empty-folder");
+  const it = open(s.state, { memory: structuredClone(s.memory) });
+  it.act("pickWay", "drive");
+  assert.equal(it.calls.at(-1)[0], "dismissProblem");
+  it.page.dispose();
+}
+{
+  // The place moved: both ways out, and the new setup starts clean.
+  const s = STATES.find((x) => x.id === "moved-server");
+  const it = open(s.state, { memory: { tab: "place" } });
+  it.act("keepOldPlace");
+  assert.equal(it.calls.at(-1)[0], "keepOldPlace");
+  await settle();
+  it.act("connectNewPlace");
+  assert.equal(it.calls.at(-1)[0], "connectNewPlace");
+  await settle();
+  it.page.update({ ...STATES[0].state, key: s.state.key, setup: { start: { role: "other", place: "server" }, canCancel: true } });
+  assert.ok(it.find("#spage-link") && it.find("[data-act=cancelSetup]"), "asks for the link, and can go back");
   it.page.dispose();
 }
 {
