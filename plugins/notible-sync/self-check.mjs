@@ -38,6 +38,11 @@ for (const [v, action] of [[0, "Update the server"], [2, "Update Notible"]]) {
   }, { id: "fixture" });
   await assert.rejects(remote.list(), { message: error.message });
 }
+for (const [reason, blocked] of [["Proxy login required", false], ["Header removed", false], ["This device was removed from the server", true], ["Invalid credentials", true]]) {
+  const remote = new ServerRemote({ request: async () => ({ status: 401, data: btoa(JSON.stringify({ error: reason })) }) }, {});
+  await assert.rejects(remote.list(), { code: blocked ? "revoked" : "unreachable" });
+  assert.equal(remote.signedIn(), !blocked);
+}
 const unrelated = new ServerRemote({ request: async () => ({ status: 426, data: "" }) }, {});
 await assert.rejects(unrelated.list(), (error) => !error.message.includes("Update"));
 assert(!protocolProblem({ protocol: { min: 3, max: 1 } }).message.includes("Update"));

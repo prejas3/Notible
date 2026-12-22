@@ -2386,7 +2386,7 @@ export function serverProblem(error) {
   if (error instanceof ServerProblem) return error;
   const text = String(error?.message ?? error);
   if (text.startsWith("certificate-changed")) {
-    return new ServerProblem("certificate-changed", t("The server's certificate has changed, so sync is paused. If you renewed it on purpose, disconnect and pair again. Otherwise someone may be intercepting the connection."));
+    return new ServerProblem("certificate-changed", t("The server's certificate has changed. You may need to sign in to this network. Sync will wait for the original certificate. If it was renewed, verify the new fingerprint with your administrator before pairing again."));
   }
   if (text.startsWith("certificate-untrusted")) {
     return new ServerProblem("certificate-untrusted", t("The server's certificate is not trusted. Pair again to check its fingerprint."));
@@ -2442,6 +2442,12 @@ const SNAPSHOT_NAME = /^device-[A-Za-z0-9_-]{1,128}\.json$/;
 // SharedFolder, on the server's blob API through Core (which holds the
 // token). Snapshots are `device-<server device id>.json`, media
 // `media/<uuid>.<ext>`; every write is conditional on the listed revision.
+function serverRefusal(reason) {
+  if (reason === "This device was removed from the server") return new ServerProblem("revoked", t("This device was removed from the server. Pair it again to keep syncing."));
+  if (reason === "Invalid credentials") return new ServerProblem("revoked", t("The server no longer accepts this device's token. Pair it again to keep syncing."));
+  return serverProblem("unreachable");
+}
+
 export class ServerRemote {
   kind = "notible-server";
   capabilities = { conditionalWrite: true, changeFeed: true, leases: true };
@@ -2453,7 +2459,7 @@ export class ServerRemote {
     this.reachable = null;
     this.contact = 0;
   }
-  signedIn() { return !["revoked", "certificate-changed"].includes(this.problem?.code); }
+  signedIn() { return this.problem?.code !== "revoked"; }
   async signIn() {}
   async signOut() {}
   async folderId() { return ""; }
@@ -2532,9 +2538,7 @@ export class ServerRemote {
     }
     if (response.status === 401) {
       const reason = (() => { try { return JSON.parse(atob(response.data)).error; } catch { return ""; } })();
-      const problem = new ServerProblem("revoked", /removed/i.test(reason ?? "")
-        ? t("This device was removed from the server. Pair it again to keep syncing.")
-        : t("The server no longer accepts this device's token. Pair it again to keep syncing."));
+      const problem = serverRefusal(reason);
       this.note(problem);
       throw problem;
     }
@@ -2869,7 +2873,7 @@ function serverStatus(sync, container, render) {
       rows.append(alert);
     }
   };
-  // A revoked token or a changed certificate swaps the actions for "Pair
+  // A revoked token swaps the actions for "Pair
   // again", so that flip rebuilds the panel; anything else repaints the rows.
   const blocked = !remote.signedIn();
   const moving = !!target.moving;
@@ -2901,15 +2905,14 @@ function serverStatus(sync, container, render) {
     const blocked = !remote.signedIn();
     try {
       const me = await data.sync.server.device(target.id, "me");
-      if (me.status === 401) remote.note(new ServerProblem("revoked", t("This device was removed from the server. Pair it again to keep syncing.")));
-      else remote.note(null);
+      remote.note(me.status === 200 ? null : serverRefusal(me.status === 401 ? me.data?.error : null));
       if (me.status === 200) sync.serverDeviceName = me.data?.name ?? "";
     } catch (error) {
       remote.note(serverProblem(error));
     } finally {
       check.disabled = false;
       // The right certificate is back (or the device was restored): resume.
-      if (blocked && remote.signedIn()) {
+      if (blocked && !remote.problem) {
         sync.setStatus("idle", t("Never synchronised."));
         sync.watchFolder?.();
       }
@@ -2982,7 +2985,7 @@ function serverStatus(sync, container, render) {
       leave.disabled = false;
     }
   };
-  if (remote.problem?.code === "revoked" || remote.problem?.code === "certificate-changed") {
+  if (!remote.signedIn()) {
     const again = element("button", { type: "button", className: "nsync-button--primary", textContent: t("Pair again") });
     again.onclick = () => { sync.serverSetup = { origin: target.origin }; render(); };
     actions.append(again, check);
@@ -4632,7 +4635,7 @@ export default {
             sync.setStatus("error", error?.message || String(error));
             return;
           }
-          const ms = Math.min(300_000, 5000 * 2 ** Math.min(failures - 1, 6));
+          const ms = Math.min(45_000, 5000 * 2 ** Math.min(failures - 1, 6));
           if (sync.status.state !== "busy") sync.setStatus("error", `${error?.message || String(error)} ${t("Next try in {seconds} s.", { seconds: Math.round(ms / 1000) })}`);
           await pause(ms);
         }
