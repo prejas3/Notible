@@ -284,9 +284,11 @@ export function validateSnapshot(snapshot, knownTypes) {
   const pluginDataSkipped = snapshot.pluginData != null && !Array.isArray(snapshot.pluginData)
     ? 1 : rawData.length - pluginData.length;
   const types = knownTypes instanceof Set ? knownTypes : new Set(knownTypes ?? []);
+  const waiting = [];
   const objects = [];
   for (const object of list(snapshot.objects)) {
     const bad = objectProblem(object, types);
+    if (bad?.startsWith("unknown type")) waiting.push(object);
     if (bad) rejected.push(`${isString(object?.id) ? object.id : "<no id>"}: ${bad}`);
     else objects.push(object);
   }
@@ -304,8 +306,15 @@ export function validateSnapshot(snapshot, knownTypes) {
   // neither, and a peer's panel shows what it has.
   const deviceName = isString(snapshot.deviceName) ? snapshot.deviceName.slice(0, 80) : "";
   const writtenAt = isTimestamp(snapshot.writtenAt) ? snapshot.writtenAt : null;
-  return { deviceId: snapshot.deviceId, deviceName, writtenAt, objects, relations, tombstones, relationTombstones, pluginData, pluginDataSkipped, rejected, conflicts: readConflictDescriptors({ objects, conflicts: snapshot.conflicts }) };
+  return { deviceId: snapshot.deviceId, deviceName, writtenAt, objects, relations, tombstones, relationTombstones, pluginData, pluginDataSkipped, rejected, waiting, conflicts: readConflictDescriptors({ objects, conflicts: snapshot.conflicts }) };
 }
+
+const typePlugins = new Map([
+  ["table", "Notible Tables"], ["habit", "Notible Habits"],
+  ["notible.schemas.schema", "Notible Schemas"], ["notible.schemas.attachment", "Notible Schemas"],
+  ["notible.library.library", "Notible Library"], ["notible.library.item", "Notible Library"],
+  ["notification", "Notible Notifications"], ["reminder", "Notible Notifications"],
+]);
 
 function objectProblem(object, types) {
   if (!object || typeof object !== "object") return "not an object";
@@ -3752,6 +3761,7 @@ export class Sync {
       let pulled = 0;
       let skipped = 0;
       let incomplete = false;
+      const waiting = new Map();
       let conflicts = 0;
       // This device's objects as they stand, kept current as each peer is
       // applied, so the next peer's conflicts are judged against the result.
@@ -3820,8 +3830,17 @@ export class Sync {
             writtenAt: validated.writtenAt,
             file: file.id,
           };
-          if (validated.rejected.length) incomplete = true;
-          if (validated.rejected.length) notes.push(`${file.name}: skipped ${validated.rejected.length} object${validated.rejected.length === 1 ? "" : "s"}`);
+          for (const row of validated.waiting) {
+            const title = isString(row.title) && row.title.trim() ? row.title : row.id;
+            waiting.set(row.id, t("Waiting for {plugin} to open {title}.", {
+              plugin: typePlugins.get(row.type) ?? row.type.slice(0, 100), title: title.slice(0, 160),
+            }));
+          }
+          const invalid = validated.rejected.length - validated.waiting.length;
+          if (invalid) {
+            incomplete = true;
+            notes.push(`${file.name}: skipped ${invalid} object${invalid === 1 ? "" : "s"}`);
+          }
           const { apply, deferred } = planApply(validated, this.openObjectId);
           if (this.target?.moving && deferred.length && !skipped) {
             const held = deferred[0];
@@ -3920,7 +3939,8 @@ export class Sync {
         media.pushed ? pluralText(t, IMAGES_OUT, media.pushed, this.context.i18n?.locale, { count: media.pushed }) : null,
         skipped ? pluralText(t, HELD_BACK, skipped, this.context.i18n?.locale, { count: skipped }) : null,
       ].filter(Boolean).join(", ");
-      this.setStatus("ok", `${detail}.${notes.length ? ` ${notes.join(" ")}` : ""}`);
+      for (const message of waiting.values()) notes.push(message);
+      this.setStatus(waiting.size ? "error" : "ok", `${detail}.${notes.length ? ` ${notes.join(" ")}` : ""}`);
       return { pulled, skipped, notes, events, media, pushed, conflicts, incomplete };
     } catch (error) {
       if (error?.retryDrive === this.remote) this.retryDrive?.(this.remote);

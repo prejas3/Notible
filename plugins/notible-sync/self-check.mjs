@@ -259,8 +259,9 @@ assert.ok(mixed.rejected.some((line) => line.includes("unknown type")));
   for (let attempt = 1; attempt <= 2; attempt++) {
     const result = await sync.run();
     assert.equal(downloads, attempt);
-    assert.equal(result.incomplete, true);
-    assert.match(result.notes.join(" "), /skipped 1 object/);
+    assert.equal(result.incomplete, false);
+    assert.equal(sync.status.state, "error");
+    assert.match(result.notes.join(" "), /missing.plugin/);
   }
 }
 

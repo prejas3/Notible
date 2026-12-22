@@ -305,6 +305,9 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       }
       await install(b, released);
     } else await install(b);
+    const tables = path.join(repo, "plugins", "notible-tables");
+    const missingPlugin = process.env.SYNC_MISSING_PLUGIN === "1";
+    if (missingPlugin) await install(a, tables);
     for (const s of [a, b]) await setAuto(s, false);
     await setName(a, "Desk");
     await setName(b, "Laptop");
@@ -364,6 +367,9 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     const record = { pluginId: "example.probe", key: "shared:server" };
     await invoke(a.page, "plugin_data_request", { ...record, op: "set", expectedVersion: 0, value: "from A" });
     const n1 = await invoke(a.page, "create_object", { type: "note", title: "Made on A in a folder", content: doc("first"), props: "{}", parentId: null });
+    const table = missingPlugin && await invoke(a.page, "create_object", {
+      type: "table", title: "Travel costs", content: doc(""), props: "{}", parentId: null,
+    });
     const trashCases = [];
     if (process.env.SYNC_FIRST_TRASH === "1") {
       for (const type of ["note", "task", "issue", "project"]) for (const action of ["trash", "trash-edit", "delete", "delete-edit"]) {
@@ -639,6 +645,17 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       await b.page.locator(".nsync").waitFor({ state: "detached" });
       await panel(b);
       check((await syncNow(b)).state === "ok", "opening another note unblocks the transfer");
+      process.exitCode = failures.length ? 1 : 0;
+      return;
+    }
+    if (missingPlugin) {
+      const waiting = await syncNow(b);
+      check(waiting.state === "error" && /Travel costs/.test(waiting.text) && /Notible Tables/.test(waiting.text), "B names the pending table and plugin", waiting.text);
+      await syncNow(a);
+      check(/b local/.test(await content(a.page, n2.id)), "B sends its note despite missing Tables");
+      await install(b, tables);
+      check((await syncNow(b)).state === "ok", "installing Tables clears the warning");
+      check((await invoke(b.page, "get_object", { id: table.id }))?.title === "Travel costs", "B receives the pending table");
       process.exitCode = failures.length ? 1 : 0;
       return;
     }
