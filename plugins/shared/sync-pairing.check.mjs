@@ -89,3 +89,44 @@ export async function checkPairing(open, recover, reconnect, plugin) {
   fresh.set("peers", "new");
   assert.equal((await open(legacy, api)).get("peers"), "new");
 }
+
+export async function checkDriveRefresh(Sync, plugin) {
+  for (const reason of ["offline", "timeout", "Google token refresh failed: HTTP 503",
+    "Google refused the request: invalid_grant", "Google refresh refused: invalid_grant", "Google refresh refused: invalid_client"]) {
+    const storage = new Map([["refreshToken", "fixture"], ["key", "private"]]);
+    let attempts = 0;
+    const google = { accessToken: async () => {
+      if (++attempts === 1) throw Error(reason);
+      return { accessToken: "renewed" };
+    } };
+    const sync = new Sync({ storage, data: { sync: {} }, oauth: { google } });
+    const refused = reason.startsWith("Google refresh refused: ");
+    await assert.rejects(sync.remote.token(), refused ? /signed out/ : /still signed in/);
+    assert.equal(sync.remote.signedIn(), !refused);
+    assert.equal(storage.get("key"), "private");
+    if (!refused) assert.equal(await sync.remote.token(), "renewed");
+  }
+
+  // Run the real automatic retry callback with a fake clock and provider.
+  const instance = { ...plugin };
+  const storage = new Map([["refreshToken", "fixture"], ["key", "fixture"]]);
+  const register = () => ({ dispose() {} });
+  const google = { accessToken: async () => ({ accessToken: "recovered" }) };
+  const saved = globalThis.setTimeout;
+  let retry, result;
+  try {
+    globalThis.setTimeout = (fn, delay) => { if (delay === 45000) retry = fn; };
+    await instance.onload({ storage, data: { sync: {} }, oauth: { google },
+      events: { on: register }, commands: { register }, settings: { register } });
+    const sync = instance._sync;
+    sync.run = async () => { result = await sync.remote.token(); };
+    sync.retryDrive(sync.remote);
+    assert.ok(retry);
+    retry();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(result, "recovered");
+  } finally {
+    globalThis.setTimeout = saved;
+    instance.onunload();
+  }
+}

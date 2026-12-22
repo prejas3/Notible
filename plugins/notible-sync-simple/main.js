@@ -2206,17 +2206,18 @@ class Google {
     try {
       granted = await this.oauth.google.accessToken(PROVIDER, refresh);
     } catch (error) {
-      // A refresh token that Google will not honour is not a transient
-      // failure — it never recovers. Keeping it means the panel says
-      // "connected" and every cycle fails, with no button that fixes it.
-      //
-      // The case that made this necessary: upgrading from a version that
-      // used the device flow. That token was issued to a DIFFERENT OAuth
-      // client, so the new one cannot refresh it. Same for a grant the user
-      // revoked in their Google account.
+      // Only Core can distinguish Google's OAuth refusal from a proxy,
+      // timeout or server error. Older Core errors are ambiguous.
+      const refusal = /^Google refresh refused: (invalid_grant|invalid_client)$/.exec(String(error?.message ?? error));
+      if (!refusal || this.refreshToken !== refresh) {
+        const problem = new Error(t("Could not reach Google Drive. You’re still signed in. Automatic sync will retry when enabled."));
+        this.accessToken = null;
+        problem.retryDrive = this;
+        throw problem;
+      }
       await savePairing(this.storage, { refreshToken: undefined });
       this.accessToken = null;
-      throw new Error(t("Google would not renew this device's access, so it has been signed out. Sign in again. ({reason})", { reason: error.message || error }));
+      throw new Error(t("Google would not renew this device's access, so it has been signed out. Sign in again. ({reason})", { reason: refusal[1] }));
     }
     this.accessToken = granted.accessToken;
     this.expiresAt = Date.now() + (granted.expiresIn || 3600) * 1000;
@@ -2961,6 +2962,7 @@ export class Sync {
       this.setStatus("ok", detail || t("Nothing new on either side"), notes);
       return { pulled, skipped, notes, events, media, pushed, conflicts };
     } catch (error) {
+      if (error?.retryDrive === this.remote) this.retryDrive?.(this.remote);
       this.setStatus("error", error.message || String(error));
       throw error;
     } finally {
@@ -3497,6 +3499,13 @@ export default {
       if (!(context.storage.get("auto") ?? true) || !(sync.remote.signedIn())) return;
       sync.run().catch(() => {});
     };
+    sync.retryDrive = remote => {
+      if (this._sync !== sync || context.storage.get("auto") === false) return;
+      clearTimeout(this._driveTimer);
+      this._driveTimer = setTimeout(() => {
+        if (this._sync === sync && sync.remote === remote && !remote.accessToken) autoRun();
+      }, 45000);
+    };
     // A short native wait wakes us for remote writes. Keep the timer too:
     // network shares may miss notifications or refuse a watch entirely.
     sync.watchFolder = () => {
@@ -3531,6 +3540,7 @@ export default {
     clearInterval(this._timer);
     clearTimeout(this._watchTimer);
     clearTimeout(this._startTimer);
+    clearTimeout(this._driveTimer);
     clearTimeout(this._changeTimer);
     this._timer = null;
     for (const disposable of this._disposables ?? []) disposable.dispose?.();

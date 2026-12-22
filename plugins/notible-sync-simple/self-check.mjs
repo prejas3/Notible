@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { checkPairing } from "../shared/sync-pairing.check.mjs";
+import { checkPairing, checkDriveRefresh } from "../shared/sync-pairing.check.mjs";
 import plugin, { pairingStorage, recoverPairing, reconnect, Sync, SharedFolder, encodeKey, decodeKey, seal, unseal, safeParse, validateSnapshot, planApply, gunzip, mediaNamesIn, mediaNamesOf, mergeTableProps, mergeEmbeddedTables, nextBases, planConflicts, objectHash, keyFileWinner, pluralText, CHANGES_RECEIVED } from "./main.js";
 // SYNC-MERGE-A (Hive #5): main.js carries a copy of plugins/shared/sync-merge.js.
 import { inlinedBlock, sourceBlock } from "../../scripts/sync-merge-inline.mjs";
@@ -26,6 +26,7 @@ await import("../shared/sync-merge.check.mjs");
 // altogether fails with "Cannot read properties of undefined (reading 'id')",
 // which says nothing about the cause — so assert it here instead.
 const declared = JSON.parse(readFileSync(new URL("./plugin.json", import.meta.url), "utf8"));
+await checkDriveRefresh(Sync, plugin);
 await checkPairing(pairingStorage, recoverPairing, reconnect, plugin);
 assert.ok(plugin.manifest, "the entry module must export a manifest, not just onload");
 for (const field of ["id", "name", "version", "apiVersion", "description", "author"]) {

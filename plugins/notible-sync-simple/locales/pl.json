@@ -1,5 +1,6 @@
 {
   "strings": {
+    "Could not reach Google Drive. You’re still signed in. Automatic sync will retry when enabled.": "Nie udało się połączyć z Dyskiem Google. Logowanie pozostaje aktywne. Jeśli automatyczna synchronizacja jest włączona, ponowi próbę.",
     "Sync pauses when the workspace changes and after every restore, even from the latest backup. Your notes are safe here. Connect as a new device to avoid overwriting newer edits.": "Synchronizacja jest wstrzymywana po zmianie przestrzeni i po każdym przywróceniu danych, nawet z najnowszej kopii zapasowej. Twoje notatki są tutaj bezpieczne. Połącz się jako nowe urządzenie, aby nie nadpisać nowszych zmian.",
     "Connect as a new device": "Połącz jako nowe urządzenie",
     "Start a new connection? Deleted notes may return as copies.": "Rozpocząć nowe połączenie? Usunięte notatki mogą wrócić jako kopie.",

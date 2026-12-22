@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { checkPairing } from "../shared/sync-pairing.check.mjs";
+import { checkPairing, checkDriveRefresh } from "../shared/sync-pairing.check.mjs";
 import plugin, { leaveServer, pairingStorage, recoverPairing, reconnect, migrationKey, verifyDestination, canInvite, protocolProblem, ServerRemote, Sync, SharedFolder, encodeKey, decodeKey, seal, unseal, safeParse, validateSnapshot, planApply, gunzip, mediaNamesIn, mediaNamesOf, mergeTableProps, mergeEmbeddedTables, nextBases, planConflicts, objectHash, pluralText, CHANGES_IN, MERGED, EDITED_BOTH, HELD_BACK } from "./main.js";
 // SYNC-MERGE-A (Hive #5): main.js carries a copy of plugins/shared/sync-merge.js.
 import { inlinedBlock, sourceBlock } from "../../scripts/sync-merge-inline.mjs";
@@ -62,6 +62,7 @@ for (const status of [429, 401, 503, 200]) {
   assert.equal(notices.length, status === 200 ? 0 : 1);
   if (notices.length) assert.match(notices[0], /admin panel/);
 }
+await checkDriveRefresh(Sync, plugin);
 await checkPairing(pairingStorage, recoverPairing, reconnect, plugin);
 {
   const values = new Map([["key", "fixture"], ["refreshToken", "test-token"]]);

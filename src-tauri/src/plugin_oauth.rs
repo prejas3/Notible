@@ -113,6 +113,22 @@ pub struct GoogleAccessToken {
     pub expires_in: u64,
 }
 
+// Only a non-redirected response from Google's token endpoint can revoke
+// a saved grant. Never infer revocation from network text or an HTTP 5xx.
+fn read_refresh_response(status: u16, body: &str) -> Result<serde_json::Value, String> {
+    if matches!(status, 400 | 401) {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
+            if let Some(code @ ("invalid_grant" | "invalid_client")) = value["error"].as_str() {
+                return Err(format!("Google refresh refused: {code}"));
+            }
+        }
+    }
+    if status != 200 {
+        return Err(format!("Google token refresh failed: HTTP {status}"));
+    }
+    read_token_response(body)
+}
+
 /// Read a token response, turning Google's error shape into a message rather
 /// than a silent empty string.
 fn read_token_response(body: &str) -> Result<serde_json::Value, String> {
@@ -235,16 +251,20 @@ pub async fn plugin_google_access_token(
     form.insert("client_id", client_id.to_string());
     form.insert("client_secret", client_secret.to_string());
     form.insert("grant_type", "refresh_token".to_string());
-    let body = reqwest::Client::new()
+    let response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(30))
+        .build().map_err(|e| e.to_string())?
         .post("https://oauth2.googleapis.com/token")
         .form(&form)
         .send()
         .await
-        .map_err(|e| format!("Google token refresh failed: {e}"))?
-        .text()
+        .map_err(|e| format!("Google token refresh failed: {e}"))?;
+    let status = response.status().as_u16();
+    let body = response.text()
         .await
         .map_err(|e| e.to_string())?;
-    let value = read_token_response(&body)?;
+    let value = read_refresh_response(status, &body)?;
     Ok(GoogleAccessToken {
         access_token: string_field(&value, "access_token")?,
         expires_in: value
@@ -271,6 +291,18 @@ pub async fn plugin_google_revoke(refresh_token: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_requires_a_definitive_google_refusal() {
+        let revoked = r#"{"error":"invalid_grant","error_description":"expired"}"#;
+        for status in [302, 403, 429, 500, 503] {
+            assert!(read_refresh_response(status, revoked).unwrap_err().starts_with("Google token refresh failed"));
+        }
+        assert_eq!(read_refresh_response(400, revoked).unwrap_err(), "Google refresh refused: invalid_grant");
+        assert_eq!(read_refresh_response(401, r#"{"error":"invalid_client"}"#).unwrap_err(), "Google refresh refused: invalid_client");
+        assert!(read_refresh_response(401, "login").unwrap_err().starts_with("Google token refresh failed"));
+        assert!(read_refresh_response(200, r#"{"access_token":"fixture"}"#).is_ok());
+    }
 
     #[test]
     fn only_known_providers_are_accepted() {
