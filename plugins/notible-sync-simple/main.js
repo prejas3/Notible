@@ -2485,6 +2485,139 @@ export function prepareNotice(sync, next, disconnect = false) {
 }
 // </sync-place>
 
+// <sync-unread>
+// NO-487: a run that couldn't read another device's file is never "synced".
+// The same text in both plugins; plugins/shared/sync-unread.check.mjs runs it in each.
+const SNAPSHOT_FILE = /^device-.+\.json$/;
+const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export const readPauses = [500, 2000];
+
+/** The whole place failed, not one file: nothing can be said about a device. */
+function placeFailed(error) {
+  if (error?.retryDrive || (error?.code && error.code !== "http")) return true;
+  return error instanceof TypeError
+    || /Drive returned (401|429)|rateLimit|signed out|Not signed in|Sync folder unavailable|os error (3|53|64|67|1231|1326)\b/i.test(String(error?.message ?? error));
+}
+
+function unreadable(reason, cause) {
+  const error = new Error(cause?.message ?? String(cause));
+  error.unread = reason; // "closed" or "missing"
+  return error;
+}
+
+/**
+ * One device's snapshot, opened. A folder can hold a file that Syncthing,
+ * Nextcloud or a slow NAS is still copying: read it again, for as long as it
+ * keeps changing (up to about 10 s), before calling it unreadable.
+ */
+export async function openSnapshot(remote, key, file, patient = true) {
+  let last;
+  let previous;
+  for (let attempt = 0; ; attempt++) {
+    let bytes = null;
+    try { bytes = await remote.download(file.id); }
+    catch (error) {
+      if (placeFailed(error)) throw error;
+      last = unreadable("missing", error);
+    }
+    if (bytes) {
+      try { return await unseal(key, bytes); } catch (error) { last = unreadable("closed", error); }
+      if (remote.kind !== "folder") throw last; // Drive and the server never show half a file
+    }
+    const growing = bytes && previous && (bytes.length !== previous.length || bytes.some((byte, at) => byte !== previous[at]));
+    previous = bytes ?? previous;
+    if (!patient || attempt >= (growing ? 5 : readPauses.length)) throw last;
+    await settle(readPauses[Math.min(attempt, readPauses.length - 1)]);
+  }
+}
+
+const peerOfFile = (peers, file) => Object.entries(peers).find(([id, peer]) => peer.file === file.id || file.name === `device-${id}.json`)?.[1];
+
+/** Collects what one run couldn't read. `peers` is what earlier runs read. */
+function unreadFiles(sync, peers) {
+  const { storage } = sync.context;
+  const before = storage.get("unread") ?? {};
+  const found = new Map();
+  return {
+    found,
+    // A file that failed in this very version already had its patience.
+    patient: (file) => !file.modifiedTime || before[file.id]?.version !== file.modifiedTime,
+    /** False: this version was taken in before (with the previous key), so nothing is missing here. */
+    add(file, error) {
+      const peer = peerOfFile(peers, file);
+      if (file.modifiedTime && peer?.version === file.modifiedTime) return false;
+      found.set(file.id, { version: file.modifiedTime, name: peer?.name ?? "", reason: error.unread === "missing" ? "missing" : peer ? "damaged" : "key" });
+      return true;
+    },
+    async finish(relist) {
+      // A file that is gone by now belonged to a device that just left.
+      if ([...found.values()].some((item) => item.reason === "missing")) {
+        const left = new Set((await relist()).map((file) => file.id));
+        for (const id of [...found.keys()]) if (!left.has(id)) found.delete(id);
+      }
+      const next = {};
+      for (const [id, item] of found) next[id] = { ...item, ignored: Boolean(item.version && before[id]?.ignored && before[id].version === item.version) };
+      if (Object.keys(next).length || Object.keys(before).length) storage.set("unread", next);
+      sync.unread = Object.values(next).filter((item) => !item.ignored).map(({ name, reason }) => ({ name, reason }));
+      return sync.unread;
+    },
+  };
+}
+
+/** A leftover of an old device never changes; the user drops it in this version only. */
+export function ignoreUnread(sync) {
+  const { storage } = sync.context;
+  // Only what can be a leftover: a file the place can't give now may still arrive.
+  storage.set("unread", Object.fromEntries(Object.entries(storage.get("unread") ?? {}).map(([id, item]) => [id, { ...item, ignored: item.reason !== "missing" }])));
+  sync.unread = [];
+}
+
+function unreadText(unread) {
+  return [t("Not everything is synced."), ...unread.map(({ name, reason }) => {
+    const device = name ? `“${name}”` : t("another device");
+    if (reason === "missing") return t("The file from {device} can’t be read now. Sync will try again.", { device });
+    if (reason === "key") return t("The notes from {device} use another key, or its file is damaged.", { device });
+    return t("The file from {device} is damaged. Open Notible there, change any note and sync.", { device });
+  })].join(" ");
+}
+
+function keyProblem(code) {
+  const error = new Error(code === "not-empty"
+    ? t("Another device already keeps notes here. Enter its key, or choose an empty place.")
+    : code === "key-missing"
+      ? t("Another device keeps notes here, but the key file hasn’t arrived. Wait until the folder has finished copying, or sync on the other device first.")
+      : t("This key doesn’t open the notes already kept here, so nothing was sent. Enter the key from your other device."));
+  error.keyProblem = code;
+  return error;
+}
+
+/** Before a key is saved for a place: never a second key where notes are already kept. */
+export async function checkPlaceKey(remote, key, ownName) {
+  const files = (await remote.list()).filter((file) => SNAPSHOT_FILE.test(file.name));
+  if (!files.some((file) => file.name !== ownName)) return;
+  if (!key) throw keyProblem("not-empty");
+  for (const file of files) {
+    try { await openSnapshot(remote, key, file); return; }
+    catch (error) { if (!error.unread) throw error; }
+  }
+  throw keyProblem("wrong-key");
+}
+
+/** After a change of key, images sent under the old one can't be opened by anybody: send them again, once. */
+async function resendImages(sync, key, names, remote, folder) {
+  const { storage, data } = sync.context;
+  if (!storage.get("checkMedia")) return;
+  for (const name of names) {
+    const id = remote.get(`${name}.bin`);
+    if (!id) continue;
+    try { await unseal(key, await sync.remote.download(id)); continue; }
+    catch (error) { if (placeFailed(error)) throw error; }
+    await sync.remote.upload(`${name}.bin`, await seal(key, await data.sync.media.read(name)), id, folder);
+  }
+  storage.delete("checkMedia");
+}
+// </sync-unread>
+
 function transport(context, target) {
   if (!target) return new Google(context.storage, context.oauth);
   const api = context.data.sync.folder;
@@ -2525,6 +2658,8 @@ function targetControls(sync, container, render) {
 
       sync.target = next;
       sync.placeProblem = null;
+      sync.unread = [];
+      sync.keyProblem = sync.keyVersion = null;
       sync.moves = new Map();
       sync.moveFailed = false;
       await notify?.();
@@ -2825,21 +2960,59 @@ export class Sync {
    */
   async ensureKey() {
     const cached = this.context.storage.get("key");
-    if (cached) return decodeKey(cached);
-    const folder = await this.remote.folderId();
-    const mine = encodeKey(crypto.getRandomValues(new Uint8Array(32)));
-    if (!keyFileWinner(await this.remote.list(folder))) {
+    const { remote } = this;
+    const folder = await remote.folderId?.();
+    let files = await remote.list(folder);
+    this.strangeKey = false;
+    let winner = keyFileWinner(files);
+    if (!winner) {
+      // NO-487: Syncthing may bring the notes before the key. A second key
+      // here would split the devices. One that has the key puts it back.
+      if (!cached && files.some((file) => SNAPSHOT_FILE.test(file.name))) {
+        const { deviceId } = await this.context.data.sync.export();
+        if (files.some((file) => SNAPSHOT_FILE.test(file.name) && file.name !== `device-${deviceId}.json`)) throw keyProblem("key-missing");
+      }
+      const mine = cached ?? encodeKey(crypto.getRandomValues(new Uint8Array(32)));
       // ifAbsent: on the sandbox shared folder, where a second create would
       // overwrite the first key rather than sit beside it. Google ignores it.
-      await this.remote.upload(KEY_FILE, enc.encode(mine), undefined, folder, { ifAbsent: true });
+      await remote.upload(KEY_FILE, enc.encode(mine), undefined, folder, { ifAbsent: true });
+      // Read back either way: our own upload may have lost a race with a
+      // device that listed at the same instant.
+      files = await remote.list(folder);
+      winner = keyFileWinner(files);
+      if (!winner && cached) { this.listed = files; return decodeKey(cached); }
+      if (!winner) throw new Error(this.target ? t("Sync folder unavailable.") : t("The key file could not be created on your Drive."));
     }
-    // Read back either way: our own upload may have lost a race with a
-    // device that listed at the same instant.
-    const winner = keyFileWinner(await this.remote.list(folder));
-    if (!winner) throw new Error(this.target ? t("Sync folder unavailable.") : t("The key file could not be created on your Drive."));
-    const text = dec.decode(await this.remote.download(winner.id));
-    const bytes = decodeKey(text);
-    await savePairing(this.context.storage, { key: encodeKey(bytes) });
+    this.listed = files;
+    const version = `${winner.id} ${winner.modifiedTime}`;
+    if (cached && winner.modifiedTime && this.keyVersion === version) return decodeKey(cached);
+    let bytes;
+    for (let attempt = 0; !bytes; attempt++) {
+      try { bytes = decodeKey(dec.decode(await remote.download(winner.id))); }
+      catch (error) {
+        if (placeFailed(error)) throw error;
+        if (attempt < readPauses.length) { await settle(readPauses[attempt]); continue; }
+        if (cached) { this.strangeKey = true; return decodeKey(cached); }
+        throw keyProblem("key-missing"); // half a key file is a file still being copied
+      }
+    }
+    const key = encodeKey(bytes);
+    if (cached && cached !== key) {
+      // Two devices started apart, then their folders met. The file is the one
+      // key every device sees, so move to it, but only when it opens the
+      // others' notes: a foreign key file must not lock this device out.
+      const others = files.filter((file) => SNAPSHOT_FILE.test(file.name));
+      const { deviceId } = await this.context.data.sync.export();
+      let opens = !others.some((file) => file.name !== `device-${deviceId}.json`);
+      for (const file of others) if (!opens) opens = await openSnapshot(remote, bytes, file).then(() => true, (error) => { if (error.unread) return false; throw error; });
+      if (!opens) { this.strangeKey = true; return decodeKey(cached); }
+      this.context.storage.set("checkMedia", true);
+      await savePairing(this.context.storage, { key });
+      this.pushedDigest = undefined;
+      this.seen = new Map();
+      this.context.ui?.notice?.(t("Two keys met in this place. This device now uses the shared one and sends its notes again."), { timeoutMs: 10_000 });
+    } else if (!cached) await savePairing(this.context.storage, { key });
+    this.keyVersion = version;
     return bytes;
   }
 
@@ -2881,6 +3054,8 @@ export class Sync {
     }
     const folder = await this.remote.mediaFolderId();
     const remote = new Map((this.mediaListing ?? await this.remote.list(folder)).map((file) => [file.name, file.id]));
+    try { await resendImages(this, key, wanted.filter((name) => !missing.includes(name)), remote, folder); }
+    catch (error) { notes.push(`media: ${error?.message || String(error)}`); }
 
     let pulled = 0;
     for (const name of missing) {
@@ -2923,6 +3098,11 @@ export class Sync {
     return emptyPlace(await remote.list(), deviceId, role, location);
   }
 
+  /** `[{ name, reason }]` of the last run, for the page's `unread`. */
+  unread = [];
+
+  ignoreUnread() { ignoreUnread(this); }
+
   keepOldPlace() {
     const move = this.placeProblem;
     if (move?.code === "moved") this.context.storage.set("keptMove:" + move.device, move.time);
@@ -2943,11 +3123,14 @@ export class Sync {
     const events = [];
     try {
       this.setStatus("busy", t("Synchronising…"));
+      this.keyProblem = null;
       const key = await this.ensureKey();
       const local = await this.context.data.sync.export();
+      const listed = this.listed;
+      this.listed = null;
       // Snapshots only: the key file lives in this folder too, and feeding it
       // to `unseal` would put a permanent complaint in the status line.
-      const files = (await this.remote.list()).filter((file) => /^device-.+\.json$/.test(file.name));
+      const files = (listed ?? await this.remote.list()).filter((file) => /^device-.+\.json$/.test(file.name));
       const mine = `device-${local.deviceId}.json`;
 
       await checkMoves(this, key, local.deviceId);
@@ -2997,6 +3180,9 @@ export class Sync {
         exportById: async (ids) => new Map((await this.context.data.sync.export()).objects.filter((o) => ids.has(o.id)).map((o) => [o.id, o])),
       };
       let merged = 0;
+      const unread = unreadFiles(this, peers);
+      let opened = 0;
+      let refused = false;
 
       for (const file of files) {
         if (file.name === mine) continue;
@@ -3005,11 +3191,14 @@ export class Sync {
         // not stop the others or this device's own push, and must never be
         // read as "that device deleted everything".
         try {
-          const raw = await unseal(key, await this.remote.download(file.id));
+          const raw = await openSnapshot(this.remote, key, file, unread.patient(file));
+          opened += 1;
           const validated = { ...validateSnapshot(raw, types), ...readLineage(raw) };
           peers[validated.deviceId] = {
             name: validated.deviceName || peers[validated.deviceId]?.name || "",
             writtenAt: validated.writtenAt,
+            file: file.id,
+            version: peers[validated.deviceId]?.file === file.id ? peers[validated.deviceId].version : undefined,
           };
           if (validated.rejected.length) notes.push(`${file.name}: skipped ${validated.rejected.length} object${validated.rejected.length === 1 ? "" : "s"}`);
           const { apply, deferred } = planApply(validated, this.openObjectId);
@@ -3036,11 +3225,18 @@ export class Sync {
           this.context.storage.set(`bases:${validated.deviceId}`, result.next.bases);
           this.context.storage.set(`tableBases:${validated.deviceId}`, result.next.tables);
           // Held back (open note) or lost to a newer local edit: offer again.
-          if (!deferred.length && !result.retry && !quota) this.seen.set(file.id, file.modifiedTime);
+          if (!deferred.length && !result.retry && !quota) {
+            this.seen.set(file.id, file.modifiedTime);
+            peers[validated.deviceId].version = file.modifiedTime;
+          }
         } catch (error) {
+          if (placeFailed(error)) throw error;
+          if (error.unread) { if (!unread.add(file, error)) continue; }
+          else refused = true;
           notes.push(`${file.name}: ${error?.message || String(error)}`);
         }
       }
+      await unread.finish(() => this.remote.list());
       // Only a failed download of our own snapshot blocks replacing it.
       // Propagate the original transport error instead of hiding its cause.
       await io.published;
@@ -3092,9 +3288,14 @@ export class Sync {
       ].filter(Boolean).join(" · ");
       if (this.remote.conflicted) notes.push(t("Ignored conflicted copies in the sync folder."));
       if (this.placeProblem?.code === "moved") this.setStatus("error", t("Another device may have moved. Check its sync location. Sync here continues."), notes);
+      else if (this.unread.length) this.setStatus("error", unreadText(this.unread), notes);
+      else if (refused || this.strangeKey) this.setStatus("error", this.strangeKey
+        ? t("The key file here doesn’t open any notes. Sync goes on with the key this device has. Don’t add another device yet.")
+        : t("Not everything is synced. Changes from another device were refused here."), notes);
       else this.setStatus(pendingImages ? "error" : "ok", pendingImages ? notes.join(" ") : detail || t("Nothing new on either side"), pendingImages ? [] : notes);
       return { pulled, skipped, notes, events, media, pushed, conflicts };
     } catch (error) {
+      this.keyProblem = error?.keyProblem ?? null;
       if (error?.retryDrive === this.remote) this.retryDrive?.(this.remote);
       if (this.target?.path) this.placeProblem = folderProblem(error, this.target.path, !!this.remote.listedMedia) ?? this.placeProblem;
       this.setStatus("error", error.message || String(error));
@@ -3329,8 +3530,11 @@ function mountPanel(sync, container) {
       signIn.disabled = false;
     }
   };
+  const ignore = element("button", { type: "button", textContent: t("Don’t show this for these files again"), hidden: true });
+  ignore.onclick = () => { sync.ignoreUnread(); sync.run().catch(() => {}); };
+  ignore.style.justifySelf = ignore.style.alignSelf = "start";
   const nowRow = element("div", { className: "nsync-now__row" });
-  root.append(element("section", { className: "nsync-now" }, [summary, nowRow, status, details]));
+  root.append(element("section", { className: "nsync-now" }, [summary, nowRow, status, ignore, details]));
 
   // This device's name and every other device's last upload -- the answer to
   // "did the other machine actually send it?". Kept outside render() so an
@@ -3365,13 +3569,14 @@ function mountPanel(sync, container) {
   };
 
   const paint = ({ state, text, notes = [] }) => {
+    ignore.hidden = state !== "error" || !sync.unread.some((item) => item.reason !== "missing");
     const ready = sync.remote.signedIn();
     const lastSync = sync.context.storage.get("lastSync");
     summary.dataset.state = ready ? state : "idle";
     summaryText.textContent = !ready
       ? t("Not set up")
       : state === "busy" ? t("Synchronising…")
-        : state === "error" ? t("Sync failed")
+        : state === "error" ? (sync.unread.length ? t("Needs attention") : t("Sync failed"))
           : lastSync ? `Synced · ${when(lastSync)}` : t("Not synchronised yet");
     now.disabled = !ready || state === "busy";
     if (ready) {

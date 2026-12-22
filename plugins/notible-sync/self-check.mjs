@@ -548,3 +548,6 @@ console.log("Notible Sync self-check passed.");
 
 import { checkPlaces } from "../shared/sync-place.check.mjs";
 await checkPlaces(await import("./main.js"), false);
+
+import { checkUnread } from "../shared/sync-unread.check.mjs";
+await checkUnread(await import("./main.js"), false);

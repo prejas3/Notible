@@ -1,5 +1,14 @@
 {
   "strings": {
+    "Not everything is synced.": "Nie wszystko jest zsynchronizowane.",
+    "The file from {device} can’t be read now. Sync will try again.": "Nie można teraz odczytać pliku z urządzenia: {device}. Synchronizacja spróbuje ponownie.",
+    "The file from {device} is damaged. Open Notible there, change any note and sync.": "Plik z urządzenia {device} jest uszkodzony. Otwórz tam Notible, zmień dowolną notatkę i zsynchronizuj.",
+    "Not everything is synced. Changes from another device were refused here.": "Nie wszystko jest zsynchronizowane. Zmiany z innego urządzenia zostały tu odrzucone.",
+    "Don’t show this for these files again": "Nie pokazuj tego więcej dla tych plików",
+    "Another device already keeps notes here. Enter its key, or choose an empty place.": "Inne urządzenie ma już tu notatki. Wpisz jego klucz albo wybierz puste miejsce.",
+    "This key doesn’t open the notes already kept here, so nothing was sent. Enter the key from your other device.": "Ten klucz nie otwiera notatek, które już tu są, więc nic nie wysłano. Wpisz klucz z drugiego urządzenia.",
+    "Another device keeps notes here, but the key file hasn’t arrived. Wait until the folder has finished copying, or sync on the other device first.": "Inne urządzenie ma tu notatki, ale plik klucza jeszcze nie dotarł. Poczekaj, aż folder skończy się kopiować, albo najpierw zsynchronizuj drugie urządzenie.",
+    "The notes from {device} use another key, or its file is damaged.": "Notatki z urządzenia {device} mają inny klucz albo ich plik jest uszkodzony.",
     "No other device has synced here yet. Start here as the first device?": "Żadne inne urządzenie nie synchronizowało tu jeszcze danych. Zacząć jako pierwsze urządzenie?",
     "Keep using this location": "Nadal używaj tej lokalizacji",
     "Another device moved. Sync here is paused. Choose the new location or keep using this one.": "Inne urządzenie zmieniło lokalizację. Synchronizacja tutaj jest wstrzymana. Wybierz nową lokalizację lub nadal używaj tej.",

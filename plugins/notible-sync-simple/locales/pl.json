@@ -1,5 +1,17 @@
 {
   "strings": {
+    "Not everything is synced.": "Nie wszystko jest zsynchronizowane.",
+    "The file from {device} can’t be read now. Sync will try again.": "Nie można teraz odczytać pliku z urządzenia: {device}. Synchronizacja spróbuje ponownie.",
+    "The file from {device} is damaged. Open Notible there, change any note and sync.": "Plik z urządzenia {device} jest uszkodzony. Otwórz tam Notible, zmień dowolną notatkę i zsynchronizuj.",
+    "Not everything is synced. Changes from another device were refused here.": "Nie wszystko jest zsynchronizowane. Zmiany z innego urządzenia zostały tu odrzucone.",
+    "Don’t show this for these files again": "Nie pokazuj tego więcej dla tych plików",
+    "Another device already keeps notes here. Enter its key, or choose an empty place.": "Inne urządzenie ma już tu notatki. Wpisz jego klucz albo wybierz puste miejsce.",
+    "This key doesn’t open the notes already kept here, so nothing was sent. Enter the key from your other device.": "Ten klucz nie otwiera notatek, które już tu są, więc nic nie wysłano. Wpisz klucz z drugiego urządzenia.",
+    "Another device keeps notes here, but the key file hasn’t arrived. Wait until the folder has finished copying, or sync on the other device first.": "Inne urządzenie ma tu notatki, ale plik klucza jeszcze nie dotarł. Poczekaj, aż folder skończy się kopiować, albo najpierw zsynchronizuj drugie urządzenie.",
+    "The notes from {device} use another key, or its file is damaged.": "Notatki z urządzenia {device} mają inny klucz albo ich plik jest uszkodzony.",
+    "Needs attention": "Wymaga uwagi",
+    "The key file here doesn’t open any notes. Sync goes on with the key this device has. Don’t add another device yet.": "Plik klucza w tym miejscu nie otwiera żadnych notatek. Synchronizacja używa dalej klucza tego urządzenia. Nie dodawaj na razie kolejnego urządzenia.",
+    "Two keys met in this place. This device now uses the shared one and sends its notes again.": "W tym miejscu spotkały się dwa klucze. To urządzenie używa teraz wspólnego i wysyła swoje notatki ponownie.",
     "No other device has synced here yet. Start here as the first device?": "Żadne inne urządzenie nie synchronizowało tu jeszcze danych. Zacząć jako pierwsze urządzenie?",
     "Another device may have moved. Check its sync location. Sync here continues.": "Inne urządzenie mogło zmienić lokalizację. Sprawdź jego ustawienia. Synchronizacja trwa.",
     "Other devices could not be notified. Change the sync location on each device.": "Nie udało się powiadomić pozostałych urządzeń. Zmień lokalizację synchronizacji na każdym urządzeniu.",
