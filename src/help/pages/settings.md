@@ -28,7 +28,7 @@ Turn built-in plugins on and off, install from the market, and change each plugi
 
 ## Sync
 
-When Notible Sync or Sync Simple is on, its settings have their own section here, **Sync**: your account, the pairing key and how often it synchronises.
+When Notible Sync or Sync Simple is on, its settings have their own section here, **Sync**: your account, the workspace key and how often it synchronises.
 
 ## AI assistants
 

@@ -25,7 +25,7 @@ const serverDir = path.join(repo, "services/notible-server");
 const pluginDir = path.join(repo, "plugins/notible-sync");
 const ROOT = process.env.NOTIBLE_SANDBOX_ROOT || path.join(os.tmpdir(), "notible-sandboxes");
 const RUN = `${process.pid.toString(36)}-${randomBytes(3).toString("hex")}`;
-const folderPath = path.join(ROOT, ".shared", `claude-server-${RUN}`);
+const folderPath = path.join(ROOT, ".shared", `codex-server-${RUN}`);
 const exchange = path.join(folderPath, "Notible Sync");
 const SIZE = process.env.SYNC_SIZE || "1024x700";
 const SHOTS = process.env.SYNC_SHOTS;
@@ -40,7 +40,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ------------------------------------------------------------------ server
 
-const temp = mkdtempSync(path.join(os.tmpdir(), "claude-notible-server-"));
+const temp = mkdtempSync(path.join(os.tmpdir(), "codex-notible-server-"));
 const data = path.join(temp, "data");
 const secret = path.join(temp, "admin-password");
 writeFileSync(secret, randomBytes(18).toString("base64url"));
@@ -105,6 +105,7 @@ const cli = (...args) => JSON.parse(execFileSync(process.execPath, ["src/cli.ts"
 
 async function open(name) {
   if (existsSync(path.join(ROOT, name))) throw new Error(`sandbox ${name} already exists; not this run's, left alone`);
+  console.log("Sandbox", name);
   owned.set(name, null);
   const info = JSON.parse(sandboxCli("start", name, "--size", SIZE));
   owned.set(name, info.pid);
@@ -182,7 +183,7 @@ async function shoot(page, file) {
   mkdirSync(SHOTS, { recursive: true });
   await page.evaluate(() => document.querySelector(".nsync-server-step")?.scrollIntoView({ block: "start" }));
   await page.waitForTimeout(300);
-  await page.screenshot({ path: path.join(SHOTS, `${SIZE}-${THEME}-${file}.png`) });
+  await page.screenshot({ mask: [page.locator(".nsync-key, .nsync-invite, .nsync-server input")], path: path.join(SHOTS, `${SIZE}-${THEME}-${file}.png`) });
 }
 
 async function setName({ page }, name) {
@@ -241,8 +242,8 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     if (existsSync(folderPath)) throw new Error(`${folderPath} already exists; not this run's`);
     mkdirSync(folderPath, { recursive: true });
     ownFolder = true;
-    a = await open(`claude-srv-a-${RUN}`);
-    b = await open(`claude-srv-b-${RUN}`);
+    a = await open(`codex-srv-a-${RUN}`);
+    b = await open(`codex-srv-b-${RUN}`);
     await install(a);
     await install(b);
     for (const s of [a, b]) await setAuto(s, false);
@@ -304,6 +305,18 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     // 4. B moves from Drive (its default) with local data; a cancelled confirm pairs nothing.
     const n2 = await invoke(b.page, "create_object", { type: "note", title: "Made on B before the server", content: doc("b local"), props: "{}", parentId: null });
     sandboxCli("dialogs", b.name, "cancel");
+    await checkServer(b, origin, new URL(link).searchParams.get("c"));
+    check(await b.page.getByRole("button", { name: "Join an existing vault", pressed: true }).count() === 1, "join is visibly selected by default");
+    check(await b.page.locator("#nsync-pairing-key").count() === 0, "no second key entry during setup");
+    await shoot(b.page, "join");
+    await b.page.getByRole("button", { name: "Pair this device" }).click();
+    await b.page.locator(".nsync-server .nsync-error:not(:empty)").waitFor();
+    check((await b.page.locator(".nsync-server .nsync-error").innerText()).includes("workspace key"), "empty key stops before redemption");
+    const field = b.page.locator("#nsync-move-key");
+    await field.fill("A".repeat(52));
+    await b.page.getByRole("button", { name: "Show key" }).click();
+    check(await field.evaluate(el => el.scrollWidth <= el.clientWidth), "all 52 characters fit");
+    await field.fill("");
     await checkServer(b, "", link);
     check(await b.page.getByText("Its own certificate matches the pairing link:").isVisible(), "B checks the fingerprint against the link");
     await shoot(b.page, "4-pair-from-link");

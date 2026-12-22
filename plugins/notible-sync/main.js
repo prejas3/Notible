@@ -125,7 +125,7 @@ export function decodeKey(text) {
   const out = [];
   for (const character of clean) {
     const index = ALPHABET.indexOf(character);
-    if (index < 0) throw new Error(`Recovery key contains an unusable character: ${character}`);
+    if (index < 0) throw new Error(t("The workspace key contains an invalid character."));
     value = (value << 5) | index;
     bits += 5;
     if (bits >= 8) {
@@ -133,7 +133,7 @@ export function decodeKey(text) {
       bits -= 8;
     }
   }
-  if (out.length !== 32) throw new Error(`Recovery key must decode to 32 bytes, got ${out.length}.`);
+  if (out.length !== 32) throw new Error(t("The workspace key must decode to 32 bytes."));
   return new Uint8Array(out);
 }
 
@@ -180,7 +180,7 @@ export async function unseal(keyBytes, bytes) {
   } catch {
     // Wrong key and tampering are indistinguishable here, and should be:
     // both mean "do not write this to the database".
-    throw new Error("This snapshot was not written by a paired device, or the recovery key is wrong.");
+    throw new Error(t("This snapshot was not written by a paired device, or the workspace key is wrong."));
   }
   return safeParse(dec.decode(await gunzip(plain)));
 }
@@ -2863,15 +2863,15 @@ function serverSetup(sync, container, render) {
   const guide = element("p");
   function selectMode(join) {
     state.join = join;
-    joining.disabled = join;
-    first.disabled = !join;
+    joining.setAttribute("aria-pressed", String(join));
+    first.setAttribute("aria-pressed", String(!join));
     guide.textContent = join ? t("On the connected device, open Settings → Sync → Own server → Add a device. Paste the private link below. Or enter the address, pairing code and workspace key.") :
       storage.get("key") ? "" : t("First device? Enter an admin code for an empty vault. We will create a workspace key and upload your data. Save the key after pairing.");
   }
-  selectMode(state.join ?? false);
+  selectMode(state.join ?? true);
   joining.onclick = () => selectMode(true);
   first.onclick = () => selectMode(false);
-  form.append(element("div", { className: "nsync-actions" }, [joining, first]), guide, element("p", { textContent: t("Back up this device first. Sync downloads the vault, merges by ID and uploads the result. Distinct items from both sides stay. For the same item, the newer edit wins and the older edit may become a conflict copy. Deletions sync too.") }));
+  form.append(element("div", { className: "nsync-actions" }, [joining, first]), guide, element("p", { className: "nsync-hint", textContent: t("On first join, a trashed note may return. If another device permanently deleted a note, unsynced edits here may be lost.") }), element("p", { textContent: t("Back up this device first. Sync downloads the vault, merges by ID and uploads the result. Distinct items from both sides stay. For the same item, the newer edit wins and the older edit may become a conflict copy. Deletions sync too.") }));
   const address = element("input", { id: "nsync-server-address", type: "text", placeholder: "https://notible.local:7443", value: state.origin ?? "", spellcheck: false, autocomplete: "off" });
   const code = element("input", { id: "nsync-server-code", type: "text", placeholder: t("Pairing code or notible://pair link"), value: state.code ?? "", spellcheck: false, autocomplete: "off" });
   const accessId = element("input", { id: "nsync-access-id", type: "text", placeholder: t("Client ID"), value: state.access?.id ?? "", spellcheck: false, autocomplete: "off" });
@@ -2891,7 +2891,7 @@ function serverSetup(sync, container, render) {
     const caret = before + Math.max(0, Math.ceil(before / size) - 1);
     input.setSelectionRange(caret, caret);
   };
-  const count = element("span", { textContent: "0 / 52" });
+  const count = element("span", { className: "nsync-hint", textContent: "0 / 52" });
   const reveal = element("button", { type: "button", textContent: t("Show key") });
   reveal.onclick = () => {
     keyInput.type = keyInput.type === "password" ? "text" : "password";
@@ -3047,7 +3047,7 @@ function serverSetup(sync, container, render) {
     address,
     element("label", { className: "nsync-hint", htmlFor: "nsync-server-code", textContent: t("Pairing code, or paste the whole link") }),
     code,
-    ...(!storage.get("key") ? [element("label", { htmlFor: keyInput.id, textContent: t("Workspace key") }), keyInput, element("div", { className: "nsync-actions" }, [reveal, count])] : []),
+    ...(!storage.get("key") ? [element("label", { className: "nsync-hint", htmlFor: keyInput.id, textContent: t("Workspace key") }), keyInput, element("div", { className: "nsync-actions" }, [reveal, count])] : []),
     advanced,
     element("div", { className: "nsync-actions" }, [probe, cancel]),
     progress,
@@ -3531,6 +3531,8 @@ const styles = `
 .nsync button:hover:not(:disabled) { border-color: var(--notible-accent); background: var(--notible-hover); }
 .nsync button:focus-visible,
 .nsync input:focus-visible { outline: 2px solid var(--notible-accent); outline-offset: 2px; }
+.nsync button[aria-pressed="true"] { border-color: var(--notible-accent); color: var(--notible-accent); font-weight: 650; }
+.nsync #nsync-move-key[type="text"] { max-width: none; font: 11px monospace; letter-spacing: 0; }
 .nsync button:disabled { cursor: not-allowed; opacity: .46; }
 .nsync .nsync-button--primary {
   border-color: var(--notible-accent);
@@ -3814,7 +3816,7 @@ function mountPanel(sync, container) {
         error,
       );
     }
-    body.append(pairing);
+    if (!sync.serverSetup) body.append(pairing);
 
     // --- run
     const runState = sync.status.state === "busy"
