@@ -99,6 +99,24 @@ const occupied = { list: async () => [{ id: "snapshot" }], download: async () =>
 await verifyDestination(occupied, encodeKey(key));
 await assert.rejects(verifyDestination(occupied, encodeKey(raw)), /does not match/);
 await assert.rejects(verifyDestination(occupied), /key is missing/);
+// Joining must fail before changing the local selection, even after a
+// successful first download. Exercise only the existing read-only preflight.
+{
+  const local = new Map([["syncFolder", "original"], ["key", encodeKey(key)]]);
+  const before = [...local];
+  const remote = {
+    ...occupied,
+    list: async () => [{ id: "first" }, { id: "second" }],
+    download: async id => {
+      if (id === "second") throw new Error("connection interrupted");
+      return sealed;
+    },
+  };
+  await assert.rejects(verifyDestination(remote, encodeKey(key), [], local), /connection interrupted/);
+  assert.deepEqual([...local], before);
+  await assert.rejects(verifyDestination(remote, encodeKey(raw), [], local), /does not match/);
+  assert.deepEqual([...local], before);
+}
 const empty = { list: async () => [], mediaFolderId: async () => "media/" };
 // Both clients finish listing an empty vault before either conditional PUT.
 {
