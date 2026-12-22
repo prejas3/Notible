@@ -2464,7 +2464,7 @@ export async function reconnect(context, recovery) {
 }
 
 function restoredPanel(plugin, context, container, recovery) {
-  const root = element("section", { className: "nsync-restore" });
+  const root = element("section", { className: "nsync-safety nsync-restore" }, [element("style", { textContent: styles })]);
   root.append(element("p", { role: "alert", textContent: t("Sync paused after a backup restore or workspace change. Your notes are safe here. Sync won’t send or download changes because the restored data could overwrite newer edits.") }));
   if (recovery.key) {
     const value = element("code", { hidden: true });
@@ -2480,7 +2480,7 @@ function restoredPanel(plugin, context, container, recovery) {
       try { await navigator.clipboard.writeText(recovery.key); copy.textContent = t("Copied"); }
       catch { copy.textContent = t("Copy unavailable"); }
     };
-    root.append(show, copy, element("p", {}, [value]));
+    root.append(element("div", { className: "nsync-actions" }, [show, copy]), value);
   }
   const connect = element("button", { type: "button", textContent: t("Connect as a new device") });
   let active = true;
@@ -2516,7 +2516,7 @@ export async function recoverPairing(context, reset) {
 }
 
 function recoveryPanel(plugin, context, container, key) {
-  const root = element("section", {});
+  const root = element("section", { className: "nsync-safety" }, [element("style", { textContent: styles })]);
   const message = element("p", { role: "alert", textContent: t("Notible can’t read the saved pairing on this Windows account. Your notes are safe. Retry to keep the pairing.") });
   root.append(message);
   if (key) root.append(element("p", { textContent: t("Save this key privately before resetting.") }), element("code", { textContent: key }));
@@ -2545,7 +2545,7 @@ function recoveryPanel(plugin, context, container, key) {
   }
   retry.onclick = () => attempt(false);
   reset.onclick = () => attempt(true);
-  root.append(retry, reset);
+  root.append(element("div", { className: "nsync-actions" }, [retry, reset]));
   container.append(root);
   return { dispose() { active = false; root.remove(); panel?.dispose(); } };
 }
@@ -2967,6 +2967,24 @@ const styles = `
  * right. The old numbered 01-04 setup read as a wizard long after setup was
  * done.
  */
+.nsync-safety {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 12px;
+  color: var(--notible-text);
+}
+.nsync-safety p { margin: 0; line-height: 1.55; }
+.nsync-safety code {
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  padding: 10px 11px;
+  border: 1px solid var(--notible-border);
+  border-radius: 8px;
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  user-select: text;
+}
 .nsync {
   display: grid;
   gap: 20px;
@@ -3040,7 +3058,7 @@ const styles = `
 .nsync-step__badge { flex: 0 0 auto; margin-left: auto; color: var(--notible-muted); font-size: 13px; }
 .nsync p { max-width: 76ch; margin: 0; color: var(--notible-muted); font-size: 13px; line-height: 1.55; }
 .nsync-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-top: 2px; }
-.nsync button {
+:is(.nsync, .nsync-safety) button {
   min-height: 32px;
   padding: 6px 12px;
   border: 1px solid var(--notible-border);
@@ -3052,11 +3070,11 @@ const styles = `
   cursor: pointer;
   transition: background-color 160ms ease, border-color 160ms ease;
 }
-.nsync button:hover:not(:disabled) { border-color: var(--notible-accent); background: var(--notible-hover); }
-.nsync button:focus-visible,
+:is(.nsync, .nsync-safety) button:hover:not(:disabled) { border-color: var(--notible-accent); background: var(--notible-hover); }
+:is(.nsync, .nsync-safety) button:focus-visible,
 .nsync input:focus-visible,
 .nsync summary:focus-visible { outline: 2px solid var(--notible-accent); outline-offset: 2px; }
-.nsync button:disabled { cursor: not-allowed; opacity: .46; }
+:is(.nsync, .nsync-safety) button:disabled { cursor: not-allowed; opacity: .46; }
 .nsync .nsync-button--primary {
   border-color: var(--notible-accent);
   background: var(--notible-accent);

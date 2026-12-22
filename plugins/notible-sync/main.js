@@ -2770,7 +2770,7 @@ function confirmDisconnect(ui, key) {
       title: t("Disconnect"),
       mount({ container }) {
         const cancel = element("button", { type: "button", textContent: t("Cancel") });
-        const remove = element("button", { type: "button", textContent: t("Disconnect and remove key") });
+        const remove = element("button", { className: "nsync-button--danger", type: "button", textContent: t("Disconnect and remove key") });
         const actions = element("div", { className: "nsync-actions" }, [cancel]);
         const warning = element("p", { textContent: t("Disconnect removes the workspace key from this device. If no other device has it and you haven’t saved a copy, you won’t be able to open the server data again. Your local notes will stay here.") });
         const value = element("code", { hidden: true });
@@ -2792,7 +2792,7 @@ function confirmDisconnect(ui, key) {
           actions.append(show, copy);
         }
         actions.append(remove);
-        container.append(warning, value, actions);
+        container.append(element("div", { className: "nsync-safety nsync-disconnect" }, [warning, value, actions]));
         cancel.focus();
         return { dispose() { value.textContent = ""; resolve(false); } };
       },
@@ -3374,7 +3374,7 @@ export async function reconnect(context, recovery) {
 }
 
 function restoredPanel(plugin, context, container, recovery) {
-  const root = element("section", { className: "nsync-restore" });
+  const root = element("section", { className: "nsync-safety nsync-restore" }, [element("style", { textContent: styles })]);
   root.append(element("p", { role: "alert", textContent: t("Sync paused after a backup restore or workspace change. Your notes are safe here. Sync won’t send or download changes because the restored data could overwrite newer edits.") }));
   if (recovery.key) {
     const value = element("code", { hidden: true });
@@ -3390,7 +3390,7 @@ function restoredPanel(plugin, context, container, recovery) {
       try { await navigator.clipboard.writeText(recovery.key); copy.textContent = t("Copied"); }
       catch { copy.textContent = t("Copy unavailable"); }
     };
-    root.append(show, copy, element("p", {}, [value]));
+    root.append(element("div", { className: "nsync-actions" }, [show, copy]), value);
   }
   const connect = element("button", { type: "button", textContent: t("Connect as a new device") });
   let active = true;
@@ -3426,7 +3426,7 @@ export async function recoverPairing(context, reset) {
 }
 
 function recoveryPanel(plugin, context, container, key) {
-  const root = element("section", {});
+  const root = element("section", { className: "nsync-safety" }, [element("style", { textContent: styles })]);
   const message = element("p", { role: "alert", textContent: t("Notible can’t read the saved pairing on this Windows account. Your notes are safe. Retry to keep the pairing.") });
   root.append(message);
   if (key) root.append(element("p", { textContent: t("Save this key privately before resetting.") }), element("code", { textContent: key }));
@@ -3455,7 +3455,7 @@ function recoveryPanel(plugin, context, container, key) {
   }
   retry.onclick = () => attempt(false);
   reset.onclick = () => attempt(true);
-  root.append(retry, reset);
+  root.append(element("div", { className: "nsync-actions" }, [retry, reset]));
   container.append(root);
   return { dispose() { active = false; root.remove(); panel?.dispose(); } };
 }
@@ -3911,6 +3911,38 @@ const styles = `
  * ribbon, no card-inside-a-card, and no title (the settings navigation
  * already names this screen).
  */
+.nsync-safety {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 12px;
+  color: var(--notible-text);
+}
+.nsync-safety p { margin: 0; line-height: 1.55; }
+.nsync-safety code {
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  padding: 10px 11px;
+  border: 1px solid var(--notible-border);
+  border-radius: 8px;
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  user-select: text;
+}
+.nsync-disconnect {
+  box-sizing: border-box;
+  width: min(640px, calc(100vw - 52px));
+  padding: 16px 16px 0;
+  gap: 16px;
+}
+.nsync-disconnect .nsync-actions {
+  justify-self: stretch;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0 -16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--notible-border);
+}
 .nsync {
   display: grid;
   gap: 14px;
@@ -3976,7 +4008,7 @@ const styles = `
 .nsync-step p { max-width: 66ch; margin: 0; color: var(--notible-muted); font-size: 13px; line-height: 1.55; }
 .nsync-actions,
 .nsync-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-.nsync button {
+:is(.nsync, .nsync-safety) button {
   min-height: 32px;
   padding: 6px 11px;
   border: 1px solid var(--notible-border);
@@ -3988,12 +4020,12 @@ const styles = `
   cursor: pointer;
   transition: background-color 160ms ease, border-color 160ms ease;
 }
-.nsync button:hover:not(:disabled) { border-color: var(--notible-accent); background: var(--notible-hover); }
-.nsync button:focus-visible,
+:is(.nsync, .nsync-safety) button:hover:not(:disabled) { border-color: var(--notible-accent); background: var(--notible-hover); }
+:is(.nsync, .nsync-safety) button:focus-visible,
 .nsync input:focus-visible { outline: 2px solid var(--notible-accent); outline-offset: 2px; }
 .nsync button[aria-pressed="true"] { border-color: var(--notible-accent); color: var(--notible-accent); font-weight: 650; }
 .nsync #nsync-move-key[type="text"] { max-width: none; font: 11px monospace; letter-spacing: 0; }
-.nsync button:disabled { cursor: not-allowed; opacity: .46; }
+:is(.nsync, .nsync-safety) button:disabled { cursor: not-allowed; opacity: .46; }
 .nsync .nsync-button--primary {
   border-color: var(--notible-accent);
   background: var(--notible-accent);
@@ -4001,8 +4033,8 @@ const styles = `
   font-weight: 600;
 }
 .nsync .nsync-button--primary:hover:not(:disabled) { border-color: var(--notible-accent-hover); background: var(--notible-accent-hover); }
-.nsync .nsync-button--danger { border-color: var(--notible-border); color: var(--notible-danger); }
-.nsync .nsync-button--danger:hover:not(:disabled) { border-color: var(--notible-danger); background: var(--notible-danger-surface); }
+:is(.nsync, .nsync-safety) .nsync-button--danger { border-color: var(--notible-border); color: var(--notible-danger); }
+:is(.nsync, .nsync-safety) .nsync-button--danger:hover:not(:disabled) { border-color: var(--notible-danger); background: var(--notible-danger-surface); }
 .nsync code {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 13px;
