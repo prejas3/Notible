@@ -307,22 +307,34 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     // 4. B moves from Drive (its default) with local data; a cancelled confirm pairs nothing.
     const n2 = await invoke(b.page, "create_object", { type: "note", title: "Made on B before the server", content: doc("b local"), props: "{}", parentId: null });
     sandboxCli("dialogs", b.name, "cancel");
-    await checkServer(b, origin, new URL(link).searchParams.get("c"));
-    check(await b.page.getByRole("button", { name: "Join an existing vault", pressed: true }).count() === 1, "join is visibly selected by default");
-    check(await b.page.locator("#nsync-pairing-key").count() === 0, "no second key entry during setup");
-    await shoot(b.page, "join");
-    await b.page.getByRole("button", { name: "Pair this device" }).click();
-    await b.page.locator(".nsync-server .nsync-error:not(:empty)").waitFor();
-    check((await b.page.locator(".nsync-server .nsync-error").innerText()).includes("workspace key"), "empty key stops before redemption");
-    const field = b.page.locator("#nsync-move-key");
-    await field.fill("A".repeat(52));
-    await b.page.getByRole("button", { name: "Show key" }).click();
-    check(await field.evaluate(el => el.scrollWidth <= el.clientWidth), "all 52 characters fit");
-    await field.fill("");
+    const differentKey = process.env.SYNC_DIFFERENT_KEY === "1";
+    if (differentKey) {
+      await b.page.getByRole("button", { name: "Create a new key" }).click();
+    } else {
+      await checkServer(b, origin, new URL(link).searchParams.get("c"));
+      check(await b.page.getByRole("button", { name: "Join an existing vault", pressed: true }).count() === 1, "join is visibly selected by default");
+      check(await b.page.locator("#nsync-pairing-key").count() === 0, "no second key entry during setup");
+      await shoot(b.page, "join");
+      await b.page.getByRole("button", { name: "Pair this device" }).click();
+      await b.page.locator(".nsync-server .nsync-error:not(:empty)").waitFor();
+      check((await b.page.locator(".nsync-server .nsync-error").innerText()).includes("workspace key"), "empty key stops before redemption");
+      const field = b.page.locator("#nsync-move-key");
+      await field.fill("A".repeat(52));
+      await b.page.getByRole("button", { name: "Show key" }).click();
+      check(await field.evaluate(el => el.scrollWidth <= el.clientWidth), "all 52 characters fit");
+      await field.fill("");
+    }
     await checkServer(b, "", link);
     check(await b.page.getByText("Its own certificate matches the pairing link:").isVisible(), "B checks the fingerprint against the link");
     await shoot(b.page, "4-pair-from-link");
     await b.page.getByRole("button", { name: "Pair this device" }).click();
+    const approveKey = async () => {
+      const approve = b.page.getByRole("button", { name: "Use the vault key and merge" });
+      await approve.waitFor({ timeout: 4000 });
+      check(await b.page.getByText(/old workspace key still protects/).isVisible(), "key change requires explicit consent");
+      await approve.click();
+    };
+    if (differentKey) await approveKey();
     await b.page.locator(".nsync-server .nsync-error", { hasText: /Cancelled/ }).waitFor({ timeout: 15000 });
     check(await b.page.locator(".nsync-server-rows").count() === 0, "a cancelled confirmation pairs nothing");
     sandboxCli("dialogs", b.name, "approve");
@@ -336,7 +348,11 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       }
       await invoke(b.page, "update_object", { id: n2.id, content: doc(refs.join(" ")) });
     }
-    await pairNow(b);
+    if (differentKey) {
+      await b.page.getByRole("button", { name: "Pair this device" }).click();
+      await approveKey();
+      await b.page.locator(".nsync-server-rows").waitFor();
+    } else await pairNow(b);
     check(await b.page.locator(".nsync-server-rows").count() === 1, "B pairs with the link (code used once)");
     check(await b.page.locator(".nsync-key code").first().textContent() !== "", "B took the workspace key from the link");
     if (pacing) {
@@ -362,6 +378,12 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     check((await invoke(b.page, "plugin_data_request", { ...record, op: "get" }))?.value === "from A", "plugin_data arrived on B");
     await syncNow(a);
     check(await title(a.page, n2.id) === "Made on B before the server", "B's Drive-era note reaches A (B → A)");
+
+    if (differentKey) {
+      check(await b.page.locator(".nsync-key code").first().textContent() === new URLSearchParams(new URL(link).hash.slice(1)).get("k"), "confirmed key is active");
+      process.exitCode = failures.length ? 1 : 0;
+      return;
+    }
 
     // 5. Both edit one note: B keeps both versions and says so.
     await invoke(a.page, "update_object", { id: n1.id, content: doc("A's edit") });

@@ -30,7 +30,7 @@ On the first device choose **Add a device**. On the second device open its exist
 
 To restore onto an empty device, follow the same steps with a fresh link. Wait for the transfer to finish before opening notes. You do not need to import a backup first.
 
-If **Add a device** stays disabled after the transfer, the server may lack invitation support. Create another code in the admin panel and use the first device's workspace key when prompted. A device with a different stored key will refuse a conflicting link. Stop and confirm you selected the right workspace and vault. If verification used up a code, generate a fresh one. Never replace a key just to dismiss a warning.
+If **Add a device** stays disabled after the transfer, the server may lack invitation support. Create another code in the admin panel and use the first device's workspace key when prompted. If the key differs, confirm the destination first. Open **Show old workspace key** and save it privately to retain access to old Drive or folder snapshots. Choose **Use the vault key and merge** only if you intend to combine the workspaces. Cancelling leaves the original key active. If verification used up a code, generate a fresh one. Never replace a key just to dismiss a warning.
 
 ## Hardening checklist
 

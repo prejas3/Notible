@@ -91,6 +91,13 @@ tampered[tampered.length - 1] ^= 1;
 await assert.rejects(unseal(key, tampered), /not written by a paired device/, "a flipped bit must be refused");
 
 // Migration must never silently replace the key or write to an unrelated vault.
+for (const committed of [false, true]) {
+  const storage = new Map([["key", "new"], ["keyChange", { id: "next", previous: "old" }]]);
+  if (committed) storage.set("syncServer", { kind: "server", id: "next" });
+  new Sync({ storage, data: { sync: { server: {} } } });
+  assert.equal(storage.get("key"), committed ? "new" : "old");
+  assert.equal(storage.has("keyChange"), false);
+}
 assert.equal(migrationKey(typed, encodeKey(raw), ""), encodeKey(raw));
 assert.equal(migrationKey(null, "", ""), undefined);
 assert.throws(() => migrationKey(encodeKey(key), typed, ""), /differs/);

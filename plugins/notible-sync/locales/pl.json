@@ -1,5 +1,9 @@
 {
   "strings": {
+    "Your old workspace key still protects existing Drive or folder snapshots. Save it before switching. This device will use the vault key instead and merge local notes with the vault.": "Stary klucz przestrzeni nadal chroni migawki na Dysku lub w folderze. Zapisz go przed zmianą. Urządzenie użyje klucza sejfu i scali lokalne notatki z sejfem.",
+    "Use the vault key and merge": "Użyj klucza sejfu i scal",
+    "Show old workspace key": "Pokaż stary klucz przestrzeni",
+    "Could not switch workspace keys safely. Check your settings and try again.": "Nie udało się bezpiecznie zmienić klucza przestrzeni. Sprawdź ustawienia i spróbuj ponownie.",
     "Transfer cancelled.": "Transfer anulowany.",
     "Images sent: {sent} of {total}.": "Wysłane obrazy: {sent} z {total}.",
     "Waiting for the server. Transfer continues in {seconds} s.": "Oczekiwanie na serwer. Transfer zostanie wznowiony za {seconds} s.",

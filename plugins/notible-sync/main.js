@@ -2543,6 +2543,18 @@ function transport(context, target) {
 /** Feed cursors live per pairing: a new pairing (after a server restore too) starts over. */
 const cursorKey = (target) => `serverCursor:${target.id}`;
 
+// Plugin storage writes can fail silently. The server id decides whether
+// an interrupted change committed or the old key must be restored.
+function recoverKeyChange(storage) {
+  const pending = storage.get("keyChange");
+  if (!pending) return;
+  if (storage.get("syncServer")?.id !== pending.id) {
+    storage.set("key", pending.previous);
+    if (storage.get("key") !== pending.previous) throw new Error(t("Could not switch workspace keys safely. Check your settings and try again."));
+  }
+  storage.delete("keyChange");
+}
+
 /**
  * Leave the old target and make `next` (null = Google Drive) the one in use.
  * Local data is never touched: the first run on the new target uploads it.
@@ -2564,9 +2576,25 @@ async function switchTarget(sync, next, initialKey) {
     sync.seenTypes = sync.pushedDigest = undefined;
     // Persist the key before publishing a target to the background watcher.
     // Keep the old selection until the new selection has been saved.
-    if (initialKey && !storage.get("key")) storage.set("key", initialKey);
-    if (next?.kind === "server") storage.set("syncServer", next);
-    else if (next) storage.set("syncFolder", next);
+    if (next?.kind === "server") {
+      const previousKey = storage.get("key");
+      const failed = () => { throw new Error(t("Could not switch workspace keys safely. Check your settings and try again.")); };
+      try {
+        if (previousKey && initialKey !== previousKey) {
+          storage.set("keyChange", { id: next.id, previous: previousKey });
+          if (storage.get("keyChange")?.id !== next.id) failed();
+        }
+        storage.set("key", initialKey);
+        if (storage.get("key") !== initialKey) failed();
+        storage.set("syncServer", next);
+        if (storage.get("syncServer")?.id !== next.id) {
+          if (!previousKey) storage.delete("key");
+          failed();
+        }
+      } finally {
+        recoverKeyChange(storage);
+      }
+    } else if (next) storage.set("syncFolder", next);
     // Disconnect must never resume an old Drive account behind the user's back.
     if (previous?.kind === "server" && !next) storage.set("drivePaused", true);
     if (!next || next.kind === "server") storage.delete("syncFolder");
@@ -2895,7 +2923,7 @@ function serverSetup(sync, container, render) {
   }, error => { preview.textContent = String(error); });
   if (sync.target?.kind !== "server" && sync.remote.signedIn() && storage.get("key"))
     form.append(element("p", { textContent: t("Sync all devices first, then stop editing. We will sync this device once more before switching. The old files stay in place. Only the server will sync afterwards.") }));
-  if (storage.get("key")) form.append(element("p", { textContent: t("Your workspace key will be reused. Next, connect your other devices with Add a device. Matching IDs merge, and conflicting edits can create a copy.") }));
+
   const joining = element("button", { type: "button", textContent: t("Join an existing vault") });
   const first = element("button", { type: "button", textContent: t("First device") });
   const guide = element("p");
@@ -2904,7 +2932,7 @@ function serverSetup(sync, container, render) {
     joining.setAttribute("aria-pressed", String(join));
     first.setAttribute("aria-pressed", String(!join));
     guide.textContent = join ? t("On the connected device, open Settings → Sync → Own server → Add a device. Paste the private link below. Or enter the address, pairing code and workspace key.") :
-      storage.get("key") ? "" : t("First device? Enter an admin code for an empty vault. We will create a workspace key and upload your data. Save the key after pairing.");
+      storage.get("key") ? t("Your workspace key will be reused. Next, connect your other devices with Add a device. Matching IDs merge, and conflicting edits can create a copy.") : t("First device? Enter an admin code for an empty vault. We will create a workspace key and upload your data. Save the key after pairing.");
   }
   selectMode(state.join ?? true);
   joining.onclick = () => selectMode(true);
@@ -2962,12 +2990,27 @@ function serverSetup(sync, container, render) {
 
   const progress = element("p", { className: "nsync-hint" });
   const pair = element("button", { type: "button", className: "nsync-button--primary", textContent: t("Pair this device") });
-  pair.onclick = async () => {
+  const warning = element("div");
+  const submit = async approval => {
+    warning.replaceChildren();
     pair.disabled = true;
     failure.textContent = "";
     try {
       const link = read();
-      const key = migrationKey(storage.get("key"), link?.key, keyInput.value.trim());
+      const stored = storage.get("key");
+      const supplied = migrationKey(null, link?.key, keyInput.value.trim());
+      const key = supplied || stored;
+      if (stored && supplied && supplied !== migrationKey(stored)) {
+        if (approval?.stored !== stored || approval.key !== key || approval.code !== state.code || approval.origin !== state.origin) {
+          const confirm = element("button", { type: "button", textContent: t("Use the vault key and merge") });
+          const consent = { stored, key, code: state.code, origin: state.origin };
+          confirm.onclick = () => submit(consent);
+          warning.append(element("p", { textContent: t("Your old workspace key still protects existing Drive or folder snapshots. Save it before switching. This device will use the vault key instead and merge local notes with the vault.") }),
+            element("details", {}, [element("summary", { textContent: t("Show old workspace key") }), element("div", { className: "nsync-key" }, [element("code", { textContent: stored })])]), confirm);
+          confirm.focus();
+          return;
+        }
+      }
       if (state.join && !key) throw new Error(t("Paste the full link or enter the workspace key before pairing."));
       const request = { ...state };
       progress.textContent = t("Preparing your workspace…");
@@ -2991,6 +3034,7 @@ function serverSetup(sync, container, render) {
         const selected = await verifyDestination(new ServerRemote(api, next), key ?? storage.get(pendingKey(next)), missing, storage);
         if (sync.serverSetup !== state) return;
         next.moving = true;
+        if (storage.get("key") !== stored) throw new Error(t("Could not switch workspace keys safely. Check your settings and try again."));
         await switchTarget(sync, next, selected);
         storage.delete(pendingKey(next));
         sync.serverSetup = null;
@@ -3011,6 +3055,7 @@ function serverSetup(sync, container, render) {
     }
   };
 
+  pair.onclick = () => submit(null);
   const probe = element("button", { type: "button", textContent: t("Check server") });
   probe.onclick = async () => {
     probe.disabled = true;
@@ -3041,7 +3086,8 @@ function serverSetup(sync, container, render) {
           element("p", { className: "nsync-hint", textContent: t("Notible remembers it and stops syncing if it ever changes.") }),
         );
       }
-      check.append(element("div", { className: "nsync-actions" }, [pair]));
+      warning.replaceChildren();
+      check.append(element("div", { className: "nsync-actions" }, [pair]), warning);
     } catch (error) {
       state.probe = null;
       failure.textContent = serverProblem(error).message;
@@ -3085,7 +3131,7 @@ function serverSetup(sync, container, render) {
     address,
     element("label", { className: "nsync-hint", htmlFor: "nsync-server-code", textContent: t("Pairing code, or paste the whole link") }),
     code,
-    ...(!storage.get("key") ? [element("label", { className: "nsync-hint", htmlFor: keyInput.id, textContent: t("Workspace key") }), keyInput, element("div", { className: "nsync-actions" }, [reveal, count])] : []),
+    element("label", { className: "nsync-hint", htmlFor: keyInput.id, textContent: t("Workspace key") }), keyInput, element("div", { className: "nsync-actions" }, [reveal, count]),
     advanced,
     element("div", { className: "nsync-actions" }, [probe, cancel]),
     progress,
@@ -3156,6 +3202,7 @@ function targetControls(sync, container, render) {
 export class Sync {
   constructor(context) {
     this.context = context;
+    recoverKeyChange(context.storage);
     // NO-383: an own-server pairing wins over a folder; without Core's server
     // API (an older Notible) the plugin falls back to what it can reach.
     const server = context.storage.get("syncServer");
