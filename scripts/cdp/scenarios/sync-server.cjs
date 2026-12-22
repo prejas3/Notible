@@ -259,6 +259,23 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     const record = { pluginId: "example.probe", key: "shared:server" };
     await invoke(a.page, "plugin_data_request", { ...record, op: "set", expectedVersion: 0, value: "from A" });
     const n1 = await invoke(a.page, "create_object", { type: "note", title: "Made on A in a folder", content: doc("first"), props: "{}", parentId: null });
+    const trashCases = [];
+    if (process.env.SYNC_FIRST_TRASH === "1") {
+      for (const name of ["trash", "trash-edit", "delete", "delete-edit"]) {
+        trashCases.push(await invoke(a.page, "create_object", {
+          type: "note", title: name, content: doc(name), props: "{}", parentId: null,
+        }));
+      }
+      const { cursor } = await invoke(b.page, "sync_export");
+      await invoke(b.page, "sync_apply", { request: {
+        cursor, objects: trashCases, relations: [], tombstones: [], relation_tombstones: [],
+      } });
+      for (const { id, title } of trashCases) {
+        if (title.endsWith("-edit")) await invoke(b.page, "update_object", { id, content: doc(title + " draft") });
+        await invoke(a.page, "trash_object", { id });
+        if (title.startsWith("delete")) await invoke(a.page, "delete_object", { id });
+      }
+    }
     check((await syncNow(a)).state === "ok", "A synchronises through its folder first");
     const folderSnapshot = readdirSync(exchange).find((f) => /^device-.+\.json$/.test(f));
     const folderTime = statSync(path.join(exchange, folderSnapshot)).mtimeMs;
@@ -400,6 +417,22 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     check((await invoke(b.page, "plugin_data_request", { ...record, op: "get" }))?.value === "from A", "plugin_data arrived on B");
     await syncNow(a);
     check(await title(a.page, n2.id) === "Made on B before the server", "B's Drive-era note reaches A (B → A)");
+    if (trashCases.length) {
+      for (const s of [b, a, b, a]) check((await syncNow(s)).state === "ok", "repeat sync succeeds");
+      for (const s of [a, b]) {
+        const { objects } = await invoke(s.page, "sync_export");
+        for (const { id, title } of trashCases) {
+          const row = objects.find(o => o.id === id);
+          check(title.startsWith("trash") ? row?.trashed_at != null && row.content === doc(title) : !row, title + " preserves the intended deletion state");
+        }
+        const copies = objects.filter(o => o.title.includes("(conflict copy"));
+        check(copies.length === 2 && ["trash-edit draft", "delete-edit draft"].every(
+          text => copies.some(o => o.content === doc(text) && o.trashed_at == null)
+        ), "both unseen edits survive exactly once and unchanged notes do not get copies");
+      }
+      process.exitCode = failures.length ? 1 : 0;
+      return;
+    }
 
     if (differentKey) {
       check(await b.page.locator(".nsync-key code").first().textContent() === new URLSearchParams(new URL(link).hash.slice(1)).get("k"), "confirmed key is active");

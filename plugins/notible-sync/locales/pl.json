@@ -11,7 +11,7 @@
     "The workspace key contains an invalid character.": "Klucz przestrzeni zawiera nieprawidłowy znak.",
     "The workspace key must decode to 32 bytes.": "Klucz przestrzeni po odkodowaniu musi mieć 32 bajty.",
     "This snapshot was not written by a paired device, or the workspace key is wrong.": "Tej migawki nie zapisało sparowane urządzenie lub klucz przestrzeni jest nieprawidłowy.",
-    "On first join, a trashed note may return. If another device permanently deleted a note, unsynced edits here may be lost.": "Przy pierwszym połączeniu notatka z kosza może wrócić. Jeśli inne urządzenie trwale usunęło notatkę, niezsynchronizowane zmiany na tym urządzeniu mogą przepaść.",
+    "On first join, notes in the Trash stay there. If a deletion would remove a local edit with no shared history, Sync keeps a conflict copy.": "Przy pierwszym połączeniu notatki z kosza pozostają w koszu. Jeśli usunięcie grozi utratą lokalnej zmiany bez wspólnej historii, synchronizacja zachowa kopię konfliktową.",
     "Skipped plugin data records: {count}": "Pominięte rekordy danych wtyczek: {count}",
     "Free space in plugin data to sync the remaining records.": "Zwolnij miejsce w danych wtyczek, aby zsynchronizować pozostałe rekordy.",
     "Keep this workspace the same on your own computers through your Google Drive. Everything is encrypted on your computer first, so neither Notible nor Google can read it.": "Synchronizuj przestrzeń roboczą na swoich komputerach przez Dysk Google. Dane są szyfrowane na Twoim komputerze, więc ani Notible, ani Google nie mogą ich odczytać.",

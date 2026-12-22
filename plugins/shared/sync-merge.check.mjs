@@ -299,7 +299,16 @@ class Device {
       this.put(o);
       n++;
     }
-    for (const t of input.tombstones ?? []) { this.rows.delete(t.object_id); this.tomb.set(t.object_id, t.deleted_at); }
+    for (const t of input.tombstones ?? []) {
+      const current = this.rows.get(t.object_id);
+      if (Object.hasOwn(input.expected ?? {}, t.object_id) && (current?.updated_at ?? null) !== input.expected[t.object_id]) {
+        stale.push(t.object_id);
+        continue;
+      }
+      if (current?.updated_at > t.deleted_at) continue;
+      this.rows.delete(t.object_id);
+      this.tomb.set(t.object_id, t.deleted_at);
+    }
     if (this.typing) { const f = this.typing; this.typing = null; f(this); }
     for (const d of M.readConflictDescriptors(input)) if (!stale.includes(d.copyId) && !stale.includes(d.originalId)) this.descriptors.set(d.copyId, d);
     return { appliedObjects: n, staleObjects: stale };
@@ -360,6 +369,69 @@ async function world(names, objects) {
   for (const d of devs) for (const o of objects) d.put(o);
   await settle(devs);
   return devs;
+}
+// NO-440: independent histories, including peers without lineage support.
+for (const legacy of [false, true]) {
+  for (const reverse of [false, true]) {
+    drive.clear();
+    const A = new Device("A"), B = new Device("B");
+    A.legacy = B.legacy = legacy;
+    for (const id of ["same", "different"]) {
+      A.put({ ...note(id, ["original"]), trashed_at: 4 });
+      B.put(id === "same" ? note(id, ["original"]) : note(id, ["unsent"], 3));
+    }
+    A.tomb.set("deleted", 6);
+    A.tomb.set("plain", 6);
+    B.put(note("deleted", ["last draft"], 5));
+    B.put(note("plain", ["unchanged"]));
+    for (const d of reverse ? [B, A] : [A, B]) await cycle(d);
+    await settle([A, B], 6);
+    for (const d of [A, B]) {
+      assert.equal(d.rows.get("same").trashed_at, 4, "first join retains trash");
+      assert.equal(d.body("different"), "original");
+      assert.equal(d.rows.get("different").trashed_at, 4);
+      assert.ok(!d.rows.has("deleted") && !d.rows.has("plain"));
+      assert.deepEqual(d.exported().filter(o => !o.trashed_at).map(o => M.flatLines(o.content)[0]).sort(), ["last draft", "unsent"]);
+    }
+    copyCheck([A, B], 2);
+  }
+  const [A, B] = await world(["A", "B"], [note("known", ["already shared"], 3)]);
+  A.rows.delete("known");
+  A.tomb.set("known", 8);
+  await cycle(A);
+  await cycle(B);
+  assert.equal(B.rows.size, 0, "ordinary deletion with a shared base needs no copy");
+}
+{
+  drive.clear();
+  const A = new Device("A"), B = new Device("B");
+  A.put({ ...note("n", ["original"]), trashed_at: 4 });
+  B.put(note("n", ["unpublished"], 3));
+  B.refuse = o => o.id !== "n";
+  await cycle(A);
+  await cycle(B);
+  assert.equal(B.body("n"), "unpublished", "a refused trash conflict copy must leave the edit intact");
+  assert.ok(!B.seen.has("A"));
+  B.refuse = null;
+  await cycle(B);
+  assert.equal(B.body("n"), "original");
+  assert.equal(B.copies().length, 1);
+}
+for (const race of [false, true]) {
+  drive.clear();
+  const A = new Device("A"), B = new Device("B");
+  A.tomb.set("n", 50);
+  B.put(note("n", ["unpublished"], 5));
+  await cycle(A);
+  if (race) B.beforeApply = d => d.edit("n", { content: doc(["changed while saving"]) }, 10);
+  else B.refuse = () => true;
+  await cycle(B);
+  assert.equal(B.body("n"), race ? "changed while saving" : "unpublished");
+  assert.ok(!B.seen.has("A"), "retry after a refused copy or a stale original");
+  B.refuse = null;
+  await cycle(B);
+  assert.ok(!B.rows.has("n"));
+  assert.ok(B.exported().some(o => o.content === doc([race ? "changed while saving" : "unpublished"])));
 }
 { // 1: different paragraphs, simultaneous
   const [A, B] = await world(["A", "B"], [note("n1", ["a", "b", "c"])]);

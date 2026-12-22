@@ -277,6 +277,7 @@ export function mergeEmbeddedTables(baseContent, localContent, remoteContent, lo
  */
 export function planConflicts(remoteObjects, localById, bases, tableBases, copyLabel, now = Date.now()) {
   const objects = [];
+  const joinCopies = new Map();
   const notes = [];
   const events = []; // SYNC-NOTICE (Hive #11): where this device's change did not win
   let conflicts = 0;
@@ -313,6 +314,24 @@ export function planConflicts(remoteObjects, localById, bases, tableBases, copyL
     // Strictly newer than both, so Core's newest-wins takes it on every device.
     const stamp = Math.max(local.updated_at, remote.updated_at) + 1;
     const title = remote.title || local.title || "Untitled";
+
+    // Trash does not advance updated_at. Without a common base, keep the
+    // trashed original and preserve a distinct live version outside Trash.
+    if (!base && local.type === "note" && remote.type === "note"
+      && (local.trashed_at == null) !== (remote.trashed_at == null)) {
+      const trashed = local.trashed_at == null ? remote : local;
+      const live = trashed === local ? remote : local;
+      objects.push({ ...trashed, updated_at: stamp });
+      if (objectHash({ ...trashed, trashed_at: null }) !== objectHash(live)) {
+        const copy = joinCopy(live, "trash", localById);
+        if (copy) {
+          joinCopies.set(remote.id, copy);
+          objects.push(copy);
+          events.push({ kind: "copy", id: remote.id, title, copy: copy.title, copyId: copy.id, mine: live === local });
+        }
+      }
+      continue;
+    }
 
     // A stale base must not turn a trash-only change into a duplicate.
     if (objectHash({ ...local, trashed_at: null }) === objectHash({ ...remote, trashed_at: null })) {
@@ -377,7 +396,18 @@ export function planConflicts(remoteObjects, localById, bases, tableBases, copyL
     } else if (remote.trashed_at == null) events.push({ kind: "restored", id: remote.id, title });
     notes.push(`"${title}": edited on both devices; the other device's newer version kept, ${savedCopy ? (trashedEdit || remote.trashed_at != null ? "this device's saved as a conflict copy in trash" : "this device's saved as a conflict copy") : "this device's trashed version not copied"}.`);
   }
-  return { objects, notes, events, conflicts };
+  return { objects, notes, events, conflicts, joinCopies };
+}
+
+// Simultaneous first pulls must agree on one copy, including its title.
+function joinCopy(note, reason, localById) {
+  const hash = objectHash(note);
+  const copy = conflictCopy(note.id, note, [reason + hash, hash, "", note.updated_at], note.updated_at).object;
+  const existing = localById.get(copy.id);
+  if (!existing) return copy;
+  if (objectHash(existing) === objectHash(copy)) return null;
+  // The user edited the previous copy. Do not write over it.
+  return { ...copy, id: crypto.randomUUID() };
 }
 
 /** Next base for one peer: its objects as just read -- except the held-back
@@ -1424,6 +1454,40 @@ export async function pullPeer(lin, io, peer) {
   // apply transaction) any row whose updated_at moved since -- the user saved
   // in between -- and that row is retried next cycle against the new text.
   const expected = Object.fromEntries(objects.map((o) => [o.id, before.get(o.id)?.updated_at ?? null]));
+  // A tombstone contains no version of the deleted text. On first contact
+  // Core's equal creation/update stamps identify an untouched note. For an
+  // edit, verify the copy on disk before allowing deletion of its history.
+  const saves = new Map();
+  for (const { object_id: id, deleted_at } of apply.tombstones) {
+    const note = io.localById.get(id);
+    if (bases[id] || note?.type !== "note" || note.updated_at > deleted_at) continue;
+    expected[id] = note.updated_at;
+    if (note.created_at === note.updated_at) continue;
+    const copy = joinCopy(note, "delete", io.localById);
+    if (copy) saves.set(id, copy);
+  }
+  const rows = [...legacyPlan.joinCopies.values(), ...saves.values()];
+  if (rows.length) {
+    await io.apply({
+      objects: rows, relations: [], tombstones: [], relation_tombstones: [],
+      expected: Object.fromEntries(rows.map(row => [row.id, null])),
+    });
+    const verified = await io.exportById(new Set(rows.map(row => row.id)));
+    for (const copy of rows) {
+      const got = verified.get(copy.id);
+      if (!got || objectHash(got) !== objectHash(copy)) {
+        // No destructive writes, no peer/base advancement. A retry can
+        // reuse any copies that did make it through the first batch.
+        return { applied: 0, pluginDataRejected: [], notes: [], events: [],
+          conflicts: 0, merged: 0, retry: true, next: { bases, tables } };
+      }
+      io.localById.set(copy.id, got);
+      if (Object.hasOwn(expected, copy.id)) expected[copy.id] = got.updated_at;
+    }
+    for (const [id, copy] of saves) {
+      events.push({ kind: "copy", id, title: io.localById.get(id).title, copy: copy.title, copyId: copy.id, mine: true });
+    }
+  }
   const result = await io.apply({ objects, conflicts, relations: apply.relations, tombstones: apply.tombstones, relation_tombstones: apply.relationTombstones, ...(validated.pluginData?.length ? { plugin_data: validated.pluginData } : {}), expected });
   const stale = new Set(result.staleObjects ?? []);
 
@@ -1499,11 +1563,11 @@ export async function pullPeer(lin, io, peer) {
     await writeLineage(lin, ids, versions, purge, false, orphans);
   }
   return {
-    applied: result.appliedObjects,
+    applied: result.appliedObjects + rows.length,
     pluginDataRejected: result.pluginDataRejected ?? [],
     notes,
     events: events.map((e) => ({ ...e, device: validated.deviceName || "" })),
-    conflicts: legacyPlan.conflicts + copies.length,
+    conflicts: legacyPlan.conflicts + copies.length + saves.size,
     merged: merges,
     retry: retryIds.size > 0,
     next: nextBases(validated.objects, bases, tables, new Set([...deferredIds, ...retryIds])),
