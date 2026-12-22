@@ -1,0 +1,258 @@
+// Check for sync-page.js (NO-479): node plugins/shared/sync-page.check.mjs
+// Renders every state in both languages and drives the page like a user would.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { JSDOM } from "jsdom";
+import { keysOf, mergedStrings, withPage, pageBlock } from "../../scripts/sync-page-inline.mjs";
+import { syncPage } from "./sync-page.js";
+import { KEY, LINK, NOW, STATES } from "./sync-page.states.mjs";
+
+const source = readFileSync(new URL("./sync-page.js", import.meta.url), "utf8");
+const pl = JSON.parse(readFileSync(new URL("./sync-page.pl.json", import.meta.url), "utf8")).strings;
+
+// ------------------------------------------------------------------ the source
+const code = source.replace(/^\s*(\/\/|\/?\*).*$/gm, "");
+for (const [what, pattern] of Object.entries({
+  "an import": /^\s*import\b|\bimport\(/m, "storage": /\b(localStorage|sessionStorage|indexedDB|storage\.)/, "the network": /\bfetch\(|XMLHttpRequest|WebSocket/,
+  "encryption": /\bcrypto\.|\.subtle\b/, "the plugin context": /\bcontext\b/, "raw HTML": /innerHTML|insertAdjacentHTML/, "a system control": /h\("select"|datalist|type: "date"|\b(alert|confirm|prompt)\(/,
+  "a colour of its own": /#[0-9a-f]{3,8}\b(?=[;\s"])|\b(rgb|hsl)a?\(/i, "a fallback colour": /var\(--[\w-]+\s*,/,
+})) assert.ok(!pattern.test(code), `sync-page.js uses ${what}: ${code.match(pattern)?.[0]}`);
+
+const keys = keysOf(source);
+assert.deepEqual(keys.filter((key) => !pl[key]), [], "texts without Polish");
+assert.deepEqual(Object.keys(pl).filter((key) => !keys.includes(key)), [], "Polish nobody uses");
+const slots = (text) => (text.match(/\{\w+\}/g) ?? []).sort().join();
+for (const [key, value] of Object.entries(pl)) {
+  assert.ok(key.length <= 300 && value.length <= 300, `over 300 characters: ${key.slice(0, 50)}`);
+  assert.equal(slots(value), slots(key), `different {values}: ${key}`);
+  assert.equal(value.split("**").length, key.split("**").length, `different bold: ${key}`);
+}
+
+// -------------------------------------------------------------------- the page
+const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
+const doc = dom.window.document;
+const missing = new Set();
+const translate = (lang) => (key, values) => {
+  if (!keys.includes(key)) missing.add(key);
+  return (lang === "pl" ? pl[key] ?? key : key.replace(/#\w+$/, "")).replace(/\{(\w+)\}/g, (all, name) => {
+    // A slot left in the text fails below, where the whole page is read.
+    return values?.[name] ?? all;
+  });
+};
+const ACTIONS = ["retry", "syncNow", "connectAgain", "connectAsNew", "signIn", "signOut", "chooseFolder", "openPlugins", "openBackups", "openItem", "reviewConflicts", "dismissProblem", "cancelSetup", "findServers", "checkServer", "connect", "disconnect", "startOver", "changePlace", "keySaved", "setSetting", "createInvite", "closeInvite"];
+function open(state, { lang = "en", memory = {}, on = {} } = {}) {
+  const place = doc.createElement("div");
+  doc.body.replaceChildren(place);
+  const calls = [];
+  const actions = Object.fromEntries(ACTIONS.map((name) => [name, (arg) => { calls.push([name, arg]); return on[name]?.(arg); }]));
+  const modal = ({ title, mount }) => {
+    const box = doc.createElement("div");
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-label", title);
+    doc.body.append(box);
+    const surface = mount({ container: box });
+    return { dispose() { box.remove(); surface.dispose(); } };
+  };
+  const page = syncPage.mount(place, { t: translate(lang), locale: lang, state, actions, modal, memory, now: () => NOW });
+  const find = (selector) => doc.body.querySelector(selector);
+  const act = (name, arg) => { const node = find(`[data-act="${name}"]${arg ? `[data-arg="${arg}"]` : ""}`); assert.ok(node, `no button for ${name} ${arg ?? ""}`); node.click(); };
+  const type = (id, value) => { const input = find(`#spage-${id}`); input.focus(); input.value = value; input.dispatchEvent(new dom.window.Event("input", { bubbles: true })); };
+  const next = () => { const button = find("button[type=submit]"); assert.equal(button.disabled, false, "Next is off"); button.click(); };
+  const text = () => { const copy = doc.body.cloneNode(true); copy.querySelectorAll("style").forEach((node) => node.remove()); return copy.textContent; };
+  return { page, calls, memory, find, act, type, next, text, place };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const seen = new Set();
+const pluginActs = new Set();
+for (const { id, group, state, memory, dialog } of STATES) for (const lang of ["en", "pl"]) {
+  const before = JSON.stringify(state);
+  const it = open(structuredClone(state), { lang, memory: structuredClone(memory) });
+  if (dialog) it.act(dialog);
+  const text = it.text();
+  const where = `${id} (${lang})`;
+  assert.doesNotMatch(text, /undefined|null|NaN|\[object|\{\w+\}|\*\*|#few/, where);
+  assert.equal(JSON.stringify(state), before, `${where}: the page changed the state`);
+  // Names, headings and controls a screen reader can use; nothing by colour alone.
+  const ids = [...doc.body.querySelectorAll("[id]")].map((node) => node.id);
+  assert.equal(new Set(ids).size, ids.length, `${where}: the same id twice`);
+  for (const node of doc.body.querySelectorAll("button")) {
+    assert.ok(node.textContent.trim(), `${where}: a button without words`);
+    assert.ok(node.type === "submit" || node.dataset.act, `${where}: a button that does nothing`);
+    if (node.dataset.act) pluginActs.add(node.dataset.act);
+  }
+  for (const node of doc.body.querySelectorAll("input")) assert.ok(node.labels.length || node.getAttribute("aria-label") || node.getAttribute("aria-labelledby"), `${where}: an input without a name`);
+  for (const node of doc.body.querySelectorAll("[aria-describedby],[aria-labelledby]")) for (const name of ["aria-describedby", "aria-labelledby"]) for (const ref of (node.getAttribute(name) ?? "").split(" ").filter(Boolean)) assert.ok(doc.getElementById(ref), `${where}: ${name} points at nothing (${ref})`);
+  for (const node of doc.body.querySelectorAll("svg")) assert.ok(node.getAttribute("aria-hidden") === "true" || node.getAttribute("aria-label"), `${where}: a picture without words`);
+  if (state.connection) {
+    const status = it.find(".spage-status");
+    assert.ok(status.querySelector("strong").textContent, `${where}: no answer in words`);
+    if (state.lastSync) assert.ok(status.textContent.includes(lang === "pl" ? "Ostatnia synchronizacja:" : "Last sync:"), `${where}: no last sync`);
+  }
+  const problem = state.problem ?? state.setup?.problem;
+  if (problem) {
+    const card = it.find("[data-problem]");
+    assert.equal(card.dataset.problem, problem.code, where);
+    assert.ok(card.querySelector(".spage-safe").textContent, `${where}: doesn't say whether the notes are safe`);
+    // Trouble must never lead to Disconnect ("still-listed" comes after it).
+    if (problem.code !== "still-listed") assert.doesNotMatch(card.textContent, /disconnect|rozłącz/i, `${where}: advises Disconnect`);
+  }
+  if (group === "simple") {
+    assert.ok(!it.find("[data-secret], #spage-key, [data-act=toggleKey], [data-arg=server]"), `${where}: Sync Simple shows a key or a server`);
+  }
+  if (!["key-open", "save-key", "not-saved", "disconnect-key-unsaved", "start-over-key"].includes(id)) assert.ok(!text.includes(KEY), `${where}: the key is on the screen unasked`);
+  if (id !== "add-link-shown") assert.ok(!text.includes(LINK), `${where}: the link is on the screen unasked`);
+  if (problem) seen.add(problem.code);
+  for (const item of state.waiting ?? []) { seen.add(`wait:${item.reason}`); if (state.waiting.length < 6) assert.ok(text.includes(item.name), `${where}: ${item.name} isn't named`); }
+  it.page.dispose();
+  assert.equal(it.place.childNodes.length, 0, `${where}: something is left behind`);
+}
+assert.deepEqual([...missing], [], "texts the locale check can't see");
+const block = source.slice(source.indexOf("const problems = {"), source.indexOf("const keyValue"));
+for (const [, code] of block.matchAll(/^ {6}"?([\w-]+)"?: \((?:p)?\) => \(\{/gm)) assert.ok(seen.has(code), `no test state for the problem ${code}`);
+for (const reason of ["conflict", "open", "plugin", "image-missing", "image-type", "image-refused", "image-access", "clock", "space", "rejected"]) assert.ok(seen.has(`wait:${reason}`), `no test state for ${reason}`);
+
+// ---------------------------------------------- the warnings about losing data
+const shows = (id, ...parts) => { const s = STATES.find((x) => x.id === id); const it = open(s.state, { memory: structuredClone(s.memory) }); if (s.dialog) it.act(s.dialog); for (const part of parts) assert.match(it.text(), part, `${id}: ${part}`); it.page.dispose(); };
+shows("other-notes", /Back up first/, /newer one wins/, /conflict copy/, /Different notes all stay/, /may come back as copies/, /Trash stay there/, /notes only, not tasks or tables/, /deleting applies everywhere/);
+shows("first-notes", /version history.*only on this device/);
+shows("moving", /Sync all your devices first and stop editing/, /old data stays where it is/);
+shows("move", /Sync all your devices first and stop editing/, /old place gets no more changes/);
+shows("other-key", /old key opens the data in your old place/, /Save it first/);
+shows("save-key", /Nobody can recover it/, new RegExp(KEY));
+shows("key-open", /older Notible/, /Nobody can recover it/);
+shows("other-link", /contains your encryption key/, /once, for 10 minutes/);
+shows("check-server", /If they differ, don't connect/, /remembers the fingerprint/);
+shows("other-drive", /Images in notes travel only while/);
+shows("disconnect", /key is removed from this device/, /haven't saved a copy, nobody can open/);
+shows("disconnect-key-unsaved", new RegExp(KEY));
+shows("start-over", /can't read the key, so make sure another device has it/);
+shows("start-over-key", new RegExp(KEY));
+shows("drive", /Your notes and encryption key stay/);
+shows("simple-notes-drive", /read, change and permanently delete/, /encryption key is on the same Drive/, /use the Notible Sync plugin/, /Back up first/);
+shows("simple-notes-folder", /read and change your notes/, /stored next to them/);
+shows("simple-synced", /Anyone with access to this folder/);
+shows("add-old-server", /Notible Server 1\.0 or later/);
+shows("still-listed", /still lists this device/, /choose Devices and remove “Laptop”/);
+shows("certificate", /login page/, /renewed the certificate/);
+
+// --------------------------------------------------- setting up, step by step
+{
+  const setup = STATES[0].state;
+  const it = open(setup);
+  it.act("pickRole", "other");
+  // Every way in is on the first screen, without a scroll or a dead end.
+  assert.deepEqual([...doc.querySelectorAll("[data-act=pickWay]")].map((node) => node.dataset.arg), ["server", "drive", "folder"]);
+  assert.equal(doc.activeElement.tagName, "H3", "focus follows the step");
+  assert.equal(it.find("button[type=submit]").disabled, true);
+  it.type("link", LINK);
+  it.next();
+  assert.deepEqual(it.calls.at(-1), ["checkServer", { place: "server", role: "other", link: LINK, address: null, code: null, key: null, access: null, deviceName: "Laptop" }]);
+  assert.equal(it.find("button[type=submit]").getAttribute("aria-disabled"), "true", "busy while it checks");
+  await settle();
+  it.page.update({ ...setup, setup: { server: { name: "Home server", origin: "https://x", matchesLink: true } } });
+  assert.ok(it.find("[data-k=step-notes]"), "goes on by itself");
+  assert.ok(it.find("[data-slot=leading-version]").hidden, "room for the leading version, not built");
+  it.next();
+  assert.equal(it.calls.at(-1)[0], "connect");
+  await settle();
+  // A used code leads back to the field, and typing clears the message.
+  it.page.update({ ...setup, setup: { problem: { code: "bad-code" } } });
+  assert.ok(it.find("[data-k=step-connect]") && it.find("[data-problem=bad-code]"));
+  it.type("link", LINK);
+  assert.equal(it.calls.at(-1)[0], "dismissProblem");
+  await settle();
+  // Connected: nothing typed is kept, the key least of all.
+  it.page.update(STATES.find((s) => s.id === "synced").state);
+  assert.ok(!JSON.stringify(it.memory).includes("notible://"), "the link stays in memory");
+  it.page.dispose();
+}
+{
+  // The first device: an untrusted certificate needs the comparison.
+  const setup = STATES[0].state;
+  const it = open(setup);
+  it.act("pickRole", "first");
+  const pick = it.find("#spage-place-server");
+  pick.click();
+  it.next();
+  it.type("address", "https://notible.local:7443");
+  it.type("code", "k7qm4xrd");
+  assert.equal(it.find("#spage-code").value, "K7QM-4XRD");
+  assert.equal(doc.activeElement.id, "spage-code", "typing keeps the focus");
+  it.next();
+  await settle();
+  it.page.update({ ...setup, setup: { server: { origin: "https://notible.local:7443", fingerprint: "AA:BB" } } });
+  assert.ok(it.find("[data-k=step-check]"));
+  assert.equal(it.find("button[type=submit]").disabled, true, "not before the fingerprints are compared");
+  it.find("#spage-same").click();
+  it.next();
+  assert.ok(it.find("[data-k=step-notes]"));
+  // Leaving Settings and coming back: the answers are still there.
+  const memory = it.memory;
+  it.page.dispose();
+  const again = open({ ...setup, setup: { server: { origin: "https://notible.local:7443", fingerprint: "AA:BB" } } }, { memory });
+  assert.ok(again.find("[data-k=step-notes]"));
+  again.act("back");
+  assert.equal(again.find("#spage-same").checked, false, "Back asks for the comparison again");
+  again.page.dispose();
+}
+// ------------------------------------------------------------------- connected
+{
+  const synced = STATES.find((s) => s.id === "synced").state;
+  const it = open(synced);
+  it.type("device-name", "Work lap");
+  const input = doc.activeElement;
+  it.page.update({ ...synced, problem: { code: "offline" }, pending: 1 });
+  assert.equal(doc.activeElement, input, "a new problem above doesn't steal the focus");
+  assert.equal(input.value, "Work lap", "or the text");
+  input.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  assert.deepEqual(it.calls.at(-1), ["setSetting", { name: "Work lap" }]);
+  await settle();
+  it.find("#spage-auto").click();
+  assert.deepEqual(it.calls.at(-1), ["setSetting", { auto: false }]);
+  // Disconnect only from its dialog, and Cancel has the focus.
+  it.act("openDisconnect");
+  assert.equal(doc.activeElement.id, "spage-cancel");
+  assert.ok(!it.calls.some(([name]) => name === "disconnect"));
+  it.act("disconnect");
+  assert.equal(it.calls.at(-1)[0], "disconnect");
+  assert.equal(it.find("[role=dialog]"), null);
+  it.page.dispose();
+}
+{
+  // One press, one call; a failure nobody described still gets a message.
+  let fail;
+  const it = open(STATES.find((s) => s.id === "synced").state, { on: { syncNow: () => new Promise((_, reject) => { fail = reject; }) } });
+  it.act("syncNow");
+  it.act("syncNow");
+  assert.equal(it.calls.length, 1);
+  fail(new Error("HTTP 500"));
+  await settle();
+  assert.match(it.find("[data-problem=unknown]").textContent, /HTTP 500/);
+  it.page.dispose();
+}
+{
+  // Names come from other devices: they are text, never markup.
+  const it = open({ ...STATES.find((s) => s.id === "synced").state, devices: [{ id: "x", name: "<img src=x onerror=1>" }], waiting: [{ name: "**<b>x</b>**", reason: "constructor" }] });
+  assert.equal(it.find("img"), null);
+  assert.ok(it.text().includes("<img src=x onerror=1>"));
+  it.page.dispose();
+}
+// Every button is a page command or an action the caller has to supply.
+const commands = source.slice(source.indexOf("const commands = {"), source.indexOf("/** A new setup starts"));
+for (const act of pluginActs) assert.ok(ACTIONS.includes(act) || new RegExp(`^ {6}${act}\\b`, "m").test(commands), `nobody handles ${act}`);
+const readme = readFileSync(new URL("./sync-page.md", import.meta.url), "utf8");
+for (const act of ACTIONS) assert.ok(readme.includes(`\`${act}`), `sync-page.md doesn't describe ${act}`);
+for (const code of seen) assert.ok(readme.includes(`\`${code.replace("wait:", "")}\``), `sync-page.md doesn't describe ${code}`);
+
+// ------------------------------------------------------------- the inline copy
+const inlined = withPage("top();\n// <sync-page>\nold\n// </sync-page>\nend();\n");
+assert.equal(inlined, `top();\n// <sync-page>\n${pageBlock()}// </sync-page>\nend();\n`);
+assert.throws(() => withPage("nothing"), /markers/);
+const merged = mergedStrings({ Kept: "Zostaje", Gone: "Znika" }, `t("Kept")\n${inlined}`);
+assert.equal(merged.Kept, "Zostaje");
+assert.equal(merged.Gone, undefined);
+assert.equal(merged["Sync now"], pl["Sync now"]);
+
+console.log(`sync page: ${STATES.length} states in 2 languages, ${keys.length} texts, steps, focus and warnings OK`);
+process.exit(0);
