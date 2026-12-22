@@ -2452,9 +2452,60 @@ function pairingFailure(key) {
   return error;
 }
 
+export async function reconnect(context, recovery) {
+  if (!await context.ui.confirm(t("Start a new connection? Deleted notes may return as copies."), {
+    title: t("Connect as a new device"), confirmLabel: t("Connect as a new device"),
+  })) return null;
+  const api = context.data.sync.pairing;
+  const fresh = JSON.stringify({ cacheId: crypto.randomUUID() });
+  await api.replace(fresh);
+  if (await api.read() !== fresh) throw pairingFailure();
+  return pairingStorage(context.storage, api);
+}
+
+function restoredPanel(plugin, context, container, recovery) {
+  const root = element("section", { className: "nsync-restore" });
+  root.append(element("p", { role: "alert", textContent: t("Sync paused after a backup restore or workspace change. Your notes are safe here. Sync won’t send or download changes because the restored data could overwrite newer edits.") }));
+  if (recovery.key) {
+    const value = element("code", { hidden: true });
+    value.style.overflowWrap = "anywhere";
+    const show = element("button", { type: "button", textContent: t("Show key") });
+    show.onclick = () => {
+      value.hidden = !value.hidden;
+      value.textContent = value.hidden ? "" : recovery.key;
+      show.textContent = value.hidden ? t("Show key") : t("Hide key");
+    };
+    const copy = element("button", { type: "button", textContent: t("Copy key") });
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(recovery.key); copy.textContent = t("Copied"); }
+      catch { copy.textContent = t("Copy unavailable"); }
+    };
+    root.append(show, copy, element("p", {}, [value]));
+  }
+  const connect = element("button", { type: "button", textContent: t("Connect as a new device") });
+  let active = true;
+  let panel;
+  connect.onclick = async () => {
+    connect.disabled = true;
+    try {
+      const storage = await reconnect(context, recovery);
+      if (!storage || !active) return;
+      plugin.startSync({ ...context, storage }, plugin._disposables[0]);
+      root.remove();
+      panel = mountPanel(plugin._sync, container);
+    } catch { context.ui.notice(pairingFailure().message); }
+    finally { connect.disabled = false; }
+  };
+  root.append(element("p", { textContent: t("Start a new connection? Deleted notes may return as copies.") }), connect);
+  container.append(root);
+  return { dispose() { active = false; root.remove(); panel?.dispose(); } };
+}
+
 export async function recoverPairing(context, reset) {
   const api = context.data.sync.pairing;
   if (reset) {
+    const saved = await api.read().catch(() => null);
+    if (saved && JSON.parse(saved)?.workspaceChanged) return JSON.parse(saved);
     if (!await context.ui.confirm(t("Remove the saved pairing and key from this device? Your notes will stay here. You may need the key from another device to open existing data."), {
       title: t("Set up Sync again"), confirmLabel: t("Set up Sync again"), danger: true,
     })) return null;
@@ -2478,8 +2529,12 @@ function recoveryPanel(plugin, context, container, key) {
     try {
       const storage = await recoverPairing(context, clear);
       if (!storage || !active) return;
-      plugin.startSync({ ...context, storage }, plugin._disposables[0]);
       root.remove();
+      if (storage.workspaceChanged) {
+        panel = restoredPanel(plugin, context, container, storage);
+        return;
+      }
+      plugin.startSync({ ...context, storage }, plugin._disposables[0]);
       panel = mountPanel(plugin._sync, container);
     } catch {
       message.textContent = t("Notible can’t read the saved pairing on this Windows account. Your notes are safe. Retry to keep the pairing.");
@@ -2518,23 +2573,28 @@ export async function pairingStorage(legacy, api) {
     await write(initial);
   } else current = JSON.parse(saved);
   if (!current || typeof current !== "object" || Array.isArray(current)) throw pairingFailure();
+  if (current.workspaceChanged) return current;
   // A killed WebView may replay a deletion. A verified record (even an
   // empty one) always wins. Retry cleanup on every launch.
   for (const key of fields()) {
     legacy.delete(key);
     if (legacy.get(key) != null) throw pairingFailure(current.key);
   }
+  // A restored workspace never inherits the prior peer list, merge bases,
+  // folder handles or change feed cursors, even after a delayed WebView flush.
+  const local = key => current.cacheId && /^(peers$|bases:|tableBases:|serverCursor:|folderId$|mediaFolderId$|lastSync$|lastPush$|pendingSince$)/.test(key)
+    ? current.cacheId + ":" + key : key;
   let queue = Promise.resolve();
   let failed = false;
   return {
-    get: key => privateField(key) ? current[key] : legacy.get(key),
+    get: key => privateField(key) ? current[key] : legacy.get(local(key)),
     set: (key, value) => {
       if (privateField(key)) throw pairingFailure();
-      legacy.set(key, value);
+      legacy.set(local(key), value);
     },
     delete: key => {
       if (privateField(key)) throw pairingFailure();
-      legacy.delete(key);
+      legacy.delete(local(key));
     },
     keys: () => [...legacy.keys().filter(key => !privateField(key)), ...Object.keys(current)],
     get pairingFailed() { return failed; },
@@ -3318,7 +3378,17 @@ export default {
     if (context.i18n?.t) t = (key, values) => context.i18n.t(key, values);
     if (context.data.sync?.pairing) {
       try {
-        context = { ...context, storage: await pairingStorage(context.storage, context.data.sync.pairing) };
+        const storage = await pairingStorage(context.storage, context.data.sync.pairing);
+        if (storage.workspaceChanged) {
+          this._disposables = [context.settings.register({
+            id: "sync", title: t("Account & sync"),
+            mount: ({ container }) => this._sync
+              ? mountPanel(this._sync, container)
+              : restoredPanel(this, context, container, storage),
+          })];
+          return;
+        }
+        context = { ...context, storage };
       } catch (error) {
         const key = error?.recoveryKey ?? context.storage.get("key");
         context.ui.notice(t("Notible can’t read the saved pairing on this Windows account. Your notes are safe. Retry to keep the pairing."));

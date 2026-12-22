@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-export async function checkPairing(open, recover) {
+export async function checkPairing(open, recover, reconnect, plugin) {
   const values = new Map([
     ["key", "candidate"], ["syncServer", { id: "original" }],
     ["keyChange", { id: "interrupted", previous: "previous" }],
@@ -8,6 +8,7 @@ export async function checkPairing(open, recover) {
   ]);
   const legacy = {
     get: key => values.get(key),
+    set: (key, value) => values.set(key, value),
     delete: key => values.delete(key),
     keys: () => [...values.keys()],
   };
@@ -50,4 +51,27 @@ export async function checkPairing(open, recover) {
   assert.equal(clean.get("key"), undefined);
   assert.equal(clean.get("syncServer"), undefined);
   assert.deepEqual([...values], [["auto", false]]);
+
+  const changed = { workspaceChanged: true, key: "recoverable" };
+  disk = JSON.stringify(changed);
+  const old = ["peers", "bases:old", "tableBases:old", "serverCursor:old", "folderId"];
+  for (const k of old) values.set(k, "stale");
+  values.set("auto", true);
+  let settings;
+  const paused = { ...plugin, startSync() { assert.fail("restored workspace started sync"); } };
+  await paused.onload({ ...context, settings: { register: options => { settings = options; } } });
+  assert.equal(settings.id, "sync");
+  assert.equal(paused._sync == null, true);
+  confirmed = false;
+  assert.equal(await reconnect(context, changed), null);
+  assert.deepEqual(JSON.parse(disk), changed);
+  confirmed = true;
+  api.replace = async record => { disk = record; };
+  const fresh = await reconnect(context, changed);
+  for (const k of old) assert.equal(fresh.get(k), undefined);
+  assert.equal(fresh.get("syncServer"), undefined);
+  assert.equal(fresh.get("refreshToken"), undefined);
+  assert.equal(fresh.get("key"), plugin.manifest.id === "notible.sync" ? changed.key : undefined);
+  fresh.set("peers", "new");
+  assert.equal((await open(legacy, api)).get("peers"), "new");
 }

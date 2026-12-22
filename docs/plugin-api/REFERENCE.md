@@ -533,7 +533,13 @@ profile and workspace. No method accepts a scope or a credential handle.
 Windows protects the record with user-scoped DPAPI in a separate local database.
 Errors reject the call. Never fall back to plaintext after a rejection. Verify
 the committed string before removing a legacy copy. Updates keep the record.
-Removing the last installed version clears it. Workspace backups, exports and
+If a restored workspace has a different identity, only the same plugin in
+the same profile receives `{ workspaceChanged: true, key }` on read. The key
+can be null. No destination or credential is returned. Pause all transfers
+until the user confirms a new connection. Replace the record with a fresh
+`cacheId` and optional workspace key before starting setup. Uninstall clears
+a matching record. A mismatched record stays available for recovery after
+reinstall. Workspace backups, exports and
 synchronisation omit it. The API scopes ordinary plugin access. Trusted plugins
 share a JavaScript realm and must be trusted with data displayed in that realm.
 

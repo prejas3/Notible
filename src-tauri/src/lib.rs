@@ -1571,6 +1571,7 @@ fn restore_database(
     let in_memory = db::open_in_memory().map_err(err_to_string)?;
     let mut guard = locked(&state.conn);
     // CCS/1 RULE: count pending live writes while the worker is excluded from the swap.
+    let prior_device = db::get_sync_state(&guard, "device_id").map_err(err_to_string)?;
     let dropped_writes = mcp_writes::pending_write_count(&guard).map_err(err_to_string)?;
     *guard = in_memory;
 
@@ -1596,6 +1597,7 @@ fn restore_database(
     {
         plugin_store::fail_closed(&mut store_guard, &format!("reset after restore failed: {e}"));
     }
+    pairing::fresh_device_after_restore(&guard, prior_device.as_deref()).map_err(err_to_string)?;
     Ok(destination.to_string_lossy().into_owned())
 }
 

@@ -9,6 +9,7 @@
 // with backoff and a server restart, a revoked device pairing again (its old
 // snapshot never overrides the new one), a changed certificate, Disconnect,
 // mDNS discovery over loopback, and that no token reaches the webview.
+// SYNC_RESTORE=1 restores a pre-Sync backup, reconnects and checks a fresh reader.
 // SYNC_CRASH=1 forces a process-tree stop after pairing and Disconnect.
 // SYNC_MIGRATE=1 starts with the 0.5.2 plugin, upgrades it, and exercises
 // forced stops and downgrade. Only the disposable profiles created here run.
@@ -275,6 +276,15 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     ownFolder = true;
     a = await open(`codex-srv-a-${RUN}`);
     b = await open(`codex-srv-b-${RUN}`);
+    const restore = process.env.SYNC_RESTORE === "1";
+    const createOld = title => invoke(a.page, "create_object", { type: "note", title, content: doc("older"), props: "{}", parentId: null });
+    let retained, backup;
+    const gone = [];
+    if (restore) {
+      retained = await createOld("retained");
+      for (let i = 0; i < 5; i++) gone.push(await createOld("gone " + i));
+      backup = await invoke(a.page, "backup_database");
+    }
     const migrate = process.env.SYNC_MIGRATE === "1";
     if (migrate) {
       const legacy = path.join(temp, "legacy-sync");
@@ -433,6 +443,56 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     check(!stored.includes("nts_d_"), "no device token in the webview's storage");
     await shoot(a.page, "2-connected");
 
+    if (restore) {
+      await invoke(a.page, "update_object", { id: retained.id, content: doc("newer") });
+      for (const { id } of gone) {
+        await invoke(a.page, "trash_object", { id });
+        await invoke(a.page, "delete_object", { id });
+      }
+      check((await syncNow(a)).state === "ok", "published newer data and deletions");
+      const originalKey = await key();
+      const prior = (await invoke(a.page, "sync_export")).deviceId;
+      const blobs = path.join(data, "blobs");
+      const files = () => readdirSync(blobs, { recursive: true }).filter(f => statSync(path.join(blobs, f)).isFile());
+      const saved = files().map(f => [f, readFileSync(path.join(blobs, f))]);
+      const intact = () => saved.length && saved.every(([f, bytes]) => existsSync(path.join(blobs, f)) && bytes.equals(readFileSync(path.join(blobs, f))));
+      await setAuto(a, true);
+      await invoke(a.page, "restore_database", { backupPath: typeof backup === "string" ? backup : backup.path });
+      await a.page.reload();
+      await a.page.getByRole("button", CREATE).first().waitFor({ timeout: 30000 });
+      const paused = async () => {
+        await a.page.getByRole("button", { name: "Settings", exact: true }).last().click();
+        await a.page.locator(".core-settings-nav button", { hasText: /^Sync$/ }).click();
+        await a.page.locator(".nsync-restore").waitFor({ timeout: 10000 });
+      };
+      await install(a);
+      await paused();
+      await invoke(a.page, "remove_plugin_registry", { pluginId: "notible.sync", version: null });
+      await install(a);
+      await paused();
+      sandboxCli("stop", a.name, "--keep", "--pid", String(owned.get(a.name)));
+      a = await open(a.name, true);
+      await paused();
+      const button = name => a.page.getByRole("button", { name, exact: true });
+      await button("Show key").click();
+      check(await a.page.locator(".nsync-restore code").textContent() === originalKey, "old key recoverable after reinstall and restart");
+      const connect = button("Connect as a new device");
+      await connect.click();
+      await button("Cancel").last().click();
+      await sleep(11000); // beyond the normal automatic startup sync
+      check(intact() && files().length === saved.length && !await a.page.locator(".nsync").count(), "no upload or normal panel while paused");
+      await connect.click();
+      await connect.nth(1).click();
+      await a.page.locator(".nsync").waitFor({ timeout: 10000 });
+      await setAuto(a, false);
+      await setName(a, "Restored");
+      await checkServer(a, origin, cli("device", "pair", vault).code);
+      await pairNow(a);
+      await until("restored device sync", async () => await state(a.page) === "ok", 30000);
+      check((await invoke(a.page, "sync_export")).deviceId !== prior, "new local device identity");
+      check(intact() && cli("device", "list").filter(d => !d.revoked).length === 2, "old server upload retained alongside new device");
+    }
+
     // 3. "Add a device" on A: link with the key after #, and a QR code.
     await a.page.getByRole("button", { name: "Add a device" }).click();
     const link = await a.page.locator(".nsync-invite code").textContent({ timeout: 15000 });
@@ -532,6 +592,16 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       return;
     }
     await until("B's first run", async () => (await state(b.page)) === "ok" || (await syncNow(b)).state === "ok", 60000);
+    if (restore) {
+      const { objects } = await invoke(b.page, "sync_export");
+      check(objects.find(o => o.id === retained.id)?.content?.includes("newer"), "fresh peer receives newer text");
+      const returned = objects.filter(o => gone.some(n => n.id === o.id) && !o.trashed_at);
+      check(!returned.length, "deleted notes stay deleted", returned.length + " of 5 reappeared");
+      const copies = objects.filter(o => !gone.some(n => n.id === o.id) && o.id !== retained.id && o.content?.includes("older"));
+      console.log("Copies with older text on fresh peer:", copies.length, "from deleted notes:", copies.filter(o => o.title.startsWith("gone ")).length);
+      process.exitCode = failures.length ? 1 : 0;
+      return;
+    }
     check(await until("A's note reaches B", async () => (await title(b.page, n1.id)) === "Made on A in a folder"), "A → B through the server");
     check((await invoke(b.page, "plugin_data_request", { ...record, op: "get" }))?.value === "from A", "plugin_data arrived on B");
     await syncNow(a);

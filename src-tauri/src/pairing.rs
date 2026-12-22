@@ -69,12 +69,19 @@ pub fn uninstall(app: &AppHandle, conn: &Connection, owner: &str) -> Result<(), 
     Ok(())
 }
 
-fn scope(
-    profile: &std::path::Path,
-    device: &str,
-    owner: &str,
-) -> Result<[u8; 32], serde_json::Error> {
-    Ok(Sha256::digest(serde_json::to_vec(&(profile, device, owner))?).into())
+// A backup from another device must not make us impersonate that peer.
+// Pre-Sync backups have no device ID and get one on first access as usual.
+pub fn fresh_device_after_restore(conn: &Connection, prior: Option<&str>) -> rusqlite::Result<()> {
+    if let (Some(prior), Some(restored)) = (prior, db::get_sync_state(conn, "device_id")?) {
+        if prior != restored {
+            db::set_sync_state(conn, "device_id", &Uuid::new_v4().to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn scope(profile: &std::path::Path, owner: &str) -> Result<[u8; 32], serde_json::Error> {
+    Ok(Sha256::digest(serde_json::to_vec(&(profile, owner))?).into())
 }
 
 fn operate(
@@ -98,21 +105,22 @@ fn operate(
             id
         }
     };
-    let scope = scope(&profile, &device, owner)?;
+    let scope = scope(&profile, owner)?;
     std::fs::create_dir_all(&dir)?;
     let local = Connection::open(dir.join("sync-pairing.db"))?;
-    access_record(&local, &scope, op, record)
+    access_record(&local, &scope, &device, op, record)
 }
 
 fn access_record(
     local: &Connection,
     scope: &[u8],
+    device: &str,
     op: &str,
     record: Option<String>,
 ) -> Result<Option<String>, Box<dyn std::error::Error>> {
     local.execute_batch("PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS pairing(scope BLOB PRIMARY KEY, value BLOB NOT NULL);")?;
     use rusqlite::OptionalExtension;
-    let read = || -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let read = || -> Result<Option<(String, String)>, Box<dyn std::error::Error>> {
         let bytes: Option<Vec<u8>> = local
             .query_row(
                 "SELECT value FROM pairing WHERE scope=?1",
@@ -121,11 +129,48 @@ fn access_record(
             )
             .optional()?;
         bytes
-            .map(|b| Ok(String::from_utf8(protect(&b, scope, false)?)?))
+            .map(|b| Ok(serde_json::from_slice(&protect(&b, scope, false)?)?))
             .transpose()
     };
+    // The profile and owner determine who can recover a key. The encrypted
+    // workspace identity determines whether credentials may be used for sync.
+    let saved = match op {
+        "clear" | "uninstall" => read().ok().flatten(),
+        _ => read()?,
+    };
+    let changed = saved.as_ref().is_some_and(|(id, _)| id != device);
+    if let Some((_, previous)) = saved.as_ref().filter(|_| changed) {
+        let data: serde_json::Value = serde_json::from_str(previous)?;
+        let paired = ["key", "syncServer", "syncFolder", "refreshToken"]
+            .iter()
+            .any(|k| !data[*k].is_null());
+        if paired && op == "read" {
+            return Ok(Some(
+                serde_json::json!({"workspaceChanged": true, "key": data["key"]}).to_string(),
+            ));
+        }
+        // Reinstalling into the restored workspace must still offer recovery.
+        if paired && op == "uninstall" {
+            return Ok(None);
+        }
+        if paired && op == "replace" {
+            let next: serde_json::Value = serde_json::from_str(record.as_deref().ok_or(ERROR)?)?;
+            if !next["cacheId"].is_string()
+                || next
+                    .as_object()
+                    .ok_or(ERROR)?
+                    .keys()
+                    .any(|k| k != "key" && k != "cacheId")
+            {
+                return Err(ERROR.into());
+            }
+        }
+        if !paired && op == "read" {
+            return Ok(Some("{}".into()));
+        }
+    }
     let value = match op {
-        "read" => return read(),
+        "read" => return Ok(saved.map(|(_, record)| record)),
         "clear" | "uninstall" => "{}".to_owned(), // tombstone masks stale WebView writes
         "replace" => record
             .filter(|s| {
@@ -135,19 +180,12 @@ fn access_record(
             .ok_or(ERROR)?,
         _ => return Err(ERROR.into()),
     };
-    // Credential cleanup needs the decrypted handle, but a damaged record
-    // must never prevent removal. The write still propagates database errors.
-    let old = if op == "uninstall" {
-        read().ok().flatten()
-    } else {
-        None
-    };
-    let encrypted = protect(value.as_bytes(), scope, true)?;
+    let encrypted = protect(&serde_json::to_vec(&(device, value))?, scope, true)?;
     local.execute(
         "INSERT OR REPLACE INTO pairing VALUES (?1,?2)",
         rusqlite::params![&scope[..], encrypted],
     )?;
-    if let Some(old) = old {
+    if let Some((_, old)) = saved.filter(|_| changed || op == "uninstall") {
         let data: serde_json::Value = serde_json::from_str(&old).unwrap_or_default();
         if let Some(id) = data.pointer("/syncServer/id").and_then(|v| v.as_str()) {
             let _ = crate::sync_http::forget_token(id);
@@ -207,15 +245,14 @@ fn protect(input: &[u8], scope: &[u8], encrypt: bool) -> Result<Vec<u8>, &'stati
 fn protected_pairing_is_local_to_owner_workspace_and_profile() {
     use std::path::Path;
     let a = Path::new("sandbox-a");
-    let own = scope(a, "one", OWNERS[0]).unwrap();
+    let own = scope(a, OWNERS[0]).unwrap();
     let data = b"fixture only";
     let encrypted = protect(data, &own, true).unwrap();
     assert_ne!(encrypted, data);
     assert_eq!(protect(&encrypted, &own, false).unwrap(), data);
     for other in [
-        scope(a, "two", OWNERS[0]).unwrap(),
-        scope(a, "one", OWNERS[1]).unwrap(),
-        scope(Path::new("sandbox-b"), "one", OWNERS[0]).unwrap(),
+        scope(a, OWNERS[1]).unwrap(),
+        scope(Path::new("sandbox-b"), OWNERS[0]).unwrap(),
     ] {
         assert!(protect(&encrypted, &other, false).is_err());
     }
@@ -227,19 +264,58 @@ fn unreadable_pairing_survives_retry_and_can_be_removed() {
     let local = Connection::open_in_memory().unwrap();
     let scope = b"fixture";
     for action in ["clear", "uninstall"] {
-        access_record(&local, scope, "replace", Some("{}".into())).unwrap();
+        access_record(&local, scope, "one", "replace", Some("{}".into())).unwrap();
         local
             .execute("UPDATE pairing SET value=x'010203'", [])
             .unwrap();
         for _ in 0..2 {
-            assert!(access_record(&local, scope, "read", None).is_err());
+            assert!(access_record(&local, scope, "one", "read", None).is_err());
         }
-        access_record(&local, scope, action, None).unwrap();
+        access_record(&local, scope, "one", action, None).unwrap();
         assert_eq!(
-            access_record(&local, scope, "read", None)
+            access_record(&local, scope, "one", "read", None)
                 .unwrap()
                 .as_deref(),
             Some("{}")
         );
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn restored_workspace_can_recover_key_but_not_credential() {
+    let local = Connection::open_in_memory().unwrap();
+    let access = |device, op, record| access_record(&local, b"profile", device, op, record);
+    let original = r#"{"key":"fixture","syncServer":{"id":"private"},"refreshToken":"private"}"#;
+    access("one", "replace", Some(original.into())).unwrap();
+    assert_eq!(
+        access("one", "read", None).unwrap().as_deref(),
+        Some(original)
+    );
+    access("two", "uninstall", None).unwrap();
+    let recovery: serde_json::Value =
+        serde_json::from_str(&access("two", "read", None).unwrap().unwrap()).unwrap();
+    assert_eq!(
+        recovery,
+        serde_json::json!({"workspaceChanged":true,"key":"fixture"})
+    );
+    assert!(access("two", "replace", Some(original.into())).is_err());
+    let fresh = r#"{"cacheId":"fresh","key":"fixture"}"#;
+    access("two", "replace", Some(fresh.into())).unwrap();
+    assert_eq!(access("two", "read", None).unwrap().as_deref(), Some(fresh));
+}
+
+#[test]
+fn restore_does_not_adopt_another_devices_identity() {
+    let conn = db::open_in_memory().unwrap();
+    db::set_sync_state(&conn, "device_id", "peer").unwrap();
+    fresh_device_after_restore(&conn, Some("peer")).unwrap();
+    assert_eq!(
+        db::get_sync_state(&conn, "device_id").unwrap().as_deref(),
+        Some("peer")
+    );
+    fresh_device_after_restore(&conn, Some("original")).unwrap();
+    let fresh = db::get_sync_state(&conn, "device_id").unwrap().unwrap();
+    assert_ne!(fresh, "peer");
+    assert_ne!(fresh, "original");
 }
