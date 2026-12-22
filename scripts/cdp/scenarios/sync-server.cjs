@@ -30,6 +30,7 @@ const exchange = path.join(folderPath, "Notible Sync");
 const SIZE = process.env.SYNC_SIZE || "1024x700";
 const SHOTS = process.env.SYNC_SHOTS;
 const THEME = process.env.SYNC_THEME || "paper";
+const pacing = process.env.SYNC_PACING === "1";
 const owned = new Map();
 const failures = [];
 const check = (ok, message, detail = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${message}${ok || !detail ? "" : `\n     ${detail}`}`); if (!ok) failures.push(message); };
@@ -48,6 +49,7 @@ const ports = { sync: 0, admin: 0 };
 const env = () => ({
   ...process.env,
   NOTIBLE_DATA: data,
+  ...(pacing ? { NOTIBLE_REQUESTS_PER_MINUTE: "60" } : {}),
   NOTIBLE_HOST: "127.0.0.1",
   NOTIBLE_ADMIN_HOST: "127.0.0.1",
   NOTIBLE_PORT: String(ports.sync),
@@ -324,9 +326,37 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     await b.page.locator(".nsync-server .nsync-error", { hasText: /Cancelled/ }).waitFor({ timeout: 15000 });
     check(await b.page.locator(".nsync-server-rows").count() === 0, "a cancelled confirmation pairs nothing");
     sandboxCli("dialogs", b.name, "approve");
+    if (pacing) {
+      await invoke(b.page, "set_media_sharing", { allowed: true });
+      const refs = [];
+      for (let i = 0; i < 85; i++) {
+        const filename = require("node:crypto").randomUUID() + ".png";
+        await invoke(b.page, "sync_media_write", { filename, dataBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" });
+        refs.push("![](media/" + filename + ")");
+      }
+      await invoke(b.page, "update_object", { id: n2.id, content: doc(refs.join(" ")) });
+    }
     await pairNow(b);
     check(await b.page.locator(".nsync-server-rows").count() === 1, "B pairs with the link (code used once)");
     check(await b.page.locator(".nsync-key code").first().textContent() !== "", "B took the workspace key from the link");
+    if (pacing) {
+      const status = b.page.locator(".nsync-summary");
+      await until("image count and retry countdown", async () => /\d+ of 85.*continues in \d+ s/i.test(await status.innerText()), 15000);
+      await shoot(b.page, "waiting");
+      const start = Date.now();
+      await b.page.getByRole("button", { name: "Disconnect" }).click();
+      await b.page.locator(".nsync-server-rows").waitFor({ state: "detached", timeout: 5000 });
+      check(Date.now() - start < 5000 && !!await title(b.page, n2.id), "disconnect during pacing keeps local notes and finishes promptly");
+      for (let i = 0; i < 6; i++) {
+        await setAuto(a, true);
+        await sleep(100);
+        await setAuto(a, false);
+      }
+      const resumed = Date.now();
+      check((await syncNow(a)).state === "ok" && Date.now() - resumed < 5000, "repeated auto toggles do not stall manual sync");
+      process.exitCode = failures.length ? 1 : 0;
+      return;
+    }
     await until("B's first run", async () => (await state(b.page)) === "ok" || (await syncNow(b)).state === "ok", 60000);
     check(await until("A's note reaches B", async () => (await title(b.page, n1.id)) === "Made on A in a folder"), "A → B through the server");
     check((await invoke(b.page, "plugin_data_request", { ...record, op: "get" }))?.value === "from A", "plugin_data arrived on B");

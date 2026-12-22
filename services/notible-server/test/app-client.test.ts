@@ -237,3 +237,21 @@ for (const link of [false, true]) test("join and merge via " + (link ? "private 
   const result = await plugin.unseal(key, await a.download(b.ownName()));
   assert.deepEqual(result.objects.map((o: any) => o.content).sort(), ["A", "B", "new", "old"]);
 });
+
+test("poll saturation does not pause uploads", async () => {
+  const api = { request: async () => ({ status: 429, data: btoa(JSON.stringify({ error: "Too many polls" })) }) };
+  const remote = new ServerRemote(api, { id: "a" });
+  remote.wait = () => { throw new Error("unexpected blob cooldown"); };
+  await assert.rejects(remote.changes(0, 25), /Too many polls/);
+  assert.equal(remote.resumeAt, 0);
+});
+
+test("unloading wakes a paused upload without retrying", async () => {
+  let calls = 0;
+  const remote = new ServerRemote({ request: async () => { calls++; return { status: 429 }; } }, { id: "a" });
+  const result = remote.upload("device-A.json", Uint8Array.of(1));
+  await new Promise(resolve => setImmediate(resolve));
+  plugin.default.onunload.call({ _sync: { remote } });
+  await assert.rejects(Promise.race([result, new Promise((_, reject) => setTimeout(() => reject(Error("still paused")), 500))]), /cancel/i);
+  assert.equal(calls, 1);
+});

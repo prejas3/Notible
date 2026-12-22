@@ -1,5 +1,8 @@
 {
   "strings": {
+    "Transfer cancelled.": "Transfer anulowany.",
+    "Images sent: {sent} of {total}.": "Wysłane obrazy: {sent} z {total}.",
+    "Waiting for the server. Transfer continues in {seconds} s.": "Oczekiwanie na serwer. Transfer zostanie wznowiony za {seconds} s.",
     "The workspace key contains an invalid character.": "Klucz przestrzeni zawiera nieprawidłowy znak.",
     "The workspace key must decode to 32 bytes.": "Klucz przestrzeni po odkodowaniu musi mieć 32 bajty.",
     "This snapshot was not written by a paired device, or the workspace key is wrong.": "Tej migawki nie zapisało sparowane urządzenie lub klucz przestrzeni jest nieprawidłowy.",

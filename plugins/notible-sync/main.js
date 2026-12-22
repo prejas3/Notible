@@ -2353,9 +2353,33 @@ export class ServerRemote {
   // Retry-After. Leave room for device management and retry in place.
   requests = [];
   resumeAt = 0;
-  wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
-  async reserve() {
+  pending = new Set();
+  cancel() {
+    this.cancelled = true;
+    for (const stop of this.pending) stop();
+  }
+  checkActive() {
+    if (this.cancelled) throw new ServerProblem("cancelled", t("Transfer cancelled."));
+  }
+  wait(ms, poll) {
+    return new Promise(resolve => {
+      const end = Date.now() + ms;
+      const tick = () => this.onWait?.(Math.max(1, Math.ceil((end - Date.now()) / 1000)));
+      const interval = poll ? null : setInterval(tick, 1000);
+      const done = () => {
+        clearTimeout(timer);
+        clearInterval(interval);
+        this.pending.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      this.pending.add(done);
+      if (!poll) tick();
+    });
+  }
+  async reserve(poll) {
     for (;;) {
+      this.checkActive();
       const now = Date.now();
       this.requests = this.requests.filter(time => time > now - 61000 && time <= now);
       const delay = Math.max(this.resumeAt, this.requests.length >= 110 ? this.requests[0] + 61000 : 0) - now;
@@ -2363,7 +2387,7 @@ export class ServerRemote {
         this.requests.push(now);
         return;
       }
-      await this.wait(delay);
+      await this.wait(delay, poll);
     }
   }
 
@@ -2372,9 +2396,21 @@ export class ServerRemote {
     try {
       const transfer = /^(blobs[/?]|changes\?)/.test(path);
       for (let attempt = 0; ; attempt++) {
-        if (transfer) await this.reserve();
-        response = await this.api.request(this.target.id, method, path, data, revision);
-        if (!transfer || response.status !== 429) break;
+        const poll = path.startsWith("changes?");
+        if (transfer) await this.reserve(poll);
+        this.checkActive();
+        // Core owns the native request. Detach on shutdown and ignore late results.
+        let stop;
+        const cancelled = new Promise(resolve => { stop = resolve; });
+        this.pending.add(stop);
+        try {
+          response = await Promise.race([this.api.request(this.target.id, method, path, data, revision), cancelled]);
+        } finally {
+          this.pending.delete(stop);
+        }
+        this.checkActive();
+        // watchServer has its own backoff, including for "Too many polls".
+        if (!transfer || poll || this.leaving || response.status !== 429) break;
         this.resumeAt = Date.now() + 61000;
         if (attempt >= 3) break;
       }
@@ -2515,6 +2551,7 @@ async function switchTarget(sync, next, initialKey) {
   const { data, storage } = sync.context;
   const previous = sync.target;
   sync.switching = true;
+  sync.remote.cancel?.();
   try {
     await sync.forgetLineage();
     for (const id of Object.keys(storage.get("peers") ?? {})) {
@@ -2556,6 +2593,7 @@ async function leaveServer(sync, target) {
   let left = false;
   try {
     const remote = new ServerRemote(api, target);
+    remote.leaving = true;
     const own = remote.ownName();
     await remote.list().catch(() => []);
     await remote.delete(own).catch(() => {});
@@ -2622,7 +2660,7 @@ function serverStatus(sync, container, render) {
     );
     if (target.moving !== undefined) rows.append(element("p", {
       className: "nsync-hint nsync-transfer",
-      textContent: target.moving ? t("First transfer pending. Check sync status and use Synchronise now to retry before adding devices.") : t("Workspace transferred. Save your workspace key and use Add a device for your other devices. Disconnect keeps local data and stops server sync."),
+      textContent: target.moving ? (sync.status.state === "busy" ? sync.status.text : t("First transfer pending. Check sync status and use Synchronise now to retry before adding devices.")) : t("Workspace transferred. Save your workspace key and use Add a device for your other devices. Disconnect keeps local data and stops server sync."),
     }));
     rows.dataset.connection = remote.problem?.code ?? (remote.reachable ? "ok" : "unknown");
     if (remote.problem) {
@@ -3230,6 +3268,7 @@ export class Sync {
 
     let pulled = 0;
     for (const name of missing) {
+      this.remote.checkActive?.();
       const id = remote.get(`${name}.bin`);
       // Not on Drive yet: the machine that pasted it has not run a cycle
       // since. Nothing is wrong and nothing needs saying.
@@ -3246,13 +3285,20 @@ export class Sync {
     }
 
     let pushed = 0;
-    const present = wanted.filter((name) => !missing.includes(name));
+    const present = wanted.filter((name) => !missing.includes(name) && !remote.has(`${name}.bin`));
+    const progress = () => {
+      if (!present.length || !this.remote.onWait) return;
+      this.imageProgress = t("Images sent: {sent} of {total}.", { sent: pushed, total: present.length });
+      this.setStatus("busy", this.imageProgress);
+    };
+    progress();
     for (const name of present) {
-      if (remote.has(`${name}.bin`)) continue;
+      this.remote.checkActive?.();
       try {
         const base64 = await this.context.data.sync.media.read(name);
         await this.remote.upload(`${name}.bin`, await seal(key, base64), undefined, folder);
         pushed += 1;
+        progress();
       } catch (error) {
         // The likeliest cause by far: the user has not switched image
         // reading on. Say it once, not once per file.
@@ -3273,6 +3319,10 @@ export class Sync {
     const events = [];
     try {
       this.setStatus("busy", t("Synchronising…"));
+      this.imageProgress = "";
+      if (this.remote instanceof ServerRemote) this.remote.onWait = seconds => {
+        this.setStatus("busy", [this.imageProgress, t("Waiting for the server. Transfer continues in {seconds} s.", { seconds })].filter(Boolean).join(" "));
+      };
       const started = Date.now();
       const key = this.keyBytes();
       const local = await this.context.data.sync.export();
@@ -3381,6 +3431,7 @@ export class Sync {
       const fresh = await this.context.data.sync.export();
       const beforeMedia = notes.length;
       const media = await this.syncMedia(fresh, key, notes);
+      this.remote.checkActive?.();
       if (notes.length !== beforeMedia) incomplete = true;
       if (this.target?.moving) {
         const wanted = mediaNamesOf(fresh.objects);
@@ -3432,6 +3483,7 @@ export class Sync {
       throw error;
     } finally {
       this.applying = false;
+      if (this.remote instanceof ServerRemote) this.remote.onWait = null;
       this.release();
       try { this.notifyMerges(events); } catch (error) { console.warn("[sync] merge notice failed", error); }
     }
@@ -3701,7 +3753,7 @@ function mountPanel(sync, container) {
       ? t("Last synced {when}", { when: new Date(lastSync).toLocaleString() })
       : text;
     summary.dataset.state = state;
-    summaryText.textContent = ({ idle: t("Ready when setup is complete"), busy: t("Synchronising"), ok: t("Synced"), error: t("Needs attention") })[state] ?? t("Notible Sync");
+    summaryText.textContent = ({ idle: t("Ready when setup is complete"), busy: text || t("Synchronising"), ok: t("Synced"), error: t("Needs attention") })[state] ?? t("Notible Sync");
   };
   const stopWatching = sync.onStatus(paint);
   paint(sync.status);
@@ -4075,6 +4127,7 @@ export default {
   },
 
   onunload() {
+    this._sync?.remote.cancel?.();
     this._watchGeneration = null;
     clearInterval(this._timer);
     clearTimeout(this._watchTimer);
