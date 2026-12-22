@@ -344,9 +344,8 @@ async function cycle(dev, view = drive) {
     dev.tables[peer] = res.next.tables;
     if (!res.retry) dev.seen.set(peer, file.rev);
   }
-  if (io.pendingDeletions?.size) return writes;
-  const objects = dev.exported();
-  const lineage = await M.pushLineage(dev.lin, objects, dev.label ?? dev.name);
+  const objects = dev.exported().filter(o => !io.pendingDeletions?.has(o.id));
+  const lineage = await M.pushLineage(dev.lin, objects, dev.label ?? dev.name, io.pendingDeletions);
   const snap = clone({ objects, conflicts: [...dev.descriptors.values()], tombstones: [...dev.tomb].map(([object_id, deleted_at]) => ({ object_id, deleted_at })), ...lineage });
   const prev = drive.get(dev.name);
   if (prev && JSON.stringify(prev.snap) === JSON.stringify(snap)) return writes;
@@ -373,6 +372,65 @@ async function world(names, objects) {
   for (const d of devs) for (const o of objects) d.put(o);
   await settle(devs);
   return devs;
+}
+// NO-449: exercise the encrypted transport boundary and the upload decision
+// in each plugin, including retries with the same in-memory digest.
+for (const name of ["notible-sync", "notible-sync-simple"]) {
+  const P = await import("../" + name + "/main.js");
+  for (const failure of ["corrupt", "database", "refused", "network"]) {
+    const key = crypto.getRandomValues(new Uint8Array(32));
+    const B = new Device("B");
+    B.put(note("n", ["sent"], 2));
+    let fault = null;
+    const sync = new P.Sync({
+      storage: new Map([["key", P.encodeKey(key)], ["peers", { A: {} }], ["mergeNotices", false]]),
+      data: { types: { list: async () => [{ name: "note" }] }, sync: {
+        export: async () => ({ deviceId: "B", objects: B.exported(), relations: [], tombstones: [], relationTombstones: [] }),
+        apply: async input => {
+          if (fault === "database") throw new Error("database locked");
+          return B.apply(input);
+        },
+      } },
+    });
+    sync.ensureKey = async () => key;
+    const files = new Map();
+    sync.remote = {
+      list: async () => [...files.keys()].map(id => ({ id, name: id })),
+      download: async id => {
+        if (fault === "network" && id === "device-B.json") throw new Error("connection interrupted");
+        return files.get(id);
+      },
+      upload: async (id, bytes) => files.set(id, bytes),
+    };
+    const sent = async () => (await P.unseal(key, files.get("device-B.json"))).objects;
+    await sync.run();
+    files.set("device-A.json", await P.seal(key, { v: 1, deviceId: "A", writtenAt: 6,
+      objects: [], relations: [], tombstones: [{ object_id: "n", deleted_at: 5 }], relationTombstones: [] }));
+    fault = failure;
+    if (failure === "corrupt") files.set("device-B.json", Uint8Array.of(1));
+    if (failure === "network") {
+      await assert.rejects(sync.run(), /connection interrupted/);
+      assert.equal(B.body("n"), "sent");
+    } else if (failure === "corrupt") {
+      await sync.run();
+      assert.equal((await sent()).length, 1);
+      assert.equal(B.copies().length, 1);
+    } else {
+      B.edit("n", { content: doc(["unsent"]) }, 4);
+      if (failure === "refused") B.refuse = () => true;
+      for (const id of ["one", "two"]) {
+        B.put(note(id, [id]));
+        await assert.rejects(sync.run(), failure === "database" ? /database locked/ : /verify/i);
+        assert.equal(B.body("n"), "unsent");
+        assert.ok((await sent()).some(o => o.id === id));
+      }
+    }
+    fault = B.refuse = null;
+    B.put(note("later", ["later"]));
+    await sync.run();
+    assert.ok((await sent()).some(o => o.id === "later"));
+    if (["database", "refused"].includes(failure)) assert.ok(B.copies().some(c => c.includes("unsent")));
+  }
 }
 // NO-446: an offline device may see a new peer's deletion before it
 // sees any of the snapshots that carried the original note.

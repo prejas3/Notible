@@ -1,6 +1,7 @@
 {
   "strings": {
-    "Sync paused to protect a local note. Try synchronising again.": "Synchronizacja została wstrzymana, aby chronić lokalną notatkę. Spróbuj ponownie.",
+    "A local note was held back. Try synchronising again.": "Wstrzymano wysyłanie lokalnej notatki. Spróbuj ponownie zsynchronizować.",
+    "Could not verify the conflict copy. The original note is still on this device.": "Nie udało się potwierdzić zapisu kopii konfliktowej. Oryginał notatki nadal jest na tym urządzeniu.",
     "“{title}” is open. Save your changes, open a different note (create a new one if needed), then return to Sync and choose Synchronise now.": "Notatka „{title}” jest otwarta. Zapisz zmiany, otwórz inną notatkę (w razie potrzeby utwórz nową), wróć do Synchronizacji i wybierz Synchronizuj teraz.",
     "Your old workspace key still protects existing Drive or folder snapshots. Save it before switching. This device will use the vault key instead and merge local notes with the vault.": "Stary klucz przestrzeni nadal chroni migawki na Dysku lub w folderze. Zapisz go przed zmianą. Urządzenie użyje klucza sejfu i scali lokalne notatki z sejfem.",
     "Use the vault key and merge": "Użyj klucza sejfu i scal",

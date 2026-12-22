@@ -1691,6 +1691,13 @@ async function alreadyShared(io, bases, note) {
 /** Pull one peer: decide per object (§3.3), apply, verify, write lineage, copies. */
 export async function pullPeer(lin, io, peer) {
   const { validated, apply, deferredIds, bases, tables } = peer;
+  // A failed peer must not make an unsent edit look published on retry.
+  // Reserve all affected ids before any part of the apply can fail.
+  const pending = io.pendingDeletions ??= new Set();
+  for (const { object_id: id, deleted_at } of apply.tombstones) {
+    const note = io.localById.get(id);
+    if (note?.type === "note" && note.updated_at <= deleted_at) pending.add(id);
+  }
   const aware = !lin.off && validated.lineageV === 1;
   const rejected = validated.lineageRejected ?? new Set();
   const remoteLin = (R) => {
@@ -1850,14 +1857,10 @@ export async function pullPeer(lin, io, peer) {
   // apply transaction) any row whose updated_at moved since -- the user saved
   // in between -- and that row is retried next cycle against the new text.
   const expected = Object.fromEntries(objects.map((o) => [o.id, before.get(o.id)?.updated_at ?? null]));
-  // Don't publish an unverified edit after a failed apply: that upload
-  // would look like evidence of sharing when we retry this deletion.
-  const pending = io.pendingDeletions ??= new Set();
   const saves = new Map();
   for (const { object_id: id, deleted_at } of apply.tombstones) {
     const note = io.localById.get(id);
     if (note?.type !== "note" || note.updated_at > deleted_at) continue;
-    pending.add(id);
     expected[id] = note.updated_at;
     if (note.created_at === note.updated_at || await alreadyShared(io, bases, note)) continue;
     const copy = joinCopy(note, "delete", io.localById);
@@ -1876,7 +1879,7 @@ export async function pullPeer(lin, io, peer) {
         // No destructive writes, no peer/base advancement. A retry can
         // reuse any copies that did make it through the first batch.
         return { applied: 0, pluginDataRejected: [], notes: [], events: [],
-          conflicts: 0, merged: 0, retry: true, next: { bases, tables } };
+          conflicts: 0, merged: 0, retry: true, copyFailed: true, next: { bases, tables } };
       }
       io.localById.set(copy.id, got);
       if (Object.hasOwn(expected, copy.id)) expected[copy.id] = got.updated_at;
@@ -1975,12 +1978,13 @@ export async function pullPeer(lin, io, peer) {
 }
 
 /** Advance lineage for local edits and return the snapshot fields. */
-export async function pushLineage(lin, objects, deviceName) {
+export async function pushLineage(lin, objects, deviceName, held) {
   if (lin.off) return {};
   const by = deviceLabel(deviceName);
   const ids = [];
   const versions = [];
-  const live = new Set();
+  // Temporarily omitted notes still exist locally. Keep their history.
+  const live = new Set(held);
   for (const o of objects) {
     if (!storeable(o.id)) continue;
     live.add(o.id);
@@ -3505,8 +3509,13 @@ export class Sync {
         readPublished: async () => {
           const own = files.find(file => file.name === mine);
           if (!own) return [];
-          const snapshot = validateSnapshot(await unseal(key, await this.remote.download(own.id)), types);
-          return snapshot.deviceId === local.deviceId ? snapshot.objects : [];
+          const bytes = await this.remote.download(own.id);
+          try {
+            const snapshot = validateSnapshot(await unseal(key, bytes), types);
+            if (snapshot.deviceId === local.deviceId) return snapshot.objects;
+          } catch { /* No readable evidence of a prior send. Repair on upload. */ }
+          this.pushedDigest = undefined;
+          return [];
         },
         apply: (input) => this.context.data.sync.apply({ cursor: local.cursor, ...input }),
         exportById: async (ids) => new Map((await this.context.data.sync.export()).objects.filter((o) => ids.has(o.id)).map((o) => [o.id, o])),
@@ -3552,6 +3561,7 @@ export class Sync {
             bases: this.context.storage.get(`bases:${validated.deviceId}`) ?? {},
             tables: this.context.storage.get(`tableBases:${validated.deviceId}`) ?? {},
           });
+          if (result.copyFailed) notes.push(t("Could not verify the conflict copy. The original note is still on this device."));
           pulled += result.applied;
           const rejectedData = validated.pluginDataSkipped + result.pluginDataRejected.length;
           if (rejectedData || deferred.length || result.retry) incomplete = true;
@@ -3574,15 +3584,19 @@ export class Sync {
           }
         } catch (error) {
           incomplete = true;
-          if (this.target?.moving) throw error;
+          if (this.target?.moving && !io.pendingDeletions?.size) throw error;
           notes.push(`${file.name}: ${error.message}`);
         }
       }
-      if (io.pendingDeletions?.size) throw new Error(t("Sync paused to protect a local note. Try synchronising again."));
+      // Only a failed download of our own snapshot blocks replacing it.
+      // Propagate the original transport error instead of hiding its cause.
+      await io.published;
+      const held = io.pendingDeletions;
       this.context.storage.set("peers", peers);
 
       // Push last, so what we upload already includes anything just pulled.
-      const fresh = await this.context.data.sync.export();
+      const exported = await this.context.data.sync.export();
+      const fresh = held?.size ? { ...exported, objects: exported.objects.filter(row => !held.has(row.id)) } : exported;
       const beforeMedia = notes.length;
       const media = await this.syncMedia(fresh, key, notes);
       this.remote.checkActive?.();
@@ -3590,10 +3604,10 @@ export class Sync {
       if (this.target?.moving) {
         const wanted = mediaNamesOf(fresh.objects);
         if (wanted.length && (await this.context.data.sync.media.missing(wanted)).length) throw new Error(t("Not all images are available. Sync the original device and allow pasted image access in Settings → Plugins → Access, then retry."));
-        if (incomplete) throw new Error([t("First transfer incomplete. Review the sync details before adding another device."), ...notes].join(" "));
+        if (incomplete && !held?.size) throw new Error([t("First transfer incomplete. Review the sync details before adding another device."), ...notes].join(" "));
       }
       const deviceName = this.deviceName();
-      const lineage = await pushLineage(lin, fresh.objects, deviceName);
+      const lineage = await pushLineage(lin, fresh.objects, deviceName, held);
       const payload = {
         conflicts: fresh.conflicts ?? [],
         objects: fresh.objects,
@@ -3614,6 +3628,7 @@ export class Sync {
         this.pushedDigest = digest;
         this.context.storage.set("lastPush", Date.now());
       }
+      if (held?.size) throw new Error([t("A local note was held back. Try synchronising again."), ...notes].join(" "));
 
       if (this.target?.moving) {
         this.target.moving = false;

@@ -1,6 +1,7 @@
 {
   "strings": {
-    "Sync paused to protect a local note. Try synchronising again.": "Synchronizacja została wstrzymana, aby chronić lokalną notatkę. Spróbuj ponownie.",
+    "A local note was held back. Try synchronising again.": "Wstrzymano wysyłanie lokalnej notatki. Spróbuj ponownie zsynchronizować.",
+    "Could not verify the conflict copy. The original note is still on this device.": "Nie udało się potwierdzić zapisu kopii konfliktowej. Oryginał notatki nadal jest na tym urządzeniu.",
     "Skipped plugin data records: {count}": "Pominięte rekordy danych wtyczek: {count}",
     "Free space in plugin data to sync the remaining records.": "Zwolnij miejsce w danych wtyczek, aby zsynchronizować pozostałe rekordy.",
     "Keep this workspace the same on your own computers through Google Drive, without pairing them. The key is kept on your Drive, so anyone who can sign in to that Google account can read the workspace.": "Synchronizuj przestrzeń roboczą przez Dysk Google bez parowania komputerów. Klucz jest na Dysku, więc każda osoba, która może zalogować się na to konto Google, może odczytać przestrzeń roboczą.",

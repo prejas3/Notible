@@ -1320,6 +1320,13 @@ async function alreadyShared(io, bases, note) {
 /** Pull one peer: decide per object (§3.3), apply, verify, write lineage, copies. */
 export async function pullPeer(lin, io, peer) {
   const { validated, apply, deferredIds, bases, tables } = peer;
+  // A failed peer must not make an unsent edit look published on retry.
+  // Reserve all affected ids before any part of the apply can fail.
+  const pending = io.pendingDeletions ??= new Set();
+  for (const { object_id: id, deleted_at } of apply.tombstones) {
+    const note = io.localById.get(id);
+    if (note?.type === "note" && note.updated_at <= deleted_at) pending.add(id);
+  }
   const aware = !lin.off && validated.lineageV === 1;
   const rejected = validated.lineageRejected ?? new Set();
   const remoteLin = (R) => {
@@ -1479,14 +1486,10 @@ export async function pullPeer(lin, io, peer) {
   // apply transaction) any row whose updated_at moved since -- the user saved
   // in between -- and that row is retried next cycle against the new text.
   const expected = Object.fromEntries(objects.map((o) => [o.id, before.get(o.id)?.updated_at ?? null]));
-  // Don't publish an unverified edit after a failed apply: that upload
-  // would look like evidence of sharing when we retry this deletion.
-  const pending = io.pendingDeletions ??= new Set();
   const saves = new Map();
   for (const { object_id: id, deleted_at } of apply.tombstones) {
     const note = io.localById.get(id);
     if (note?.type !== "note" || note.updated_at > deleted_at) continue;
-    pending.add(id);
     expected[id] = note.updated_at;
     if (note.created_at === note.updated_at || await alreadyShared(io, bases, note)) continue;
     const copy = joinCopy(note, "delete", io.localById);
@@ -1505,7 +1508,7 @@ export async function pullPeer(lin, io, peer) {
         // No destructive writes, no peer/base advancement. A retry can
         // reuse any copies that did make it through the first batch.
         return { applied: 0, pluginDataRejected: [], notes: [], events: [],
-          conflicts: 0, merged: 0, retry: true, next: { bases, tables } };
+          conflicts: 0, merged: 0, retry: true, copyFailed: true, next: { bases, tables } };
       }
       io.localById.set(copy.id, got);
       if (Object.hasOwn(expected, copy.id)) expected[copy.id] = got.updated_at;
@@ -1604,12 +1607,13 @@ export async function pullPeer(lin, io, peer) {
 }
 
 /** Advance lineage for local edits and return the snapshot fields. */
-export async function pushLineage(lin, objects, deviceName) {
+export async function pushLineage(lin, objects, deviceName, held) {
   if (lin.off) return {};
   const by = deviceLabel(deviceName);
   const ids = [];
   const versions = [];
-  const live = new Set();
+  // Temporarily omitted notes still exist locally. Keep their history.
+  const live = new Set(held);
   for (const o of objects) {
     if (!storeable(o.id)) continue;
     live.add(o.id);

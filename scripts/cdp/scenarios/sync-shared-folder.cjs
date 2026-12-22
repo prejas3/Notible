@@ -27,7 +27,7 @@ const ROOT = process.env.NOTIBLE_SANDBOX_ROOT || path.join(os.tmpdir(), "notible
 // Hive #17: names unique to this run, so a run never stops, deletes or shares
 // with a sandbox someone else started; `owned` is what cleanup may touch.
 const RUN = `${process.pid.toString(36)}-${randomBytes(3).toString("hex")}`;
-const SHARED = `claude-sync-${RUN}`;
+const SHARED = `codex-sync-${RUN}`;
 const sharedPath = path.join(ROOT, ".shared", SHARED);
 // SYNC_PICK=1 exercises the shipping picker. NOTIBLE_12_EXE runs A on the
 // previous Core over the original sandbox transport for wire compatibility.
@@ -106,8 +106,9 @@ async function shoot(page, file) {
     if (existsSync(sharedPath)) throw new Error(`${sharedPath} already exists; not this run's`);
     mkdirSync(sharedPath, { recursive: true });
     ownShared = true;
-    a = await open(`sync-a-${RUN}`, process.env.NOTIBLE_12_EXE || process.env.NOTIBLE_099_EXE);
-    b = await open(`sync-b-${RUN}`);
+    a = await open(`codex-sync-a-${RUN}`, process.env.NOTIBLE_12_EXE || process.env.NOTIBLE_099_EXE);
+    b = await open(`codex-sync-b-${RUN}`);
+    console.log("Sandboxes", a.name, b.name);
     check(await invoke(a.page, "sandbox_shared_available", {}) === !pick, "only --shared enables the test transport");
     await install(a, process.env.NOTIBLE_12_PLUGIN);
     await install(b);
@@ -171,6 +172,26 @@ async function shoot(page, file) {
     await syncNow(b);
     await syncNow(a);
     check((await invoke(a.page, "get_object", { id: back.id }))?.title === "Made on B", "B's note arrived on A");
+    if (process.env.SYNC_DAMAGE === "1") {
+      const { writeFileSync } = require("node:fs");
+      const added = await invoke(b.page, "create_object", { type: "note", title: "Test deletion", content: doc("start"), props: "{}", parentId: null });
+      await invoke(b.page, "update_object", { id: added.id, content: doc("edited") });
+      await syncNow(b);
+      await syncNow(a);
+      await invoke(a.page, "trash_object", { id: added.id });
+      await invoke(a.page, "delete_object", { id: added.id });
+      await syncNow(a);
+      const own = readdirSync(exchange).find(f => f !== snapshot && /^device-.+\.json$/.test(f));
+      writeFileSync(path.join(exchange, own), "damaged");
+      check((await syncNow(b)).state === "ok", "damaged own snapshot does not block sync");
+      check(readFileSync(path.join(exchange, own), "utf8") !== "damaged", "snapshot repaired");
+      const later = await invoke(b.page, "create_object", { type: "note", title: "After repair", content: doc("later"), props: "{}", parentId: null });
+      await syncNow(b);
+      await syncNow(a);
+      check(!!await invoke(a.page, "get_object", { id: later.id }), "new note reaches the peer");
+      process.exitCode = failures.length ? 1 : 0;
+      return;
+    }
 
     if (process.env.NOTIBLE_099_EXE) {
       const layout = JSON.stringify({ type: "doc", content: [
@@ -240,7 +261,11 @@ async function shoot(page, file) {
   } catch (error) {
     check(false, "scenario ran to the end", error.stack);
   } finally {
-    for (const s of [a, b]) await s?.browser.close().catch(() => {});
+    for (const s of [a, b]) if (s) {
+      await invoke(s.page, "quit_app").catch(() => {});
+      await s.browser.close().catch(() => {});
+    }
+    await new Promise(resolve => setTimeout(resolve, 3000));
     for (const [name, started] of owned) {
       // A start that failed half-way recorded its pid in state.json only.
       let pid = started;
