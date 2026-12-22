@@ -1,6 +1,6 @@
 {
   "strings": {
-    "Sync paused after a backup restore or workspace change. Your notes are safe here. Sync won’t send or download changes because the restored data could overwrite newer edits.": "Synchronizacja została wstrzymana po przywróceniu kopii zapasowej lub zmianie przestrzeni. Twoje notatki są tutaj bezpieczne. Synchronizacja nie wysyła ani nie pobiera zmian, ponieważ przywrócone dane mogłyby zastąpić nowsze wersje.",
+    "Sync pauses when the workspace changes and after every restore, even from the latest backup. Your notes are safe here. Connect as a new device to avoid overwriting newer edits.": "Synchronizacja jest wstrzymywana po zmianie przestrzeni i po każdym przywróceniu danych, nawet z najnowszej kopii zapasowej. Twoje notatki są tutaj bezpieczne. Połącz się jako nowe urządzenie, aby nie nadpisać nowszych zmian.",
     "Connect as a new device": "Połącz jako nowe urządzenie",
     "Start a new connection? Deleted notes may return as copies. You can revoke the old device in the server panel after checking the new connection.": "Rozpocząć nowe połączenie? Usunięte notatki mogą wrócić jako kopie. Po sprawdzeniu nowego połączenia możesz unieważnić stare urządzenie w panelu serwera.",
     "Notible can’t read the saved pairing on this Windows account. Your notes are safe. Retry to keep the pairing.": "Notible nie może odczytać zapisanego parowania na tym koncie Windows. Twoje notatki są bezpieczne. Spróbuj ponownie, aby zachować parowanie.",

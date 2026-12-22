@@ -11,6 +11,7 @@
 // mDNS discovery over loopback, and that no token reaches the webview.
 // SYNC_RESTORE=1 restores a pre-Sync backup. "same" restores a paired
 // backup. "peer" also keeps another up-to-date device in the vault.
+// "sequence" restores the early backup and then the newest paired one.
 // SYNC_CRASH=1 forces a process-tree stop after pairing and Disconnect.
 // SYNC_MIGRATE=1 starts with the 0.5.2 plugin, upgrades it, and exercises
 // forced stops and downgrade. Only the disposable profiles created here run.
@@ -446,6 +447,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     await shoot(a.page, "2-connected");
 
     if (restore) {
+      const early = backup;
       if (restore !== "1") backup = await invoke(a.page, "backup_database");
       await invoke(a.page, "update_object", { id: retained.id, content: doc("newer") });
       for (const { id } of gone) {
@@ -468,21 +470,34 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       const files = () => readdirSync(blobs, { recursive: true }).filter(f => statSync(path.join(blobs, f)).isFile());
       const saved = files().map(f => [f, readFileSync(path.join(blobs, f))]);
       const intact = () => saved.length && saved.every(([f, bytes]) => existsSync(path.join(blobs, f)) && bytes.equals(readFileSync(path.join(blobs, f))));
-      await setAuto(a, true);
-      await invoke(a.page, "restore_database", { backupPath: typeof backup === "string" ? backup : backup.path });
-      await a.page.reload();
-      await a.page.getByRole("button", CREATE).first().waitFor({ timeout: 30000 });
+      const restoreCopy = async copy => {
+        await invoke(a.page, "restore_database", { backupPath: typeof copy === "string" ? copy : copy.path });
+        await a.page.reload();
+        await a.page.getByRole("button", CREATE).first().waitFor({ timeout: 30000 });
+      };
       const paused = async () => {
         await a.page.getByRole("button", { name: "Settings", exact: true }).last().click();
         await a.page.locator(".core-settings-nav button", { hasText: /^Sync$/ }).click();
         await a.page.locator(".nsync-restore").waitFor({ timeout: 10000 });
       };
+      await setAuto(a, true);
+      if (restore === "sequence") {
+        backup = await invoke(a.page, "backup_database");
+        await restoreCopy(early);
+        await install(a);
+        await paused();
+        check(intact() && !await a.page.locator(".nsync").count(), "early restore stays paused");
+      }
+      await restoreCopy(backup);
       if (restore === "1") await install(a);
       else {
         const restored = await invoke(a.page, "sync_export");
         check(restored.deviceId !== prior, "paired backup already has a fresh identity before connecting");
       }
       await paused();
+      if (restore === "sequence") {
+        check((await a.page.locator(".nsync-restore").innerText()).includes("latest backup") && intact(), "latest backup still explains the pause and leaves the server untouched");
+      }
       await invoke(a.page, "remove_plugin_registry", { pluginId: "notible.sync", version: null });
       await install(a);
       await paused();

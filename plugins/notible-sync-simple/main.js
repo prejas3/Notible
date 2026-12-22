@@ -2465,7 +2465,7 @@ export async function reconnect(context, recovery) {
 
 function restoredPanel(plugin, context, container, recovery) {
   const root = element("section", { className: "nsync-safety nsync-restore" }, [element("style", { textContent: styles })]);
-  root.append(element("p", { role: "alert", textContent: t("Sync paused after a backup restore or workspace change. Your notes are safe here. Sync won’t send or download changes because the restored data could overwrite newer edits.") }));
+  root.append(element("p", { role: "alert", textContent: t("Sync pauses when the workspace changes and after every restore, even from the latest backup. Your notes are safe here. Connect as a new device to avoid overwriting newer edits.") }));
   if (recovery.key) {
     const value = element("code", { hidden: true });
     value.style.overflowWrap = "anywhere";
