@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { checkPairing } from "../shared/sync-pairing.check.mjs";
-import plugin, { pairingStorage, recoverPairing, reconnect, migrationKey, verifyDestination, canInvite, protocolProblem, ServerRemote, Sync, SharedFolder, encodeKey, decodeKey, seal, unseal, safeParse, validateSnapshot, planApply, gunzip, mediaNamesIn, mediaNamesOf, mergeTableProps, mergeEmbeddedTables, nextBases, planConflicts, objectHash, pluralText, CHANGES_IN, MERGED, EDITED_BOTH, HELD_BACK } from "./main.js";
+import plugin, { leaveServer, pairingStorage, recoverPairing, reconnect, migrationKey, verifyDestination, canInvite, protocolProblem, ServerRemote, Sync, SharedFolder, encodeKey, decodeKey, seal, unseal, safeParse, validateSnapshot, planApply, gunzip, mediaNamesIn, mediaNamesOf, mergeTableProps, mergeEmbeddedTables, nextBases, planConflicts, objectHash, pluralText, CHANGES_IN, MERGED, EDITED_BOTH, HELD_BACK } from "./main.js";
 // SYNC-MERGE-A (Hive #5): main.js carries a copy of plugins/shared/sync-merge.js.
 import { inlinedBlock, sourceBlock } from "../../scripts/sync-merge-inline.mjs";
 import { checkNotices } from "../shared/sync-notice.check.mjs";
@@ -48,6 +48,20 @@ assert(!protocolProblem({ protocol: { min: 3, max: 1 } }).message.includes("Upda
 // altogether fails with "Cannot read properties of undefined (reading 'id')",
 // which says nothing about the cause — so assert it here instead.
 const declared = JSON.parse(readFileSync(new URL("./plugin.json", import.meta.url), "utf8"));
+for (const status of [429, 401, 503, 200]) {
+  const notices = [];
+  let forgotten = 0;
+  const server = {
+    request: async () => ({ status: 429 }),
+    device: async (_, action) => { assert.equal(action, "leave"); return { status, data: { ok: true } }; },
+    forget: async () => { forgotten++; },
+  };
+  const context = { data: { sync: { server } }, storage: new Map(), ui: { notice: msg => notices.push(msg) } };
+  assert.equal(await leaveServer({ context }, { id: "fixture", device: "a" }), status === 200);
+  assert.equal(forgotten, 1);
+  assert.equal(notices.length, status === 200 ? 0 : 1);
+  if (notices.length) assert.match(notices[0], /admin panel/);
+}
 await checkPairing(pairingStorage, recoverPairing, reconnect, plugin);
 {
   const values = new Map([["key", "fixture"], ["refreshToken", "test-token"]]);

@@ -1,5 +1,6 @@
 {
   "strings": {
+    "Disconnected here. The server didn’t confirm removal. If this device is still listed, remove it in the server’s admin panel.": "Rozłączono na tym urządzeniu. Serwer nie potwierdził usunięcia. Jeśli urządzenie nadal jest na liście, usuń je w panelu administracyjnym serwera.",
     "Sync pauses when the workspace changes and after every restore, even from the latest backup. Your notes are safe here. Connect as a new device to avoid overwriting newer edits.": "Synchronizacja jest wstrzymywana po zmianie przestrzeni i po każdym przywróceniu danych, nawet z najnowszej kopii zapasowej. Twoje notatki są tutaj bezpieczne. Połącz się jako nowe urządzenie, aby nie nadpisać nowszych zmian.",
     "Connect as a new device": "Połącz jako nowe urządzenie",
     "Start a new connection? Deleted notes may return as copies. You can revoke the old device in the server panel after checking the new connection.": "Rozpocząć nowe połączenie? Usunięte notatki mogą wrócić jako kopie. Po sprawdzeniu nowego połączenia możesz unieważnić stare urządzenie w panelu serwera.",

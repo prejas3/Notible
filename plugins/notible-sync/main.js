@@ -2722,21 +2722,35 @@ async function switchTarget(sync, next, initialKey) {
  * server while it answers, then forget the credential here. Offline, only
  * the local credential goes; the server's admin can remove the device.
  */
-async function leaveServer(sync, target) {
+export async function leaveServer(sync, target) {
   const api = sync.context.data.sync.server;
-  if (!api) return false;
+  const remote = new ServerRemote(api, target);
+  remote.leaving = true;
+  let timer;
+  let expired = false;
+  async function remove() {
+    await remote.list().catch(() => []);
+    if (expired) return false;
+    await remote.delete(remote.ownName()).catch(() => {});
+    if (expired) return false;
+    const result = await api.device(target.id, "leave");
+    return result.status === 200 && result.data?.ok === true;
+  }
   let left = false;
   try {
-    const remote = new ServerRemote(api, target);
-    remote.leaving = true;
-    const own = remote.ownName();
-    await remote.list().catch(() => []);
-    await remote.delete(own).catch(() => {});
-    const result = await api.device(target.id, "leave");
-    left = result.status === 200 || result.status === 401;
-  } catch { /* offline: forget locally only */ }
-  sync.context.storage.delete(cursorKey(target));
-  await api.forget(target.id).catch(() => {});
+    left = await Promise.race([
+      remove(),
+      new Promise(resolve => { timer = setTimeout(() => resolve(false), 2500); }),
+    ]);
+  } catch { /* Offline or refused. Do not retain a credential for retries. */ }
+  finally {
+    expired = true;
+    clearTimeout(timer);
+    remote.cancel();
+    await api?.forget(target.id).catch(() => {});
+    sync.context.storage.delete(cursorKey(target));
+  }
+  if (!left) sync.context.ui.notice(t("Disconnected here. The server didn’t confirm removal. If this device is still listed, remove it in the server’s admin panel."), { timeoutMs: 15000 });
   return left;
 }
 
@@ -3154,7 +3168,7 @@ function serverSetup(sync, container, render) {
           const consent = { stored, key, code: state.code, origin: state.origin };
           confirm.onclick = () => submit(consent);
           warning.append(element("p", { textContent: t("Your old workspace key still protects existing Drive or folder snapshots. Save it before switching. This device will use the vault key instead and merge local notes with the vault.") }),
-            element("details", {}, [element("summary", { textContent: t("Show old workspace key") }), element("div", { className: "nsync-key" }, [element("code", { textContent: stored })])]), confirm);
+            element("details", { className: "nsync-advanced nsync-old-key" }, [element("summary", { textContent: t("Show old workspace key") }), element("div", { className: "nsync-key" }, [element("code", { textContent: stored })])]), confirm);
           confirm.focus();
           return;
         }
@@ -4115,6 +4129,7 @@ const styles = `
 .nsync-server-check:empty { display: none; }
 .nsync-fingerprint { max-width: 460px; }
 .nsync-advanced > summary { color: var(--notible-muted); font-size: 13px; cursor: pointer; }
+.nsync-old-key { margin: 10px 0 14px; }
 .nsync-advanced[open] { display: grid; gap: 8px; }
 .nsync-invite { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
 .nsync-invite:empty { display: none; }

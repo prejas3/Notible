@@ -617,6 +617,9 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       await disconnect(b);
       await b.page.locator(".nsync-server-rows").waitFor({ state: "detached", timeout: 5000 });
       check(Date.now() - start < 5000 && !!await title(b.page, n2.id), "disconnect during pacing keeps local notes and finishes promptly");
+      if (cli("device", "list").some(d => d.name === "Laptop" && !d.revoked)) {
+        check(await b.page.getByText(/server didn’t confirm removal/).first().isVisible(), "unconfirmed leave points to the admin panel");
+      }
       for (let i = 0; i < 6; i++) {
         await setAuto(a, true);
         await sleep(100);
