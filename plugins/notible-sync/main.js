@@ -3406,7 +3406,7 @@ export class Sync {
     try {
       missing = await this.context.data.sync.media.missing(wanted);
     } catch (error) {
-      notes.push(`media: ${error.message}`);
+      notes.push(`media: ${error?.message || String(error)}`);
       return { pulled: 0, pushed: 0 };
     }
     const folder = await this.remote.mediaFolderId();
@@ -3426,7 +3426,7 @@ export class Sync {
         await this.context.data.sync.media.write(name, base64);
         pulled += 1;
       } catch (error) {
-        notes.push(`${name}: ${error.message}`);
+        notes.push(`${name}: ${error?.message || String(error)}`);
       }
     }
 
@@ -3448,7 +3448,7 @@ export class Sync {
       } catch (error) {
         // The likeliest cause by far: the user has not switched image
         // reading on. Say it once, not once per file.
-        notes.push(t("images not sent: {reason}", { reason: error.message }));
+        notes.push(t("images not sent: {reason}", { reason: error?.message || String(error) }));
         break;
       }
     }
@@ -3587,7 +3587,7 @@ export class Sync {
         } catch (error) {
           incomplete = true;
           if (this.target?.moving && !io.pendingDeletions?.size) throw error;
-          notes.push(`${file.name}: ${error.message}`);
+          notes.push(`${file.name}: ${error?.message || String(error)}`);
         }
       }
       // Only a failed download of our own snapshot blocks replacing it.
@@ -3984,7 +3984,7 @@ function mountPanel(sync, container) {
           await sync.remote.signIn();
           render();
         } catch (error) {
-          hint.textContent = error.message;
+          hint.textContent = error?.message || String(error);
         } finally {
           button.disabled = false;
           if (hint.textContent === t("Finish signing in in your browser, then come back here.")) hint.textContent = original;
@@ -4030,7 +4030,7 @@ function mountPanel(sync, container) {
       error.setAttribute("role", "alert");
       create.onclick = () => { sync.createKey(); render(); };
       use.onclick = () => {
-        try { sync.usePairingKey(input.value); render(); } catch (problem) { error.textContent = problem.message; }
+        try { sync.usePairingKey(input.value); render(); } catch (problem) { error.textContent = problem?.message || String(problem); }
       };
       pairing.append(
         label,
@@ -4276,11 +4276,11 @@ export default {
           if (!active()) return;
           failures += 1;
           if (!remote.signedIn()) {
-            sync.setStatus("error", error.message);
+            sync.setStatus("error", error?.message || String(error));
             return;
           }
           const ms = Math.min(300_000, 5000 * 2 ** Math.min(failures - 1, 6));
-          if (sync.status.state !== "busy") sync.setStatus("error", `${error.message} ${t("Next try in {seconds} s.", { seconds: Math.round(ms / 1000) })}`);
+          if (sync.status.state !== "busy") sync.setStatus("error", `${error?.message || String(error)} ${t("Next try in {seconds} s.", { seconds: Math.round(ms / 1000) })}`);
           await pause(ms);
         }
       }

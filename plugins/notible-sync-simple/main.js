@@ -2563,7 +2563,7 @@ export class Sync {
     try {
       missing = await this.context.data.sync.media.missing(wanted);
     } catch (error) {
-      notes.push(`media: ${error.message}`);
+      notes.push(`media: ${error?.message || String(error)}`);
       return { pulled: 0, pushed: 0 };
     }
     const folder = await this.remote.mediaFolderId();
@@ -2582,7 +2582,7 @@ export class Sync {
         await this.context.data.sync.media.write(name, base64);
         pulled += 1;
       } catch (error) {
-        notes.push(`${name}: ${error.message}`);
+        notes.push(`${name}: ${error?.message || String(error)}`);
       }
     }
 
@@ -2597,7 +2597,7 @@ export class Sync {
       } catch (error) {
         // The likeliest cause by far: the user has not switched image
         // reading on. Say it once, not once per file.
-        notes.push(t("images not sent: {reason}", { reason: error.message }));
+        notes.push(t("images not sent: {reason}", { reason: error?.message || String(error) }));
         break;
       }
     }
@@ -2708,7 +2708,7 @@ export class Sync {
           // Held back (open note) or lost to a newer local edit: offer again.
           if (!deferred.length && !result.retry && !quota) this.seen.set(file.id, file.modifiedTime);
         } catch (error) {
-          notes.push(`${file.name}: ${error.message}`);
+          notes.push(`${file.name}: ${error?.message || String(error)}`);
         }
       }
       // Only a failed download of our own snapshot blocks replacing it.
@@ -2969,7 +2969,7 @@ function mountPanel(sync, container) {
       sync.run().catch(() => {});
     } catch (error) {
       status.dataset.state = "error";
-      status.textContent = error.message;
+      status.textContent = error?.message || String(error);
     } finally {
       signIn.disabled = false;
     }

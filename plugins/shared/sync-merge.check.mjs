@@ -382,12 +382,14 @@ for (const name of ["notible-sync", "notible-sync-simple"]) {
     const B = new Device("B");
     B.put(note("n", ["sent"], 2));
     let fault = null;
+    let databaseAttempts = 0;
     const sync = new P.Sync({
       storage: new Map([["key", P.encodeKey(key)], ["peers", { A: {} }], ["mergeNotices", false]]),
       data: { types: { list: async () => [{ name: "note" }] }, sync: {
         export: async () => ({ deviceId: "B", objects: B.exported(), relations: [], tombstones: [], relationTombstones: [] }),
         apply: async input => {
-          if (fault === "database") throw new Error("database locked");
+          // Tauri rejects with plain text. Exercise Error objects on the retry too.
+          if (fault === "database") throw databaseAttempts++ === 0 ? "database locked" : new Error("database locked");
           return B.apply(input);
         },
       } },
