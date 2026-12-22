@@ -47,7 +47,7 @@ test("a device reads its name, adds a device and removes itself", async (t) => {
   const code = await invite.json();
   assert.equal(code.vault, owner.vault);
   assert.match(code.code, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
-  const second = await pair(code.code, "Phone");
+  const second = await pair(code.code.toLowerCase().replace("-", ""), "Phone");
   assert.equal(second.vault, owner.vault);
   assert.equal((await fetch(base + "pair", { method: "POST", body: JSON.stringify({ code: code.code }) })).status, 401);
   for (let i = 0; i < 5; i++) await call("devices/me/pair", second.token, "POST");

@@ -20,7 +20,11 @@ The first device claims an empty vault with a small encrypted marker that remain
 
 ## Secrets and additional devices
 
-The pairing code authorizes a device. The workspace key decrypts the data. A local-only device creates a key automatically for an empty vault. An already paired device reuses its existing key. Open **Pairing key**, save that key in a password manager and keep a separate offline copy. A password reset on the server cannot recreate it.
+The pairing code authorizes a device. The workspace key decrypts the data. A local-only device creates a key automatically for an empty vault. An already paired device reuses its existing key. Open **Workspace key**, save that key in a password manager and keep a separate offline copy. A password reset on the server cannot recreate it.
+
+Choose **Join an existing vault**. On the connected device open **Settings → Sync → Own server → Add a device**. Paste the private link on the new device. For manual entry use the server address, an eight-character pairing code and the 52-character **Workspace key**. Dashes and case are optional. Use **Show key** in private to check it. A correctly formatted but wrong key can use up the code. Request another code after correcting the key.
+
+Back up both devices before pairing. Sync downloads the vault, merges by ID and uploads the result. Distinct items stay, even if they share a title. For overlapping edits the newer version wins and the older may become a conflict copy. Deletions travel too.
 
 On the first device choose **Add a device**. On the second device open its existing workspace, select **Use own server** and paste the full one-time link in the pairing field. Check the server and pair. Generate a new link for each device. The link can include the workspace key after `#`. Share it privately and clear the clipboard afterwards.
 

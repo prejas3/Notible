@@ -18,7 +18,7 @@ test("editing a link after probing checks the current pin before sending anythin
   const fingerprint = Array(32).fill("AA").join(":");
   const state = {
     origin, probe: { origin, fingerprint },
-    code: `notible://pair?u=${origin}&fp=sha256:${fingerprint.replace("AA", "BB")}&c=OLD#k=OLDKEY`,
+    code: `notible://pair?u=${origin}&fp=sha256:${fingerprint.replace("AA", "BB")}&c=abcd2345#k=OLDKEY`,
   };
   const sent: string[] = [];
   const api = { async pair(_origin: string, _pin: string, code: string) { sent.push(code); } };
@@ -26,9 +26,9 @@ test("editing a link after probing checks the current pin before sending anythin
   assert.deepEqual(sent, []);
   state.code = state.code.replace("BB", "AA");
   assert.equal((await pairChecked(api, state, "desktop")).key, "OLDKEY");
-  state.code = "NEW";
+  state.code = "wxyz-6789";
   assert.equal((await pairChecked(api, state, "desktop")).key, undefined);
-  assert.deepEqual(sent, ["OLD", "NEW"]);
+  assert.deepEqual(sent, ["ABCD-2345", "WXYZ-6789"]);
 });
 
 function route(method: string, path: string) {
@@ -41,13 +41,13 @@ function route(method: string, path: string) {
     .every((part) => part && part !== "." && !part.includes("..") && /^[A-Za-z0-9._-]+$/.test(part));
 }
 
-function core(base: string, tokens: Record<string, string>) {
+function core(base: string, tokens: Record<string, string>, vault = "v") {
   return {
     async request(id: string, method: string, path: string, data?: string, revision?: string) {
       if (!route(method, path)) throw new Error("Invalid sync route");
       const headers: Record<string, string> = { Authorization: "Bearer " + tokens[id] };
       if (revision) headers[revision === "*" ? "If-None-Match" : "If-Match"] = revision;
-      const response = await fetch(base + "/v1/vaults/v/" + path, {
+      const response = await fetch(base + "/v1/vaults/" + vault + "/" + path, {
         method,
         headers,
         body: data === undefined ? undefined : Buffer.from(data, "base64"),
@@ -180,4 +180,60 @@ test("first transfer shares the poll budget and resumes a throttled PUT", async 
   assert.equal((await remote.list("media/")).length, 240);
   assert.equal(calls.mock.calls.filter(c => c.arguments[1] === "PUT").length, 241);
   assert.equal(waits, 2);
+});
+
+for (const link of [false, true]) test("join and merge via " + (link ? "private link" : "manual entry"), async t => {
+  const { temporary } = await import("./fixture.ts");
+  const { start } = await import("../src/server.ts");
+  const { defaults } = await import("../src/config.ts");
+  const { execute } = await import("../src/cli.ts");
+  const { writeFileSync, rmSync } = await import("node:fs");
+  const data = temporary();
+  const c = { ...defaults, data, locked: {}, port: 0, adminPort: 0, tls: "off" as const, logLevel: "error" as const };
+  const file = data + "/admin-secret";
+  writeFileSync(file, randomUUID() + "\n");
+  const cli = (...args: string[]) => execute(c, args, { NOTIBLE_ADMIN_PASSWORD_FILE: file }) as Promise<any>;
+  const owner = await cli("admin", "set-password", "owner");
+  const server = await start(c, undefined, {});
+  t.after(async () => { await server.stop(); rmSync(data, { recursive: true, force: true }); });
+  const base = "http://127.0.0.1:" + server.port;
+  const pair = async (code: string) => {
+    assert.match(code, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    const res = await fetch(base + "/v1/pair", { method: "POST", body: JSON.stringify({ code, name: "Test" }) });
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  const remote = (grant: any) => new ServerRemote(core(base, { d: grant.token }, owner.vault), { id: "d", device: grant.device });
+  const first = await pair((await cli("device", "pair", owner.vault)).code);
+  const a = remote(first);
+  const key = crypto.getRandomValues(new Uint8Array(32));
+  const encoded = plugin.encodeKey(key);
+  const note = (id: string, content: string, updated_at = 2) => ({
+    id, content, updated_at, type: "note", title: id, props: "{}", created_at: 1, archived_at: null, trashed_at: null, parent_id: null,
+  });
+  const snapshot = { v: 1, deviceId: first.device, writtenAt: 3, objects: [note("a", "A"), note("shared", "new", 3)], relations: [], tombstones: [], relationTombstones: [] };
+  await a.upload(a.ownName(), await plugin.seal(key, snapshot));
+  const invite = await fetch(base + "/v1/devices/me/pair", { method: "POST", headers: { Authorization: "Bearer " + first.token } });
+  const { code } = await invite.json();
+  const origin = "https://nas.local";
+  const input = link ? "notible://pair?u=" + origin + "&c=" + code + "#k=" + encoded : code.toLowerCase().replace("-", "");
+  let redeemed = 0;
+  async function join(entered: string) {
+    const selected = plugin.migrationKey(null, plugin.parsePairLink(input)?.key, entered);
+    const api = { pair: (_url: string, _pin: string, value: string) => { redeemed++; return pair(value); } };
+    const { grant } = await pairChecked(api, { origin, probe: { origin }, code: input }, "Test");
+    const b = remote(grant);
+    await plugin.verifyDestination(b, selected);
+    return b;
+  }
+  await assert.rejects(join("ABC"), /52/);
+  assert.equal(redeemed, 0);
+  const b = await join(link ? "" : encoded.toLowerCase().replaceAll("-", ""));
+  const peer = await plugin.unseal(key, await b.download(a.ownName()));
+  const local = new Map([["b", note("b", "B")], ["shared", note("shared", "old")]]);
+  const plan = plugin.planConflicts(peer.objects, local, {}, {}, "Laptop");
+  for (const item of plan.objects) local.set(item.id, item);
+  await b.upload(b.ownName(), await plugin.seal(key, { ...snapshot, deviceId: b.target.device, objects: [...local.values()] }));
+  const result = await plugin.unseal(key, await a.download(b.ownName()));
+  assert.deepEqual(result.objects.map((o: any) => o.content).sort(), ["A", "B", "new", "old"]);
 });

@@ -2763,7 +2763,9 @@ export async function pairChecked(api, state, name) {
   const link = parsePairLink(code);
   if (!probe || probe.origin !== origin || (link && serverOrigin(link.origin) !== origin)) throw new ServerProblem("http", t("Check the server first."));
   checkLinkPin(link, probe);
-  const value = (link?.code ?? code).trim();
+  const raw = (link?.code ?? code).toUpperCase().replace(/[-\s]/g, "");
+  if (!/^[A-Z0-9]{8}$/.test(raw)) throw new Error(t("Enter an eight-character pairing code or paste the full link."));
+  const value = raw.slice(0, 4) + "-" + raw.slice(4);
   if (!value) throw new ServerProblem("http", t("Enter the pairing code from the server's admin page or another device."));
   const grant = await api.pair(origin, probe.fingerprint, value, name, access);
   return { grant, key: link?.key };
@@ -2771,6 +2773,12 @@ export async function pairChecked(api, state, name) {
 
 // A link may confirm the current workspace, but never silently replace it.
 export function migrationKey(stored, linked, entered) {
+  for (const input of [entered, linked]) {
+    if (!input) continue;
+    const clean = input.toUpperCase().replace(/[-\s]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1").replace(/U/g, "V");
+    if (!/^[0-9A-Z]{52}$/.test(clean) || encodeKey(decodeKey(clean)).replace(/-/g, "") !== clean)
+      throw new Error(t("Check all 52 workspace key characters, including the last one."));
+  }
   const keys = [stored, linked, entered].filter(Boolean).map(value => encodeKey(decodeKey(value)));
   if (new Set(keys).size > 1) throw new Error(t("This key differs from the key on this device. Check the workspace before pairing."));
   return keys[0];
@@ -2819,12 +2827,12 @@ export async function verifyDestination(remote, key, missing = [], storage) {
     // Another device won. Only a matching key can proceed.
     files.push({ id: VAULT_CLAIM });
   }
-  if (!key) throw new Error(t("This vault already contains data. Use its workspace key and a fresh pairing code or link. Your previous sync is unchanged."));
+  if (!key) throw new Error(t("This vault already contains data. The workspace key is missing. Get a fresh link or code and the workspace key."));
   const bytes = decodeKey(key);
   for (const file of files) {
     const encrypted = await remote.download(file.id);
     try { await unseal(bytes, encrypted); }
-    catch { throw new Error(t("This vault already contains data. Use its workspace key and a fresh pairing code or link. Your previous sync is unchanged.")); }
+    catch { throw new Error(t("The workspace key does not match this vault. Check for typos. The code was used. Get a fresh link or code.")); }
   }
   return key;
 }
@@ -2850,7 +2858,20 @@ function serverSetup(sync, container, render) {
   if (sync.target?.kind !== "server" && sync.remote.signedIn() && storage.get("key"))
     form.append(element("p", { textContent: t("Sync all devices first, then stop editing. We will sync this device once more before switching. The old files stay in place. Only the server will sync afterwards.") }));
   if (storage.get("key")) form.append(element("p", { textContent: t("Your workspace key will be reused. Next, connect your other devices with Add a device. Matching IDs merge, and conflicting edits can create a copy.") }));
-  else form.append(element("p", { textContent: t("First device? Enter an admin code for an empty vault. We will create a workspace key and upload your data. Save the key after pairing.") }), element("p", { textContent: t("Joining another device? Paste its full pairing link or enter its workspace key with the admin code.") }));
+  const joining = element("button", { type: "button", textContent: t("Join an existing vault") });
+  const first = element("button", { type: "button", textContent: t("First device") });
+  const guide = element("p");
+  function selectMode(join) {
+    state.join = join;
+    joining.disabled = join;
+    first.disabled = !join;
+    guide.textContent = join ? t("On the connected device, open Settings → Sync → Own server → Add a device. Paste the private link below. Or enter the address, pairing code and workspace key.") :
+      storage.get("key") ? "" : t("First device? Enter an admin code for an empty vault. We will create a workspace key and upload your data. Save the key after pairing.");
+  }
+  selectMode(state.join ?? false);
+  joining.onclick = () => selectMode(true);
+  first.onclick = () => selectMode(false);
+  form.append(element("div", { className: "nsync-actions" }, [joining, first]), guide, element("p", { textContent: t("Back up this device first. Sync downloads the vault, merges by ID and uploads the result. Distinct items from both sides stay. For the same item, the newer edit wins and the older edit may become a conflict copy. Deletions sync too.") }));
   const address = element("input", { id: "nsync-server-address", type: "text", placeholder: "https://notible.local:7443", value: state.origin ?? "", spellcheck: false, autocomplete: "off" });
   const code = element("input", { id: "nsync-server-code", type: "text", placeholder: t("Pairing code or notible://pair link"), value: state.code ?? "", spellcheck: false, autocomplete: "off" });
   const accessId = element("input", { id: "nsync-access-id", type: "text", placeholder: t("Client ID"), value: state.access?.id ?? "", spellcheck: false, autocomplete: "off" });
@@ -2861,7 +2882,29 @@ function serverSetup(sync, container, render) {
   const check = element("div", { className: "nsync-server-check" });
 
   // Keep the original input so every submission derives its own pin and key.
+  const group = (input, size) => {
+    const clean = value => value.replace(/[-\s]/g, "").toUpperCase();
+    const before = clean(input.value.slice(0, input.selectionStart)).length;
+    const raw = clean(input.value);
+    if (!/^[A-Z0-9]*$/.test(raw)) return;
+    input.value = (raw.match(new RegExp(".{1," + size + "}", "g")) ?? []).join("-");
+    const caret = before + Math.max(0, Math.ceil(before / size) - 1);
+    input.setSelectionRange(caret, caret);
+  };
+  const count = element("span", { textContent: "0 / 52" });
+  const reveal = element("button", { type: "button", textContent: t("Show key") });
+  reveal.onclick = () => {
+    keyInput.type = keyInput.type === "password" ? "text" : "password";
+    reveal.textContent = keyInput.type === "password" ? t("Show key") : t("Hide key");
+  };
+  keyInput.spellcheck = false;
+  keyInput.oninput = () => {
+    group(keyInput, 5);
+    count.textContent = keyInput.value.replace(/[-\s]/g, "").length + " / 52";
+  };
   code.oninput = () => {
+    if (parsePairLink(code.value)) selectMode(true);
+    else group(code, 4);
     state.code = code.value;
     code.type = code.value.includes("#") ? "password" : "text";
   };
@@ -2887,6 +2930,7 @@ function serverSetup(sync, container, render) {
     try {
       const link = read();
       const key = migrationKey(storage.get("key"), link?.key, keyInput.value.trim());
+      if (state.join && !key) throw new Error(t("Paste the full link or enter the workspace key before pairing."));
       const request = { ...state };
       progress.textContent = t("Preparing your workspace…");
       const missing = await prepareMove(sync);
@@ -3003,7 +3047,7 @@ function serverSetup(sync, container, render) {
     address,
     element("label", { className: "nsync-hint", htmlFor: "nsync-server-code", textContent: t("Pairing code, or paste the whole link") }),
     code,
-    ...(!storage.get("key") ? [keyInput] : []),
+    ...(!storage.get("key") ? [element("label", { htmlFor: keyInput.id, textContent: t("Workspace key") }), keyInput, element("div", { className: "nsync-actions" }, [reveal, count])] : []),
     advanced,
     element("div", { className: "nsync-actions" }, [probe, cancel]),
     progress,
@@ -3731,7 +3775,7 @@ function mountPanel(sync, container) {
     pairing.append(element("summary", { className: "nsync-step__header" }, [
       element("div", { className: "nsync-step__heading" }, [
         element("span", { className: "nsync-step__number", textContent: "02" }),
-        element("h4", { textContent: t("Pairing key") }),
+        element("h4", { textContent: t("Workspace key") }),
       ]),
       element("span", { className: "nsync-step__badge", textContent: paired ? t("Paired") : t("Needs setup") }),
     ]));

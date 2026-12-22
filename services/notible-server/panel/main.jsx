@@ -1122,7 +1122,7 @@ function App() {
           <>
             <Block title="Connect a device">
               <p>
-                Choose the account and vault, then enter the one-time code in
+                Joining? On a connected device open Settings → Sync → Own server → Add a device for a private link. This panel never receives your workspace key. Alternatively, choose the account and vault, then enter the one-time code in
                 Notible Sync on the new device. Share the workspace key
                 separately through a trusted channel.
               </p>

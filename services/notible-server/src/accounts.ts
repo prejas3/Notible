@@ -488,7 +488,7 @@ export class Accounts {
     const result = db.transaction(() => {
       const row = db.one(
         "DELETE FROM pairing WHERE hash=? AND expires>? RETURNING user,vault",
-        digest(code),
+        digest(code.toUpperCase().replace(/[-\s]/g, "").replace(/^(.{4})(.{4})$/, "$1-$2")),
         now,
       );
       if (!row) {
