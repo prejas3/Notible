@@ -322,6 +322,9 @@ async function cycle(dev, view = drive) {
   const localById = new Map(dev.exported().map((o) => [o.id, o]));
   const io = {
     deviceName: dev.label ?? dev.name, copyLabel: dev.label ?? dev.name, localById,
+    knownPeers: Object.keys(dev.bases),
+    peerBases: id => dev.bases[id],
+    readPublished: async () => view.get(dev.name)?.snap.objects ?? [],
     apply: async (input) => dev.apply(input),
     exportById: async (ids) => new Map(dev.exported().filter((o) => ids.has(o.id)).map((o) => [o.id, o])),
   };
@@ -341,6 +344,7 @@ async function cycle(dev, view = drive) {
     dev.tables[peer] = res.next.tables;
     if (!res.retry) dev.seen.set(peer, file.rev);
   }
+  if (io.pendingDeletions?.size) return writes;
   const objects = dev.exported();
   const lineage = await M.pushLineage(dev.lin, objects, dev.label ?? dev.name);
   const snap = clone({ objects, conflicts: [...dev.descriptors.values()], tombstones: [...dev.tomb].map(([object_id, deleted_at]) => ({ object_id, deleted_at })), ...lineage });
@@ -369,6 +373,55 @@ async function world(names, objects) {
   for (const d of devs) for (const o of objects) d.put(o);
   await settle(devs);
   return devs;
+}
+// NO-446: an offline device may see a new peer's deletion before it
+// sees any of the snapshots that carried the original note.
+{
+  const notes = ["one", "two", "three"].map(id => note(id, [id], 3));
+  const [A, B] = await world(["A", "B"], notes);
+  const C = new Device("C");
+  await cycle(C);
+  for (const { id } of notes) {
+    C.rows.delete(id);
+    C.tomb.set(id, 10);
+  }
+  await cycle(C);
+  await cycle(A, new Map([["C", drive.get("C")]]));
+  assert.equal(A.rows.size, 0, "another peer's base proves sharing even without our own file");
+  await settle([A, B, C], 6);
+  copyCheck([A, B, C], 0);
+}
+// NO-446: the writer has not yet read back the note from the deleting
+// peer. Simulate an update/restart with only the old persistent state.
+for (const unsent of [false, true]) {
+  const [A, B] = await world(["A", "B"], []);
+  A.put(note("ordinary", ["published"], 3));
+  await cycle(A);
+  await cycle(B);
+  assert.equal(B.body("ordinary"), "published");
+  B.rows.delete("ordinary");
+  B.tomb.set("ordinary", 10);
+  await cycle(B);
+  A.lin = null;
+  A.seen.clear();
+  if (unsent) A.edit("ordinary", { content: doc(["later draft"]) }, 5);
+  await cycle(A);
+  await settle([A, B], 5);
+  assert.ok(!A.rows.has("ordinary") && !B.rows.has("ordinary"));
+  copyCheck([A, B], unsent ? 1 : 0);
+  if (unsent) assert.ok(A.copies()[0].includes("later draft"));
+}
+{
+  const [A, B] = await world(["A", "B"], [note("rejoin", ["old draft"], 3)]);
+  B.rows.delete("rejoin");
+  B.tomb.set("rejoin", 10);
+  await cycle(B);
+  // Disconnect clears peer history. A previous upload from a different
+  // pairing cannot establish that the current vault saw this edit.
+  const fresh = new Device("A");
+  fresh.put(A.rows.get("rejoin"));
+  await cycle(fresh);
+  assert.equal(fresh.copies().length, 1, "rejoin preserves uncertain content");
 }
 // NO-440: independent histories, including peers without lineage support.
 for (const legacy of [false, true]) {

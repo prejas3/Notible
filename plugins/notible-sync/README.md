@@ -32,7 +32,7 @@ Run [Notible Server](https://github.com/prejas3/notible-server) yourself, then o
 
 Choose **Join an existing vault**. On the connected device open **Settings → Sync → Own server → Add a device**. Paste the private link on the new device. For manual entry use the server address, an eight-character pairing code and the 52-character **Workspace key**. Dashes and case are optional. Use **Show key** in private to check it. A correctly formatted but wrong key can use up the code. Request another code after correcting the key.
 
-Back up both devices before pairing. Sync downloads the vault, merges by ID and uploads the result. Distinct items stay, even if they share a title. For overlapping edits the newer version wins and the older may become a conflict copy. Deletions travel too. On first join, notes in the Trash stay there. If a deletion would remove a local edit with no shared history, Sync keeps a conflict copy.
+Back up both devices before pairing. Sync downloads the vault, merges by ID and uploads the result. Distinct items stay, even if they share a title. For overlapping edits the newer version wins and the older may become a conflict copy. Deletions travel too. On first join, trashed notes stay in the Trash. Sync keeps a conflict copy of a note if deletion would erase an unsent edit. When you disconnect and rejoin, notes deleted in the meantime may return as copies. This protection applies only to notes.
 
 Server and app versions are independent. Compatible v1 servers keep syncing
 even when an optional feature is missing. **Add a device** requires Notible

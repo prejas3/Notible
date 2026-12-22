@@ -1696,6 +1696,31 @@ function shortTitle(title) {
   return shown.length > 80 ? `${shown.slice(0, 80).join("")}…` : shown.join("");
 }
 
+// A peer can receive and delete our note without ever publishing a live
+// version of it. Compare content, not lastPush time: a save can happen
+// between exporting the snapshot and completing its upload.
+async function alreadyShared(io, bases, note) {
+  const hash = objectHash(note);
+  if (bases[note.id] === hash) return true;
+  // Before the first exchange (including after a disconnect), even a
+  // snapshot we just uploaded is no evidence that another device saw it.
+  if (!io.knownPeers?.length) return false;
+  if (!io.sharedVersions) {
+    io.sharedVersions = new Map();
+    for (const peer of io.knownPeers) {
+      for (const [id, version] of Object.entries(io.peerBases(peer) ?? {})) {
+        if (!io.sharedVersions.has(id)) io.sharedVersions.set(id, new Set());
+        io.sharedVersions.get(id).add(version);
+      }
+    }
+  }
+  if (io.sharedVersions.get(note.id)?.has(hash)) return true;
+  // Read the encrypted snapshot at most once per cycle, and only on a
+  // deletion that no peer base resolves. Works with pre-update profiles.
+  io.published ??= io.readPublished().then(rows => new Map(rows.map(row => [row.id, objectHash(row)])));
+  return (await io.published).get(note.id) === hash;
+}
+
 /** Pull one peer: decide per object (§3.3), apply, verify, write lineage, copies. */
 export async function pullPeer(lin, io, peer) {
   const { validated, apply, deferredIds, bases, tables } = peer;
@@ -1858,15 +1883,16 @@ export async function pullPeer(lin, io, peer) {
   // apply transaction) any row whose updated_at moved since -- the user saved
   // in between -- and that row is retried next cycle against the new text.
   const expected = Object.fromEntries(objects.map((o) => [o.id, before.get(o.id)?.updated_at ?? null]));
-  // A tombstone contains no version of the deleted text. On first contact
-  // Core's equal creation/update stamps identify an untouched note. For an
-  // edit, verify the copy on disk before allowing deletion of its history.
+  // Don't publish an unverified edit after a failed apply: that upload
+  // would look like evidence of sharing when we retry this deletion.
+  const pending = io.pendingDeletions ??= new Set();
   const saves = new Map();
   for (const { object_id: id, deleted_at } of apply.tombstones) {
     const note = io.localById.get(id);
-    if (bases[id] || note?.type !== "note" || note.updated_at > deleted_at) continue;
+    if (note?.type !== "note" || note.updated_at > deleted_at) continue;
+    pending.add(id);
     expected[id] = note.updated_at;
-    if (note.created_at === note.updated_at) continue;
+    if (note.created_at === note.updated_at || await alreadyShared(io, bases, note)) continue;
     const copy = joinCopy(note, "delete", io.localById);
     if (copy) saves.set(id, copy);
   }
@@ -1894,6 +1920,9 @@ export async function pullPeer(lin, io, peer) {
   }
   const result = await io.apply({ objects, conflicts, relations: apply.relations, tombstones: apply.tombstones, relation_tombstones: apply.relationTombstones, ...(validated.pluginData?.length ? { plugin_data: validated.pluginData } : {}), expected });
   const stale = new Set(result.staleObjects ?? []);
+  for (const { object_id } of apply.tombstones) {
+    if (!stale.has(object_id)) pending.delete(object_id);
+  }
 
   // Verify: Core's newest-wins may have kept a newer local row.
   const touched = new Set([...objects.map((o) => o.id), ...apply.tombstones.map((t) => t.object_id)]);
@@ -2615,6 +2644,14 @@ export class Sync {
         deviceName: this.deviceName() || "",
         copyLabel,
         localById,
+        knownPeers: Object.keys(peers),
+        peerBases: id => this.context.storage.get("bases:" + id),
+        readPublished: async () => {
+          const own = files.find(file => file.name === mine);
+          if (!own) return [];
+          const snapshot = validateSnapshot(await unseal(key, await this.remote.download(own.id)), types);
+          return snapshot.deviceId === local.deviceId ? snapshot.objects : [];
+        },
         apply: (input) => this.context.data.sync.apply({ cursor: local.cursor, ...input }),
         exportById: async (ids) => new Map((await this.context.data.sync.export()).objects.filter((o) => ids.has(o.id)).map((o) => [o.id, o])),
       };
@@ -2662,6 +2699,7 @@ export class Sync {
           notes.push(`${file.name}: ${error.message}`);
         }
       }
+      if (io.pendingDeletions?.size) throw new Error(t("Sync paused to protect a local note. Try synchronising again."));
       this.context.storage.set("peers", peers);
 
       // Push last, so what we upload already includes anything just pulled.

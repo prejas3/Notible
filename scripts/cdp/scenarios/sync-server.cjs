@@ -117,9 +117,9 @@ async function open(name) {
   return { name, browser, page };
 }
 
-async function install({ name, page }) {
-  sandboxCli("pick", name, pluginDir.split(path.sep).join("/"));
-  const manifest = readFileSync(path.join(pluginDir, "plugin.json"), "utf8");
+async function install({ name, page }, dir = pluginDir) {
+  sandboxCli("pick", name, dir.split(path.sep).join("/"));
+  const manifest = readFileSync(path.join(dir, "plugin.json"), "utf8");
   await page.evaluate(async ([manifest, theme]) => {
     const invoke = window.__TAURI_INTERNALS__.invoke;
     const picked = await invoke("pick_folder");
@@ -247,7 +247,14 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     a = await open(`codex-srv-a-${RUN}`);
     b = await open(`codex-srv-b-${RUN}`);
     await install(a);
-    await install(b);
+    if (process.env.SYNC_RELEASED_B === "1") {
+      const released = path.join(temp, "notible-sync");
+      mkdirSync(path.join(released, "locales"), { recursive: true });
+      for (const file of ["main.js", "plugin.json", "locales/pl.json"]) {
+        writeFileSync(path.join(released, file), execFileSync("git", ["show", "fde1ac0:plugins/notible-sync/" + file], { cwd: repo }));
+      }
+      await install(b, released);
+    } else await install(b);
     for (const s of [a, b]) await setAuto(s, false);
     await setName(a, "Desk");
     await setName(b, "Laptop");
@@ -417,6 +424,39 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     check((await invoke(b.page, "plugin_data_request", { ...record, op: "get" }))?.value === "from A", "plugin_data arrived on B");
     await syncNow(a);
     check(await title(a.page, n2.id) === "Made on B before the server", "B's Drive-era note reaches A (B → A)");
+    if (process.env.SYNC_ORDINARY === "1") {
+      for (const [writer, other] of [[a, b], [b, a]]) {
+        const note = await invoke(writer.page, "create_object", {
+          type: "note", title: "Ordinary", content: doc("start"), props: "{}", parentId: null,
+        });
+        await invoke(writer.page, "update_object", { id: note.id, content: doc("already sent") });
+        for (const s of [writer, other]) check((await syncNow(s)).state === "ok", "publish and receive the edit");
+        check(await content(other.page, note.id) === doc("already sent"), "deleting device received the edit");
+        await invoke(other.page, "trash_object", { id: note.id });
+        await invoke(other.page, "delete_object", { id: note.id });
+        for (const s of [other, writer, other, writer]) check((await syncNow(s)).state === "ok", "sync after deletion");
+        for (const s of [writer, other]) {
+          const { objects } = await invoke(s.page, "sync_export");
+          check(!objects.some(o => o.id === note.id || o.content === doc("already sent")), "ordinary deletion leaves no copy on " + s.name);
+        }
+      }
+      const draft = await invoke(a.page, "create_object", {
+        type: "note", title: "Local edit", content: doc("first version"), props: "{}", parentId: null,
+      });
+      for (const s of [a, b, a]) check((await syncNow(s)).state === "ok", "establish a shared base");
+      await invoke(a.page, "update_object", { id: draft.id, content: doc("unsent draft") });
+      await invoke(b.page, "trash_object", { id: draft.id });
+      await invoke(b.page, "delete_object", { id: draft.id });
+      for (const s of [b, a, b, a]) check((await syncNow(s)).state === "ok", "sync after an unsent edit");
+      for (const s of [a, b]) {
+        const { objects } = await invoke(s.page, "sync_export");
+        check(!objects.some(o => o.id === draft.id) &&
+          objects.filter(o => o.content === doc("unsent draft") && o.title.includes("(conflict copy")).length === 1,
+          "an edit after the last upload survives exactly once on " + s.name);
+      }
+      process.exitCode = failures.length ? 1 : 0;
+      return;
+    }
     if (trashCases.length) {
       for (const s of [b, a, b, a]) check((await syncNow(s)).state === "ok", "repeat sync succeeds");
       for (const s of [a, b]) {
@@ -528,7 +568,19 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     check(false, "scenario ran to the end", error.stack);
   } finally {
     responder?.stop();
-    for (const s of [a, b]) await s?.browser.close().catch(() => {});
+    for (const s of [a, b]) {
+      if (!s) continue;
+      await invoke(s.page, "quit_app").catch(() => {});
+      await s.browser.close().catch(() => {});
+    }
+    // Let WebView2 flush its profile before sandbox cleanup (NO-445).
+    for (const pid of owned.values()) {
+      if (!pid) continue;
+      for (let i = 0; i < 50; i++) {
+        try { process.kill(pid, 0); } catch { break; }
+        await sleep(100);
+      }
+    }
     for (const [name, started] of owned) {
       let pid = started;
       try { pid ??= JSON.parse(readFileSync(path.join(ROOT, name, "state.json"), "utf8")).pid; } catch { /* never launched */ }

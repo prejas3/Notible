@@ -1,5 +1,6 @@
 {
   "strings": {
+    "Sync paused to protect a local note. Try synchronising again.": "Synchronizacja została wstrzymana, aby chronić lokalną notatkę. Spróbuj ponownie.",
     "“{title}” is open. Save your changes, open a different note (create a new one if needed), then return to Sync and choose Synchronise now.": "Notatka „{title}” jest otwarta. Zapisz zmiany, otwórz inną notatkę (w razie potrzeby utwórz nową), wróć do Synchronizacji i wybierz Synchronizuj teraz.",
     "Your old workspace key still protects existing Drive or folder snapshots. Save it before switching. This device will use the vault key instead and merge local notes with the vault.": "Stary klucz przestrzeni nadal chroni migawki na Dysku lub w folderze. Zapisz go przed zmianą. Urządzenie użyje klucza sejfu i scali lokalne notatki z sejfem.",
     "Use the vault key and merge": "Użyj klucza sejfu i scal",
@@ -11,7 +12,7 @@
     "The workspace key contains an invalid character.": "Klucz przestrzeni zawiera nieprawidłowy znak.",
     "The workspace key must decode to 32 bytes.": "Klucz przestrzeni po odkodowaniu musi mieć 32 bajty.",
     "This snapshot was not written by a paired device, or the workspace key is wrong.": "Tej migawki nie zapisało sparowane urządzenie lub klucz przestrzeni jest nieprawidłowy.",
-    "On first join, notes in the Trash stay there. If a deletion would remove a local edit with no shared history, Sync keeps a conflict copy.": "Przy pierwszym połączeniu notatki z kosza pozostają w koszu. Jeśli usunięcie grozi utratą lokalnej zmiany bez wspólnej historii, synchronizacja zachowa kopię konfliktową.",
+    "On first join, trashed notes stay in the Trash. Sync keeps a conflict copy of a note if deletion would erase an unsent edit. When you disconnect and rejoin, notes deleted in the meantime may return as copies. This protection applies only to notes.": "Przy pierwszym połączeniu notatki z kosza pozostają w koszu. Jeśli usunięcie grozi utratą niewysłanej zmiany, synchronizacja zachowa kopię konfliktową notatki. Po rozłączeniu i ponownym dołączeniu notatki usunięte w międzyczasie mogą wrócić jako kopie. Ta ochrona dotyczy tylko notatek.",
     "Skipped plugin data records: {count}": "Pominięte rekordy danych wtyczek: {count}",
     "Free space in plugin data to sync the remaining records.": "Zwolnij miejsce w danych wtyczek, aby zsynchronizować pozostałe rekordy.",
     "Keep this workspace the same on your own computers through your Google Drive. Everything is encrypted on your computer first, so neither Notible nor Google can read it.": "Synchronizuj przestrzeń roboczą na swoich komputerach przez Dysk Google. Dane są szyfrowane na Twoim komputerze, więc ani Notible, ani Google nie mogą ich odczytać.",
