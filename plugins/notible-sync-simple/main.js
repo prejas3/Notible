@@ -2754,7 +2754,21 @@ export class Sync {
    * carried the text successfully.
    */
   async syncMedia(snapshot, key, notes) {
-    const wanted = mediaNamesOf(snapshot.objects);
+    const owners = new Map();
+    for (const object of snapshot.objects ?? []) {
+      for (const name of mediaNamesOf([object])) {
+        if (!owners.has(name)) owners.set(name, new Set());
+        owners.get(name).add(object.title || object.id);
+      }
+    }
+    const report = (name, reason) => notes.push(t("Image waiting in {title} ({name}). {reason}", {
+      title: [...owners.get(name)].join(", "), name, reason,
+    }));
+    const wanted = [];
+    for (const name of owners.keys()) {
+      if (name.endsWith(".svg")) report(name, t("SVG images cannot be synced. Use a PNG copy."));
+      else wanted.push(name);
+    }
     if (!wanted.length) return { pulled: 0, pushed: 0 };
     let missing = [];
     try {
@@ -2769,9 +2783,10 @@ export class Sync {
     let pulled = 0;
     for (const name of missing) {
       const id = remote.get(`${name}.bin`);
-      // Not on Drive yet: the machine that pasted it has not run a cycle
-      // since. Nothing is wrong and nothing needs saying.
-      if (!id) continue;
+      if (!id) {
+        report(name, t("The image file is missing."));
+        continue;
+      }
       try {
         // `seal` JSON-encodes its payload, so what comes back out is the
         // base64 string that went in.
@@ -2779,7 +2794,7 @@ export class Sync {
         await this.context.data.sync.media.write(name, base64);
         pulled += 1;
       } catch (error) {
-        notes.push(`${name}: ${error?.message || String(error)}`);
+        report(name, error?.message || String(error));
       }
     }
 
@@ -2792,10 +2807,9 @@ export class Sync {
         await this.remote.upload(`${name}.bin`, await seal(key, base64), undefined, folder);
         pushed += 1;
       } catch (error) {
-        // The likeliest cause by far: the user has not switched image
-        // reading on. Say it once, not once per file.
-        notes.push(t("images not sent: {reason}", { reason: error?.message || String(error) }));
-        break;
+        const reason = error?.message || String(error);
+        report(name, reason);
+        if (reason.includes("Reading pasted images is switched off")) break;
       }
     }
     return { pulled, pushed };
@@ -2921,7 +2935,9 @@ export class Sync {
       // Push last, so what we upload already includes anything just pulled.
       const exported = await this.context.data.sync.export();
       const fresh = held?.size ? { ...exported, objects: exported.objects.filter(row => !held.has(row.id)) } : exported;
+      const beforeMedia = notes.length;
       const media = await this.syncMedia(fresh, key, notes);
+      const pendingImages = notes.length !== beforeMedia;
       const deviceName = this.deviceName();
       const lineage = await pushLineage(lin, fresh.objects, deviceName, held);
       const payload = {
@@ -2959,7 +2975,7 @@ export class Sync {
         skipped ? t("{count} held back until you close the open note", { count: skipped }) : null,
       ].filter(Boolean).join(" · ");
       if (this.remote.conflicted) notes.push(t("Ignored conflicted copies in the sync folder."));
-      this.setStatus("ok", detail || t("Nothing new on either side"), notes);
+      this.setStatus(pendingImages ? "error" : "ok", pendingImages ? notes.join(" ") : detail || t("Nothing new on either side"), pendingImages ? [] : notes);
       return { pulled, skipped, notes, events, media, pushed, conflicts };
     } catch (error) {
       if (error?.retryDrive === this.remote) this.retryDrive?.(this.remote);

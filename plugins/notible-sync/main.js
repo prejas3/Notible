@@ -3041,34 +3041,21 @@ export function migrationKey(stored, linked, entered) {
 
 async function prepareMove(sync) {
   if (sync.applying) await sync.running;
-  if (sync.target?.kind === "server") return [];
+  if (sync.target?.kind === "server") return;
   if (sync.remote.signedIn() && sync.context.storage.get("key")) {
     const final = await sync.run();
     if (!final || final.incomplete) throw new Error(t("Finish syncing the previous location before switching. Check the sync status and try again."));
   }
-  const { data } = sync.context;
-  const images = mediaNamesOf((await data.sync.export()).objects);
-  if (images.length) {
-    try {
-      const missing = await data.sync.media.missing(images);
-      const present = images.find(name => !missing.includes(name));
-      if (present) await data.sync.media.read(present);
-      return missing;
-    } catch { throw new Error(t("Not all images are available. Sync the original device and allow pasted image access in Settings → Plugins → Access, then retry.")); }
-  }
-  return [];
 }
 
 // Reserve the nil UUID in v1's immutable media namespace. A sealed constant
 // survives the last device leaving and contains no workspace key or user data.
 const VAULT_CLAIM = "media/00000000-0000-0000-0000-000000000000.notible";
 
-export async function verifyDestination(remote, key, missing = [], storage) {
+export async function verifyDestination(remote, key, storage) {
   const snapshots = await remote.list();
   // A vault can still have attachments after the last device left.
-  const media = missing.length || !snapshots.length ? await remote.list(await remote.mediaFolderId()) : [];
-  const names = new Set(media.map(file => file.name));
-  if (missing.some(name => !names.has(name + ".bin"))) throw new Error(t("Not all images are available. Sync the original device and allow pasted image access in Settings → Plugins → Access, then retry."));
+  const media = !snapshots.length ? await remote.list(await remote.mediaFolderId()) : [];
   const files = snapshots.length ? snapshots : media.slice(0, 1);
   if (!files.length) {
     // Keep a generated candidate recoverable across a lost PUT response or
@@ -3203,7 +3190,7 @@ function serverSetup(sync, container, render) {
       if (state.join && !key) throw new Error(t("Paste the full link or enter the workspace key before pairing."));
       const request = { ...state };
       progress.textContent = t("Preparing your workspace…");
-      const missing = await prepareMove(sync);
+      await prepareMove(sync);
       if (sync.serverSetup !== state) return;
       const name = sync.deviceName() || t("Notible device");
       const { origin, probe: checked } = request;
@@ -3220,7 +3207,7 @@ function serverSetup(sync, container, render) {
         deviceName: name,
       };
       try {
-        const selected = await verifyDestination(new ServerRemote(api, next), key ?? storage.get(pendingKey(next)), missing, storage);
+        const selected = await verifyDestination(new ServerRemote(api, next), key ?? storage.get(pendingKey(next)), storage);
         if (sync.serverSetup !== state) return;
         next.moving = true;
         if (storage.get("key") !== stored) throw new Error(t("Could not switch workspace keys safely. Check your settings and try again."));
@@ -3678,7 +3665,21 @@ export class Sync {
    * carried the text successfully.
    */
   async syncMedia(snapshot, key, notes) {
-    const wanted = mediaNamesOf(snapshot.objects);
+    const owners = new Map();
+    for (const object of snapshot.objects ?? []) {
+      for (const name of mediaNamesOf([object])) {
+        if (!owners.has(name)) owners.set(name, new Set());
+        owners.get(name).add(object.title || object.id);
+      }
+    }
+    const report = (name, reason) => notes.push(t("Image waiting in {title} ({name}). {reason}", {
+      title: [...owners.get(name)].join(", "), name, reason,
+    }));
+    const wanted = [];
+    for (const name of owners.keys()) {
+      if (name.endsWith(".svg")) report(name, t("SVG images cannot be synced. Use a PNG copy."));
+      else wanted.push(name);
+    }
     if (!wanted.length) return { pulled: 0, pushed: 0 };
     let missing = [];
     try {
@@ -3694,9 +3695,10 @@ export class Sync {
     for (const name of missing) {
       this.remote.checkActive?.();
       const id = remote.get(`${name}.bin`);
-      // Not on Drive yet: the machine that pasted it has not run a cycle
-      // since. Nothing is wrong and nothing needs saying.
-      if (!id) continue;
+      if (!id) {
+        report(name, t("The image file is missing."));
+        continue;
+      }
       try {
         // `seal` JSON-encodes its payload, so what comes back out is the
         // base64 string that went in.
@@ -3704,7 +3706,7 @@ export class Sync {
         await this.context.data.sync.media.write(name, base64);
         pulled += 1;
       } catch (error) {
-        notes.push(`${name}: ${error?.message || String(error)}`);
+        report(name, error?.message || String(error));
       }
     }
 
@@ -3724,10 +3726,9 @@ export class Sync {
         pushed += 1;
         progress();
       } catch (error) {
-        // The likeliest cause by far: the user has not switched image
-        // reading on. Say it once, not once per file.
-        notes.push(t("images not sent: {reason}", { reason: error?.message || String(error) }));
-        break;
+        const reason = error?.message || String(error);
+        report(name, reason);
+        if (reason.includes("Reading pasted images is switched off")) break;
       }
     }
     return { pulled, pushed };
@@ -3894,10 +3895,8 @@ export class Sync {
       const beforeMedia = notes.length;
       const media = await this.syncMedia(fresh, key, notes);
       this.remote.checkActive?.();
-      if (notes.length !== beforeMedia) incomplete = true;
+      const pendingImages = notes.length !== beforeMedia;
       if (this.target?.moving) {
-        const wanted = mediaNamesOf(fresh.objects);
-        if (wanted.length && (await this.context.data.sync.media.missing(wanted)).length) throw new Error(t("Not all images are available. Sync the original device and allow pasted image access in Settings → Plugins → Access, then retry."));
         if (incomplete && !held?.size) throw new Error([t("First transfer incomplete. Review the sync details before adding another device."), ...notes].join(" "));
       }
       const deviceName = this.deviceName();
@@ -3940,7 +3939,7 @@ export class Sync {
         skipped ? pluralText(t, HELD_BACK, skipped, this.context.i18n?.locale, { count: skipped }) : null,
       ].filter(Boolean).join(", ");
       for (const message of waiting.values()) notes.push(message);
-      this.setStatus(waiting.size ? "error" : "ok", `${detail}.${notes.length ? ` ${notes.join(" ")}` : ""}`);
+      this.setStatus(waiting.size || pendingImages ? "error" : "ok", `${detail}.${notes.length ? ` ${notes.join(" ")}` : ""}`);
       return { pulled, skipped, notes, events, media, pushed, conflicts, incomplete };
     } catch (error) {
       if (error?.retryDrive === this.remote) this.retryDrive?.(this.remote);

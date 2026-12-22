@@ -599,14 +599,18 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     await b.page.locator(".nsync-server .nsync-error", { hasText: /Cancelled/ }).waitFor({ timeout: 15000 });
     check(await b.page.locator(".nsync-server-rows").count() === 0, "a cancelled confirmation pairs nothing");
     sandboxCli("dialogs", b.name, "approve");
-    if (pacing) {
+    const brokenImages = process.env.SYNC_IMAGES === "1";
+    const goodImages = [];
+    if (pacing || brokenImages) {
       await invoke(b.page, "set_media_sharing", { allowed: true });
       const refs = [];
-      for (let i = 0; i < 85; i++) {
+      for (let i = 0; i < (brokenImages ? 3 : 85); i++) {
         const filename = require("node:crypto").randomUUID() + ".png";
         await invoke(b.page, "sync_media_write", { filename, dataBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" });
+        goodImages.push(filename);
         refs.push("![](media/" + filename + ")");
       }
+      if (brokenImages) for (const ext of ["png", "svg"]) refs.push("![](media/" + require("node:crypto").randomUUID() + "." + ext + ")");
       await invoke(b.page, "update_object", { id: n2.id, content: doc(refs.join(" ")) });
     }
     if (differentKey) {
@@ -645,6 +649,15 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       await b.page.locator(".nsync").waitFor({ state: "detached" });
       await panel(b);
       check((await syncNow(b)).state === "ok", "opening another note unblocks the transfer");
+      process.exitCode = failures.length ? 1 : 0;
+      return;
+    }
+    if (brokenImages) {
+      const result = await syncNow(b);
+      check(result.state === "error" && result.text.includes(n2.title) && /SVG/.test(result.text) && /missing/.test(result.text), "B names the note and both unavailable images", result.text);
+      const received = await syncNow(a);
+      check(received.state === "error" && received.text.includes(n2.title), "A receives the note with a warning", received.text);
+      check((await invoke(a.page, "sync_media_missing", { filenames: goodImages })).length === 0, "A receives all available pictures");
       process.exitCode = failures.length ? 1 : 0;
       return;
     }

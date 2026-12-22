@@ -70,6 +70,33 @@ assert.throws(() => decodeKey("TOO-SHORT"), /32 bytes/, "a truncated key must be
 
 // --- sealed round trip
 const key = crypto.getRandomValues(new Uint8Array(32));
+// One refused image cannot starve the rest. The next cycle retries it.
+{
+  const pictures = Array.from({ length: 5 }, () => crypto.randomUUID() + ".png");
+  const svg = crypto.randomUUID() + ".svg";
+  const objects = [...pictures, svg].map((name, i) => ({ title: "Gallery " + i, content: "media/" + name }));
+  const uploaded = [];
+  const sync = new Sync({ storage: new Map(), data: { sync: { media: {
+    missing: async () => [pictures[4]], read: async () => "AA==",
+  } } } });
+  let refuse = true;
+  sync.remote = {
+    mediaFolderId: async () => "media", list: async () => uploaded.map(name => ({ name })),
+    upload: async name => {
+      if (refuse && name === pictures[0] + ".bin") throw new Error("HTTP 500");
+      uploaded.push(name);
+    },
+  };
+  const notes = [];
+  assert.equal((await sync.syncMedia({ objects }, key, notes)).pushed, 3);
+  assert.match(notes.join(" "), /Gallery 0.*500/);
+  assert.match(notes.join(" "), /Gallery 4.*missing/);
+  assert.match(notes.join(" "), /Gallery 5.*SVG/);
+  refuse = false;
+  assert.equal((await sync.syncMedia({ objects }, key, [])).pushed, 1);
+  assert.equal(uploaded.length, 4);
+}
+
 const sealed = await seal(key, snapshot());
 assert.deepEqual(await unseal(key, sealed), snapshot(), "a snapshot must survive seal/unseal");
 assert.ok(!new TextDecoder().decode(sealed).includes("dev-1"), "the device id must not be readable in the ciphertext");
