@@ -151,3 +151,33 @@ test("pairing links and typed addresses", () => {
   assert.equal(serverOrigin("http://nas.local"), "");
   assert.equal(serverOrigin(""), "");
 });
+
+test("first transfer shares the poll budget and resumes a throttled PUT", async t => {
+  const server = await fixture();
+  t.after(() => server.cleanup());
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const api = core("http://127.0.0.1:" + server.port, { a: "A" });
+  const remote = new ServerRemote(api, { id: "a", device: "A" });
+  let waits = 0;
+  remote.wait = async (ms: number) => { now += ms; waits++; };
+  // Simulate requests made before restarting the app.
+  for (let i = 0; i < 30; i++) await api.request("a", "GET", "changes?since=0&wait=0");
+  const calls = t.mock.method(api, "request");
+  const objects = Array.from({ length: 240 }, () => ({ content: "![](media/" + randomUUID() + ".png)" }));
+  let reads = 0;
+  const media = {
+    missing: async () => [],
+    async read() {
+      if (++reads % 20 === 0) await remote.changes(0, 0);
+      return "AQID";
+    },
+  };
+  const sync = { remote, context: { data: { sync: { media } } } };
+  const transfer = () => plugin.Sync.prototype.syncMedia.call(sync, { objects }, new Uint8Array(32), []);
+  assert.equal((await transfer()).pushed, 240);
+  assert.equal((await transfer()).pushed, 0, "another sync skips accepted uploads");
+  assert.equal((await remote.list("media/")).length, 240);
+  assert.equal(calls.mock.calls.filter(c => c.arguments[1] === "PUT").length, 241);
+  assert.equal(waits, 2);
+});

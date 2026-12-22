@@ -2349,10 +2349,35 @@ export class ServerRemote {
   async mediaFolderId() { return "media/"; }
   ownName() { return `device-${this.target.device}.json`; }
 
+  // Server 1.0 counts polls and blobs together (120/minute) and has no
+  // Retry-After. Leave room for device management and retry in place.
+  requests = [];
+  resumeAt = 0;
+  wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+  async reserve() {
+    for (;;) {
+      const now = Date.now();
+      this.requests = this.requests.filter(time => time > now - 61000 && time <= now);
+      const delay = Math.max(this.resumeAt, this.requests.length >= 110 ? this.requests[0] + 61000 : 0) - now;
+      if (delay <= 0) {
+        this.requests.push(now);
+        return;
+      }
+      await this.wait(delay);
+    }
+  }
+
   async call(method, path, data, revision) {
     let response;
     try {
-      response = await this.api.request(this.target.id, method, path, data, revision);
+      const transfer = /^(blobs[/?]|changes\?)/.test(path);
+      for (let attempt = 0; ; attempt++) {
+        if (transfer) await this.reserve();
+        response = await this.api.request(this.target.id, method, path, data, revision);
+        if (!transfer || response.status !== 429) break;
+        this.resumeAt = Date.now() + 61000;
+        if (attempt >= 3) break;
+      }
     } catch (error) {
       const problem = serverProblem(error);
       this.note(problem);
