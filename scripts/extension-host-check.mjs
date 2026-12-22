@@ -39,6 +39,7 @@ import { createSidebarBadges } from "../src/core/app/sidebarBadges.ts";
       if (command === "sync_pairing_claim") return ["secure", "simple"];
       assert.equal(command, "sync_pairing");
       calls.push(args);
+      if (this.record !== undefined) return this.record;
       return args.op === "read" ? JSON.stringify({ key: args.capability + "-fixture" }) : null;
     },
   };
@@ -60,6 +61,37 @@ import { createSidebarBadges } from "../src/core/app/sidebarBadges.ts";
       { capability: "secure", op: "read", record: undefined },
       { capability: "simple", op: "clear", record: undefined },
     ]);
+    // NO-495: an old Sync plugin never asks for its pairing, so it can't pause itself.
+    const reply = (value) => { globalThis.__TAURI_INTERNALS__.record = value; };
+    const nothing = new Proxy(() => {}, { get: () => nothing });
+    const any = Object.fromEntries(["objects", "document", "types", "dataSources", "views", "relations", "media", "files", "sync"].map((name) => [name, nothing]));
+    async function exporting(id, asks) {
+      const notices = [];
+      let api;
+      const desktop = new DesktopHost({ ...any, sync: { ...any.sync, export: async () => "snapshot" } }, { notice: (_id, text) => { notices.push(text); } });
+      await desktop.enable({
+        manifest: { id, name: "Fixture", version: "0.5.2", apiVersion: "1.26", permissions: ["data.sync"] },
+        async onload(ctx) { api = ctx.data.sync; if (asks) await api.pairing.read(); },
+      });
+      return { run: () => api.export(), notices };
+    }
+    for (const id of ["notible.sync", "notible.sync.simple"]) for (const paused of ['{"restoredBeforeSetup":true}', '{"workspaceChanged":true}']) {
+      reply(paused);
+      await assert.rejects((await exporting(id, false)).run(), /Update the Sync plugin/, `${id}: old plugin refused after a restore`);
+      assert.equal(await (await exporting(id, true)).run(), "snapshot", `${id}: a plugin that knows the pause decides itself`);
+      assert.equal(await (await exporting("example.sync", false)).run(), "snapshot", "other plugins are untouched");
+      reply(null);
+      assert.equal(await (await exporting(id, false)).run(), "snapshot", `${id}: no restore, no refusal`);
+    }
+    // A restore that lands during one run.
+    reply(null);
+    const running = await exporting("notible.sync", false);
+    assert.equal(await running.run(), "snapshot");
+    reply('{"restoredBeforeSetup":true}');
+    await assert.rejects(running.run(), /Update the Sync plugin/);
+    await assert.rejects(running.run(), /Update the Sync plugin/);
+    assert.equal(running.notices.length, 1, "one notice, not one per automatic run");
+    reply(undefined);
     assert.equal(await syncKeyBeforeRemoval("notible.sync"), "secure-fixture");
     assert.equal(await syncKeyBeforeRemoval("notible.sync.simple"), "simple-fixture");
     assert.equal(await syncKeyBeforeRemoval("example.other"), null);

@@ -1346,6 +1346,7 @@
       "Suggested focus": "Suggested focus",
       "Sun": "Sun",
       "Sync": "Sync",
+      "Sync is paused because this workspace was restored from a backup or copied. Update the Sync plugin in Settings → Plugins, so that older notes can’t replace newer ones. Your notes and key are safe.": "Sync is paused because this workspace was restored from a backup or copied. Update the Sync plugin in Settings → Plugins, so that older notes can’t replace newer ones. Your notes and key are safe.",
       "System": "System",
       "Tab width": "Tab width",
       "Table": "Table",

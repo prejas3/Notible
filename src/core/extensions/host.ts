@@ -675,6 +675,7 @@ export class ExtensionHost {
       };
     };
 
+    let syncRefused = false;
     const hostRef = this;
     const storage = this.storage.get(manifest.id) ?? createPluginStorage(manifest.id);
     this.storage.set(manifest.id, storage);
@@ -706,7 +707,11 @@ export class ExtensionHost {
         owned.add(name);
         hostRef.pluginTypes.set(manifest.id, owned);
         hostRef.notifyChanged();
-      }, () => this.requireUserGesture(manifest.id, "pickImage")),
+      }, () => this.requireUserGesture(manifest.id, "pickImage"), () => {
+        const text = this.translator.translate("app", SYNC_UPDATE_NEEDED);
+        if (!syncRefused) { syncRefused = true; this.overlays.notice(manifest.id, text, { timeoutMs: 15000 }); }
+        return new Error(text);
+      }),
       // Google sign-in through the system browser, API 1.7. The plugin names
       // a provider; Core owns the client id and the scopes, so this cannot be
       // pointed at an OAuth client the plugin chose. Gated on `network`
@@ -1063,8 +1068,21 @@ export async function syncKeyBeforeRemoval(id: string): Promise<string | null> {
   return typeof key === "string" && key ? key : null;
 }
 
-function scopedDataApi(dataApi: DataApi, manifest: PluginManifest, onTypeUpsert?: (name: string) => void, requireMediaGesture?: () => void): DataApi {
+const tr = (key: string) => key; // marks the text for locale:extract, like builtinTitles.ts
+const SYNC_UPDATE_NEEDED = tr("Sync is paused because this workspace was restored from a backup or copied. Update the Sync plugin in Settings → Plugins, so that older notes can’t replace newer ones. Your notes and key are safe.");
+
+function scopedDataApi(dataApi: DataApi, manifest: PluginManifest, onTypeUpsert?: (name: string) => void, requireMediaGesture?: () => void, syncRefusal: () => Error = () => new Error(SYNC_UPDATE_NEEDED)): DataApi {
   const permissions = new Set(manifest.permissions ?? []);
+  const pairing = permissions.has("data.sync") ? pairingFor(manifest.id) : undefined;
+  let knowsPause = false;
+  // CCS/1 RULE:OLD-SYNC-PAUSE (NO-495) | a Sync plugin that never asks Core for its pairing (0.5.2, Simple 0.5.16) can't pause after a restore, so Core refuses it
+  // WHY:every run, whatever it syncs through, starts with export; checked each time because a restore can land between two exports of one run
+  const refuseUnpausable = async () => {
+    if (!pairing || knowsPause) return;
+    const saved = JSON.parse(await pairing.read() ?? "null") as { restoredBeforeSetup?: boolean; workspaceChanged?: boolean } | null;
+    if (saved?.restoredBeforeSetup || saved?.workspaceChanged) throw syncRefusal();
+  };
+  const syncExport = dataApi.sync?.export ?? unavailableDataApi.sync.export;
   const guard = <Args extends unknown[], Result>(permission: PluginPermission, operation: (...args: Args) => Promise<Result>) =>
     async (...args: Args): Promise<Result> => {
       if (!permissions.has(permission)) {
@@ -1164,7 +1182,12 @@ function scopedDataApi(dataApi: DataApi, manifest: PluginManifest, onTypeUpsert?
     // refuses — that is a strictly larger capability than `data.write`, so a
     // plugin has to ask for it by name and the install screen has to say so.
     sync: {
-      export: guard("data.sync", dataApi.sync?.export ?? unavailableDataApi.sync.export),
+      export: guard("data.sync", async (...args) => {
+        await refuseUnpausable();
+        const snapshot = await syncExport(...args);
+        await refuseUnpausable(); // a restore may have finished meanwhile
+        return snapshot;
+      }),
       apply: guard("data.sync", dataApi.sync?.apply ?? unavailableDataApi.sync.apply),
       markOutboxAttempts: guard("data.sync", dataApi.sync?.markOutboxAttempts ?? unavailableDataApi.sync.markOutboxAttempts),
       // Pasted image bytes, API 1.6. Same permission as the rest of sync:
@@ -1186,7 +1209,7 @@ function scopedDataApi(dataApi: DataApi, manifest: PluginManifest, onTypeUpsert?
         remove: guard("data.sync", dataApi.sync.folder.remove),
         forget: guard("data.sync", dataApi.sync.folder.forget),
       },
-      pairing: permissions.has("data.sync") ? pairingFor(manifest.id) : undefined,
+      pairing: pairing && { ...pairing, read: () => { knowsPause = true; return pairing.read(); } },
       server: permissions.has("network") && dataApi.sync?.server ? {
         pair: guard("data.sync", dataApi.sync.server.pair),
         probe: guard("data.sync", dataApi.sync.server.probe),
