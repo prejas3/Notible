@@ -62,7 +62,7 @@ import {
   GitCompareArrows,
 } from "lucide-react";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
-import { ExtensionHost } from "../extensions/host.ts";
+import { ExtensionHost, syncKeyBeforeRemoval } from "../extensions/host.ts";
 import { Select, DatePicker, Segmented, formatShortTimestamp, formatTimestamp } from "../ui/index.ts";
 import { LocalPluginManager } from "../extensions/manager.ts";
 import { loadLocalPluginDirectory } from "../extensions/loader.ts";
@@ -225,6 +225,55 @@ type CoreThemeChoice = CoreTheme | "system";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 /** Whether Windows is in dark mode right now, following it while it changes. */
+function PluginRemovalActions({ id, busy, cancel, remove }: {
+  id: string; busy: boolean; cancel: () => void; remove: () => void;
+}) {
+  const { t } = useCoreI18n();
+  const [key, setKey] = useState<string | null>();
+  const [unreadable, setUnreadable] = useState(false);
+  const [shown, setShown] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    let active = true;
+    syncKeyBeforeRemoval(id).then(value => {
+      if (active) setKey(value);
+    }, () => { if (active) setUnreadable(true); });
+    return () => { active = false; };
+  }, [id]);
+
+  async function confirmRemoval(button: HTMLButtonElement) {
+    // A lock may have cleared or a pairing may have completed while open.
+    const latest = await syncKeyBeforeRemoval(id).catch(() => undefined);
+    if (!button.isConnected) return;
+    if (latest !== key || unreadable !== (latest === undefined)) {
+      setKey(latest);
+      setUnreadable(latest === undefined);
+      setShown(false);
+      setCopied(false);
+      return;
+    }
+    remove();
+  }
+  return <>
+    {key && <>
+      <p>{t("Save the workspace key before removing Sync. Without another copy, you could lose access to your synced data.")}</p>
+      {shown && <code className="core-removal-key">{key}</code>}
+      <div className="core-removal-key-actions">
+        <button className="core-button" type="button" onClick={() => setShown(!shown)}>{shown ? t("Hide key") : t("Show key")}</button>
+        <button className="core-button" type="button" onClick={async () => {
+          try { await navigator.clipboard.writeText(key); setCopied(true); }
+          catch { setShown(true); }
+        }}>{copied ? t("Copied") : t("Copy key")}</button>
+      </div>
+    </>}
+    {unreadable && <p role="alert">{t("The workspace key can’t be read. Removing Sync may erase your only copy. Cancel and try again later if you need it.")}</p>}
+    <div className="core-modal-actions">
+      <button type="button" className="core-button" autoFocus onClick={cancel}>{t("Cancel")}</button>
+      <button type="button" className="core-button core-button-danger" disabled={busy || (key === undefined && !unreadable)} onClick={event => void confirmRemoval(event.currentTarget)}>{t("Remove")}</button>
+    </div>
+  </>;
+}
+
 function useSystemDark(): boolean {
   const [dark, setDark] = useState(() => window.matchMedia?.(DARK_QUERY).matches ?? false);
   useEffect(() => {
@@ -3954,10 +4003,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
         <div className="core-modal core-remove-plugin-dialog" role="alertdialog" aria-modal="true" aria-labelledby="core-remove-plugin-title" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setRemovePluginTarget(null); } }}>
           <h3 id="core-remove-plugin-title">{t("Remove {name}?", { name: pluginEntryName(removePluginTarget) })}</h3>
           <p>{t("Its screens, commands and settings go away. What it saved in your notes stays, and you can install it again from the market.")}</p>
-          <div className="core-modal-actions">
-            <button type="button" className="core-button" autoFocus onClick={() => setRemovePluginTarget(null)}>{t("Cancel")}</button>
-            <button type="button" className="core-button core-button-danger" disabled={pluginBusy} onClick={() => { const target = removePluginTarget; setRemovePluginTarget(null); void uninstallPlugin(target); }}>{t("Remove")}</button>
-          </div>
+          <PluginRemovalActions key={removePluginTarget.plugin_id} id={removePluginTarget.plugin_id} busy={pluginBusy}
+            cancel={() => setRemovePluginTarget(null)}
+            remove={() => { setRemovePluginTarget(null); void uninstallPlugin(removePluginTarget); }} />
         </div>
       </div>}
       {linkDraft && <div className="core-modal-backdrop" role="presentation" onMouseDown={(event) => {

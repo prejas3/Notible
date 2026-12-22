@@ -39,11 +39,11 @@ import { createSidebarBadges } from "../src/core/app/sidebarBadges.ts";
       if (command === "sync_pairing_claim") return ["secure", "simple"];
       assert.equal(command, "sync_pairing");
       calls.push(args);
-      return null;
+      return args.op === "read" ? JSON.stringify({ key: args.capability + "-fixture" }) : null;
     },
   };
   try {
-    const { ExtensionHost: DesktopHost } = await import("../src/core/extensions/host.ts?pairing");
+    const { ExtensionHost: DesktopHost, syncKeyBeforeRemoval } = await import("../src/core/extensions/host.ts?pairing");
     async function pairing(id, permissions = ["data.sync"]) {
       let api;
       await new DesktopHost().enable({
@@ -60,6 +60,9 @@ import { createSidebarBadges } from "../src/core/app/sidebarBadges.ts";
       { capability: "secure", op: "read", record: undefined },
       { capability: "simple", op: "clear", record: undefined },
     ]);
+    assert.equal(await syncKeyBeforeRemoval("notible.sync"), "secure-fixture");
+    assert.equal(await syncKeyBeforeRemoval("notible.sync.simple"), "simple-fixture");
+    assert.equal(await syncKeyBeforeRemoval("example.other"), null);
   } finally {
     delete globalThis.__TAURI_INTERNALS__;
   }

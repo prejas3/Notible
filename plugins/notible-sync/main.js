@@ -3414,11 +3414,14 @@ function restoredPanel(plugin, context, container, recovery) {
 export async function recoverPairing(context, reset) {
   const api = context.data.sync.pairing;
   if (reset) {
-    const saved = await api.read().catch(() => null);
-    if (saved && JSON.parse(saved)?.workspaceChanged) return JSON.parse(saved);
+    // A temporary lock may have cleared since startup. Reopen normally,
+    // including the restore guard, instead of discarding readable data.
+    const readable = () => api.read().then(() => true, () => false);
+    if (await readable()) return pairingStorage(context.storage, api);
     if (!await context.ui.confirm(t("Remove the saved pairing and key from this device? Your notes will stay here. You may need the key from another device to open existing data."), {
       title: t("Set up Sync again"), confirmLabel: t("Set up Sync again"), danger: true,
     })) return null;
+    if (await readable()) return pairingStorage(context.storage, api);
     await api.clear();
     if (await api.read() !== "{}") throw pairingFailure();
   }

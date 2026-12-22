@@ -1051,6 +1051,18 @@ function pairingFor(id: string): DataApi["sync"]["pairing"] {
   };
 }
 
+// Core's removal dialog also runs for disabled plugins. Never load a
+// plugin to ask for its key, or expose the record or capability to the UI.
+export async function syncKeyBeforeRemoval(id: string): Promise<string | null> {
+  if (id !== "notible.sync" && id !== "notible.sync.simple") return null;
+  const raw = await pairingFor(id)?.read();
+  const saved = raw ? JSON.parse(raw) : null;
+  const key = !saved || saved.restoredBeforeSetup
+    ? createPluginStorage(id).get<string>("key")
+    : saved.key;
+  return typeof key === "string" && key ? key : null;
+}
+
 function scopedDataApi(dataApi: DataApi, manifest: PluginManifest, onTypeUpsert?: (name: string) => void, requireMediaGesture?: () => void): DataApi {
   const permissions = new Set(manifest.permissions ?? []);
   const guard = <Args extends unknown[], Result>(permission: PluginPermission, operation: (...args: Args) => Promise<Result>) =>

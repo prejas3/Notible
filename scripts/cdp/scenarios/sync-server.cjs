@@ -339,6 +339,18 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
         check(await a.page.locator(".nsync-key code").last().textContent({ timeout: 10000 }) === originalKey, "retry retains the original key");
         damage();
         await recovery();
+        db.prepare("UPDATE pairing SET value=?").run(saved);
+        await reset.click();
+        check(await a.page.locator(".nsync-key code").last().textContent({ timeout: 10000 }) === originalKey, "setup reopens a pairing that became readable");
+        await a.page.locator(".core-settings-nav button", { hasText: /^Plugins$/ }).click();
+        await a.page.locator(".core-plugin-index-row", { hasText: "Notible Sync" }).first().locator(".core-plugin-index-open").click({ timeout: 8000 });
+        await a.page.locator(".core-plugins-detail-pane").getByRole("button", { name: "Remove", exact: true }).click({ timeout: 8000 });
+        const dialog = a.page.locator(".core-remove-plugin-dialog");
+        await dialog.getByRole("button", { name: "Show key" }).click({ timeout: 8000 });
+        check(await dialog.locator("code").textContent() === originalKey, "removal dialog can reveal the saved workspace key");
+        await dialog.getByRole("button", { name: "Cancel" }).click();
+        damage();
+        await recovery();
         await reset.click();
         await reset.nth(1).click({ timeout: 10000 });
         await a.page.getByRole("button", { name: "Use own server" }).waitFor({ timeout: 10000 });

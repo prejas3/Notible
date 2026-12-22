@@ -43,6 +43,13 @@ export async function checkPairing(open, recover, reconnect, plugin) {
   api.read = read;
   assert.equal((await recover(context, false)).get("key"), "next");
   confirmed = true;
+  assert.equal((await recover(context, true)).get("key"), "next");
+  api.read = async () => { throw Error("unreadable"); };
+  context.ui.confirm = async () => { api.read = read; return true; };
+  assert.equal((await recover(context, true)).get("key"), "next");
+  api.read = async () => { throw Error("unreadable"); };
+  context.ui.confirm = async () => confirmed;
+  api.clear = async () => { disk = "{}"; api.read = read; };
   assert.equal((await recover(context, true)).get("key"), undefined);
   assert.equal(disk, "{}");
   values.set("key", "stale");

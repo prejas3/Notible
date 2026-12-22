@@ -2321,6 +2321,8 @@ p:has(+ .core-row-delete-actions),
 .core-granted-folders, .core-mcp-scopes, .core-lang-github-disclosure { margin-top: 6px; }
 .core-granted-path { overflow-wrap: anywhere; }
 .core-remove-plugin-dialog { max-width: min(440px, calc(100vw - 32px)); }
+.core-removal-key { display: block; padding: 10px 12px; margin-bottom: 12px; border: 1px solid var(--core-line); border-radius: 8px; overflow-wrap: anywhere; user-select: text; }
+.core-removal-key-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .core-remove-plugin-dialog h3 { margin: 0 0 8px; }
 .core-remove-plugin-dialog p { margin: 0 0 16px; color: var(--core-muted); }
 /* One button size on every Settings page: a button used to take its row's font
