@@ -2190,8 +2190,7 @@ class Google {
   // Remove local access even when revocation is offline.
   async signOut() {
     const refresh = this.refreshToken;
-    if (this.storage.commit) await this.storage.commit(null);
-    else this.storage.delete("refreshToken");
+    await savePairing(this.storage, { refreshToken: undefined });
     this.storage.delete("folderId");
     this.storage.delete("mediaFolderId");
     this.accessToken = null;
@@ -2765,6 +2764,42 @@ function drawQr(qr) {
   return canvas;
 }
 
+function confirmDisconnect(ui, key) {
+  return new Promise(resolve => {
+    const modal = ui.modal({
+      title: t("Disconnect"),
+      mount({ container }) {
+        const cancel = element("button", { type: "button", textContent: t("Cancel") });
+        const remove = element("button", { type: "button", textContent: t("Disconnect and remove key") });
+        const actions = element("div", { className: "nsync-actions" }, [cancel]);
+        const warning = element("p", { textContent: t("Disconnect removes the workspace key from this device. If no other device has it and you haven’t saved a copy, you won’t be able to open the server data again. Your local notes will stay here.") });
+        const value = element("code", { hidden: true });
+        value.style.overflowWrap = "anywhere";
+        cancel.onclick = () => modal.dispose();
+        remove.onclick = () => { resolve(true); modal.dispose(); };
+        if (key) {
+          const show = element("button", { type: "button", textContent: t("Show key") });
+          const copy = element("button", { type: "button", textContent: t("Copy key") });
+          show.onclick = () => {
+            value.hidden = !value.hidden;
+            value.textContent = value.hidden ? "" : key;
+            show.textContent = value.hidden ? t("Show key") : t("Hide key");
+          };
+          copy.onclick = async () => {
+            try { await navigator.clipboard.writeText(key); copy.textContent = t("Copied"); }
+            catch { copy.textContent = t("Copy unavailable"); }
+          };
+          actions.append(show, copy);
+        }
+        actions.append(remove);
+        container.append(warning, value, actions);
+        cancel.focus();
+        return { dispose() { value.textContent = ""; resolve(false); } };
+      },
+    });
+  });
+}
+
 function serverStatus(sync, container, render) {
   const { storage, data } = sync.context;
   const target = sync.target;
@@ -2796,7 +2831,7 @@ function serverStatus(sync, container, render) {
     );
     if (target.moving !== undefined) rows.append(element("p", {
       className: "nsync-hint nsync-transfer",
-      textContent: target.moving ? (["busy", "error"].includes(sync.status.state) ? sync.status.text : t("First transfer pending. Check sync status and use Synchronise now to retry before adding devices.")) : t("Workspace transferred. Save your workspace key and use Add a device for your other devices. Disconnect keeps local data and stops server sync."),
+      textContent: target.moving ? (["busy", "error"].includes(sync.status.state) ? sync.status.text : t("First transfer pending. Check sync status and use Synchronise now to retry before adding devices.")) : storage.commit ? t("Disconnect removes the workspace key from this device. Your notes stay here.") : t("Disconnect stops server sync. Your notes and workspace key stay on this device."),
     }));
     rows.dataset.connection = remote.problem?.code ?? (remote.reachable ? "ok" : "unknown");
     if (remote.problem) {
@@ -2906,6 +2941,11 @@ function serverStatus(sync, container, render) {
     leave.disabled = true;
     failure.textContent = "";
     try {
+      const key = storage.get("key");
+      if (storage.commit && (!await confirmDisconnect(sync.context.ui, key) || sync.target !== target || key !== storage.get("key"))) {
+        leave.disabled = false;
+        return;
+      }
       await switchTarget(sync, null);
       render();
     } catch (error) {
@@ -4105,6 +4145,7 @@ function mountPanel(sync, container) {
     ]));
     if (signedIn) {
       const out = element("button", { className: "nsync-button--danger", type: "button", textContent: t("Sign out and revoke access") });
+      account.append(element("p", { className: "nsync-hint", textContent: t("Google sign-out keeps the workspace key on this device.") }));
       out.onclick = async () => {
         try { await sync.remote.signOut(); }
         catch (error) { sync.setStatus("error", error.message); return; }

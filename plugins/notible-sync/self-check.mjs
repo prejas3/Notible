@@ -49,6 +49,18 @@ assert(!protocolProblem({ protocol: { min: 3, max: 1 } }).message.includes("Upda
 // which says nothing about the cause — so assert it here instead.
 const declared = JSON.parse(readFileSync(new URL("./plugin.json", import.meta.url), "utf8"));
 await checkPairing(pairingStorage, recoverPairing);
+{
+  const values = new Map([["key", "fixture"], ["refreshToken", "test-token"]]);
+  let record = null;
+  const storage = await pairingStorage({
+    get: k => values.get(k), keys: () => [...values.keys()], delete: k => values.delete(k),
+  }, { read: async () => record, replace: async value => { record = value; } });
+  let revoked = false;
+  const sync = new Sync({ storage, data: { sync: {} }, oauth: { google: { revoke: async () => { revoked = true; } } } });
+  await sync.remote.signOut();
+  assert.ok(revoked);
+  assert.deepEqual(JSON.parse(record), { key: "fixture" });
+}
 assert.ok(plugin.manifest, "the entry module must export a manifest, not just onload");
 for (const field of ["id", "name", "version", "apiVersion", "description", "author"]) {
   assert.equal(plugin.manifest[field], declared[field], `${field} must match plugin.json`);

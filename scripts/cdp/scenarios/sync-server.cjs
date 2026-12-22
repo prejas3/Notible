@@ -212,6 +212,31 @@ async function checkServer(s, address, code) {
   return page.locator(".nsync-fingerprint code").textContent().catch(() => null);
 }
 
+async function disconnect({ page }) {
+  const button = name => page.getByRole("button", { name, exact: true });
+  const key = await page.locator(".nsync-key code").last().textContent();
+  await button("Disconnect").click();
+  await button("Disconnect and remove key").waitFor({ timeout: 10000 });
+  check(!await button("Disconnect and remove key").evaluate(el => el === document.activeElement), "destructive action is not the default");
+  await page.evaluate(k => {
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true, value: async value => { window.__copyMatches = k === value; },
+    });
+  }, key);
+  try {
+    await button("Copy key").click();
+    check(await page.evaluate(() => window.__copyMatches), "copy sends the current key to a stub clipboard");
+  } finally {
+    await page.evaluate(() => { delete navigator.clipboard.writeText; delete window.__copyMatches; });
+  }
+  await button("Show key").click();
+  check(await page.locator("code:visible").evaluateAll((nodes, k) => nodes.some(n => n.textContent === k), key), "dialog reveals the current key");
+  await button("Cancel").click();
+  check(await page.locator(".nsync-server-rows").count() === 1, "cancel keeps pairing");
+  await button("Disconnect").click();
+  await button("Disconnect and remove key").click();
+}
+
 async function pairNow(s) {
   await s.page.getByRole("button", { name: "Pair this device" }).click();
   await s.page.waitForFunction(() => document.querySelector(".nsync-server-rows") || document.querySelector(".nsync-server .nsync-error")?.textContent, null, { timeout: 30000 });
@@ -391,7 +416,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
         await panel(a);
         check(await key() === before, "returning from 0.5.2 restores protected pairing");
       }
-      await a.page.getByRole("button", { name: "Disconnect" }).click();
+      await disconnect(a);
       await a.page.locator(".nsync-server-rows").waitFor({ state: "detached" });
       await restart();
       check(!await a.page.locator(".nsync-server-rows, .nsync-key code").count(), "disconnect survives a forced stop");
@@ -482,7 +507,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       await until("image count and retry countdown", async () => /\d+ of 85.*continues in \d+ s/i.test(await status.innerText()), 15000);
       await shoot(b.page, "waiting");
       const start = Date.now();
-      await b.page.getByRole("button", { name: "Disconnect" }).click();
+      await disconnect(b);
       await b.page.locator(".nsync-server-rows").waitFor({ state: "detached", timeout: 5000 });
       check(Date.now() - start < 5000 && !!await title(b.page, n2.id), "disconnect during pacing keeps local notes and finishes promptly");
       for (let i = 0; i < 6; i++) {
@@ -655,7 +680,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     // 10. Disconnect: the device leaves the server; back to a folder without loss.
     await panel(a);
     const recovery = await a.page.locator(".nsync-key code").last().textContent();
-    await a.page.getByRole("button", { name: "Disconnect" }).click();
+    await disconnect(a);
     await a.page.getByRole("button", { name: "Use own server" }).waitFor({ timeout: 15000 });
     const aDevice = cli("device", "list").find((d) => d.name === "Desk");
     check(aDevice?.revoked != null, "Disconnect removed A from the server");
