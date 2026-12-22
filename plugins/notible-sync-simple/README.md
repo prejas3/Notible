@@ -139,7 +139,7 @@ at `drive.file`.
 **Signing in needs no code to copy.** Core opens the browser and catches the
 response on `127.0.0.1`, the flow meant for desktop apps.
 
-**After restoring a different workspace**, Sync pauses to prevent an older
+**After restoring any database backup**, Sync pauses to prevent an older
 snapshot from replacing newer data. You can show and copy the saved key in
 Sync settings. Choose **Connect as a new device** to start setup again with
 fresh sync history. Deleted notes may return as conflict copies.

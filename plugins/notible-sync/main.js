@@ -3471,7 +3471,7 @@ export async function pairingStorage(legacy, api) {
     current = JSON.parse(next === null ? "{}" : encoded);
   }
   const saved = await api.read();
-  if (saved === null) {
+  if (saved === null || JSON.parse(saved)?.restoredBeforeSetup) {
     const initial = {};
     for (const key of fields()) {
       const value = legacy.get(key);
@@ -3480,16 +3480,17 @@ export async function pairingStorage(legacy, api) {
     const change = initial.keyChange;
     if (change && change.id !== initial.syncServer?.id) initial.key = change.previous;
     delete initial.keyChange;
+    if (saved !== null && (initial.key || initial.syncServer || initial.syncFolder || initial.refreshToken)) initial.workspaceChanged = true;
     await write(initial);
   } else current = JSON.parse(saved);
   if (!current || typeof current !== "object" || Array.isArray(current)) throw pairingFailure();
-  if (current.workspaceChanged) return current;
   // A killed WebView may replay a deletion. A verified record (even an
   // empty one) always wins. Retry cleanup on every launch.
   for (const key of fields()) {
     legacy.delete(key);
     if (legacy.get(key) != null) throw pairingFailure(current.key);
   }
+  if (current.workspaceChanged) return { workspaceChanged: true, key: current.key };
   // A restored workspace never inherits the prior peer list, merge bases,
   // folder handles or change feed cursors, even after a delayed WebView flush.
   const local = key => current.cacheId && /^(peers$|bases:|tableBases:|serverCursor:|folderId$|mediaFolderId$|lastSync$|lastPush$|pendingSince$)/.test(key)

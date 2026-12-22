@@ -9,7 +9,8 @@
 // with backoff and a server restart, a revoked device pairing again (its old
 // snapshot never overrides the new one), a changed certificate, Disconnect,
 // mDNS discovery over loopback, and that no token reaches the webview.
-// SYNC_RESTORE=1 restores a pre-Sync backup, reconnects and checks a fresh reader.
+// SYNC_RESTORE=1 restores a pre-Sync backup. "same" restores a paired
+// backup. "peer" also keeps another up-to-date device in the vault.
 // SYNC_CRASH=1 forces a process-tree stop after pairing and Disconnect.
 // SYNC_MIGRATE=1 starts with the 0.5.2 plugin, upgrades it, and exercises
 // forced stops and downgrade. Only the disposable profiles created here run.
@@ -276,7 +277,8 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     ownFolder = true;
     a = await open(`codex-srv-a-${RUN}`);
     b = await open(`codex-srv-b-${RUN}`);
-    const restore = process.env.SYNC_RESTORE === "1";
+    const restore = process.env.SYNC_RESTORE;
+    const existingPeer = restore === "peer";
     const createOld = title => invoke(a.page, "create_object", { type: "note", title, content: doc("older"), props: "{}", parentId: null });
     let retained, backup;
     const gone = [];
@@ -444,6 +446,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     await shoot(a.page, "2-connected");
 
     if (restore) {
+      if (restore !== "1") backup = await invoke(a.page, "backup_database");
       await invoke(a.page, "update_object", { id: retained.id, content: doc("newer") });
       for (const { id } of gone) {
         await invoke(a.page, "trash_object", { id });
@@ -452,6 +455,15 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       check((await syncNow(a)).state === "ok", "published newer data and deletions");
       const originalKey = await key();
       const prior = (await invoke(a.page, "sync_export")).deviceId;
+      if (existingPeer) {
+        await checkServer(b, origin, cli("device", "pair", vault).code);
+        await b.page.locator("#nsync-move-key").fill(originalKey);
+        await pairNow(b);
+        await until("B first run", async () => await state(b.page) === "ok", 30000);
+        const first = await invoke(b.page, "sync_export");
+        check(first.objects.find(o => o.id === retained.id)?.content?.includes("newer")
+          && !first.objects.some(o => gone.some(g => g.id === o.id)), "peer has current data before restore");
+      }
       const blobs = path.join(data, "blobs");
       const files = () => readdirSync(blobs, { recursive: true }).filter(f => statSync(path.join(blobs, f)).isFile());
       const saved = files().map(f => [f, readFileSync(path.join(blobs, f))]);
@@ -465,7 +477,11 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
         await a.page.locator(".core-settings-nav button", { hasText: /^Sync$/ }).click();
         await a.page.locator(".nsync-restore").waitFor({ timeout: 10000 });
       };
-      await install(a);
+      if (restore === "1") await install(a);
+      else {
+        const restored = await invoke(a.page, "sync_export");
+        check(restored.deviceId !== prior, "paired backup already has a fresh identity before connecting");
+      }
       await paused();
       await invoke(a.page, "remove_plugin_registry", { pluginId: "notible.sync", version: null });
       await install(a);
@@ -490,7 +506,11 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       await pairNow(a);
       await until("restored device sync", async () => await state(a.page) === "ok", 30000);
       check((await invoke(a.page, "sync_export")).deviceId !== prior, "new local device identity");
-      check(intact() && cli("device", "list").filter(d => !d.revoked).length === 2, "old server upload retained alongside new device");
+      check(intact() && cli("device", "list").filter(d => !d.revoked).length === (existingPeer ? 3 : 2), "old server upload retained alongside new device");
+      if (existingPeer) {
+        check((await syncNow(b)).state === "ok", "existing peer syncs after restore");
+        return await checkRestoreResult();
+      }
     }
 
     // 3. "Add a device" on A: link with the key after #, and a QR code.
@@ -592,13 +612,14 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       return;
     }
     await until("B's first run", async () => (await state(b.page)) === "ok" || (await syncNow(b)).state === "ok", 60000);
-    if (restore) {
+    if (restore) return await checkRestoreResult();
+    async function checkRestoreResult() {
       const { objects } = await invoke(b.page, "sync_export");
-      check(objects.find(o => o.id === retained.id)?.content?.includes("newer"), "fresh peer receives newer text");
+      check(objects.find(o => o.id === retained.id)?.content?.includes("newer"), "peer receives newer text");
       const returned = objects.filter(o => gone.some(n => n.id === o.id) && !o.trashed_at);
       check(!returned.length, "deleted notes stay deleted", returned.length + " of 5 reappeared");
       const copies = objects.filter(o => !gone.some(n => n.id === o.id) && o.id !== retained.id && o.content?.includes("older"));
-      console.log("Copies with older text on fresh peer:", copies.length, "from deleted notes:", copies.filter(o => o.title.startsWith("gone ")).length);
+      console.log("Copies with older text on peer:", copies.length, "from deleted notes:", copies.filter(o => o.title.startsWith("gone ")).length);
       process.exitCode = failures.length ? 1 : 0;
       return;
     }

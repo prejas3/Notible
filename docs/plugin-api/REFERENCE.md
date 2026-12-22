@@ -533,8 +533,10 @@ profile and workspace. No method accepts a scope or a credential handle.
 Windows protects the record with user-scoped DPAPI in a separate local database.
 Errors reject the call. Never fall back to plaintext after a rejection. Verify
 the committed string before removing a legacy copy. Updates keep the record.
-If a restored workspace has a different identity, only the same plugin in
-the same profile receives `{ workspaceChanged: true, key }` on read. The key
+Core assigns a new device identity before installing any restored database.
+A first read with no protected record after restore returns `{ restoredBeforeSetup: true }`
+so a legacy pairing can be migrated without automatically starting it.
+Only the same plugin in the same profile receives `{ workspaceChanged: true, key }` on read. The key
 can be null. No destination or credential is returned. Pause all transfers
 until the user confirms a new connection. Replace the record with a fresh
 `cacheId` and optional workspace key before starting setup. Uninstall clears

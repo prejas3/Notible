@@ -177,6 +177,20 @@ pub fn restore_db_copy(
         if integrity.to_ascii_lowercase() != "ok" {
             return Err(format!("SQLite integrity check failed: {integrity}"));
         }
+        // Restoring even this device's own backup can replace a newer upload.
+        // Commit a fresh identity before the file swap so that even a crash
+        // before reload leaves both plugins paused. Older schemas without
+        // sync_state get a fresh ID on first use after migration.
+        let has_sync: bool = validation.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_state')",
+            [], |row| row.get(0),
+        ).map_err(|e| e.to_string())?;
+        if has_sync {
+            set_sync_state(&validation, "device_id", &uuid::Uuid::new_v4().to_string())
+                .map_err(|e| format!("prepare restored sync identity: {e}"))?;
+            set_sync_state(&validation, "restored", "1")
+                .map_err(|e| format!("mark restored workspace: {e}"))?;
+        }
         drop(validation);
 
         let had_destination = destination_path.exists();
@@ -7030,6 +7044,31 @@ mod backup_restore_tests {
         assert_eq!(plugins[0].version, "0.1.0");
         drop(restored);
 
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn every_restore_commits_a_new_sync_identity_before_open() {
+        let root = temp_workspace("restore-sync-id");
+        fs::create_dir_all(&root).unwrap();
+        let live = root.join("live.db");
+        let conn = open(live.to_str().unwrap()).unwrap();
+        let early = backup_db(&conn, &root.join("backups"), 10).unwrap();
+        set_sync_state(&conn, "device_id", "original").unwrap();
+        let late = backup_db(&conn, &root.join("backups"), 10).unwrap();
+        drop(conn);
+        let mut ids = std::collections::HashSet::new();
+        for backup in [&late, &early, &late] {
+            restore_db_copy(backup, &live).unwrap();
+            let raw = Connection::open(&live).unwrap();
+            let id = get_sync_state(&raw, "device_id").unwrap().unwrap();
+            assert_eq!(get_sync_state(&raw, "restored").unwrap().as_deref(), Some("1"));
+            assert_ne!(id, "original");
+            assert!(ids.insert(id));
+        }
+        let source = Connection::open(&late).unwrap();
+        assert_eq!(get_sync_state(&source, "device_id").unwrap().as_deref(), Some("original"));
+        drop(source);
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -69,17 +69,6 @@ pub fn uninstall(app: &AppHandle, conn: &Connection, owner: &str) -> Result<(), 
     Ok(())
 }
 
-// A backup from another device must not make us impersonate that peer.
-// Pre-Sync backups have no device ID and get one on first access as usual.
-pub fn fresh_device_after_restore(conn: &Connection, prior: Option<&str>) -> rusqlite::Result<()> {
-    if let (Some(prior), Some(restored)) = (prior, db::get_sync_state(conn, "device_id")?) {
-        if prior != restored {
-            db::set_sync_state(conn, "device_id", &Uuid::new_v4().to_string())?;
-        }
-    }
-    Ok(())
-}
-
 fn scope(profile: &std::path::Path, owner: &str) -> Result<[u8; 32], serde_json::Error> {
     Ok(Sha256::digest(serde_json::to_vec(&(profile, owner))?).into())
 }
@@ -108,7 +97,12 @@ fn operate(
     let scope = scope(&profile, owner)?;
     std::fs::create_dir_all(&dir)?;
     let local = Connection::open(dir.join("sync-pairing.db"))?;
-    access_record(&local, &scope, &device, op, record)
+    let result = access_record(&local, &scope, &device, op, record)?;
+    if op == "read" && result.is_none() && db::get_sync_state(conn, "restored")?.is_some() {
+        // An older plugin may still have its only pairing in WebView storage.
+        return Ok(Some(r#"{"restoredBeforeSetup":true}"#.into()));
+    }
+    Ok(result)
 }
 
 fn access_record(
@@ -185,8 +179,9 @@ fn access_record(
         "INSERT OR REPLACE INTO pairing VALUES (?1,?2)",
         rusqlite::params![&scope[..], encrypted],
     )?;
-    if let Some((_, old)) = saved.filter(|_| changed || op == "uninstall") {
+    if let Some((_, old)) = saved {
         let data: serde_json::Value = serde_json::from_str(&old).unwrap_or_default();
+        if !changed && op != "uninstall" && data["workspaceChanged"] != true { return Ok(None); }
         if let Some(id) = data.pointer("/syncServer/id").and_then(|v| v.as_str()) {
             let _ = crate::sync_http::forget_token(id);
         }
@@ -303,19 +298,4 @@ fn restored_workspace_can_recover_key_but_not_credential() {
     let fresh = r#"{"cacheId":"fresh","key":"fixture"}"#;
     access("two", "replace", Some(fresh.into())).unwrap();
     assert_eq!(access("two", "read", None).unwrap().as_deref(), Some(fresh));
-}
-
-#[test]
-fn restore_does_not_adopt_another_devices_identity() {
-    let conn = db::open_in_memory().unwrap();
-    db::set_sync_state(&conn, "device_id", "peer").unwrap();
-    fresh_device_after_restore(&conn, Some("peer")).unwrap();
-    assert_eq!(
-        db::get_sync_state(&conn, "device_id").unwrap().as_deref(),
-        Some("peer")
-    );
-    fresh_device_after_restore(&conn, Some("original")).unwrap();
-    let fresh = db::get_sync_state(&conn, "device_id").unwrap().unwrap();
-    assert_ne!(fresh, "peer");
-    assert_ne!(fresh, "original");
 }
