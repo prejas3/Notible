@@ -2540,12 +2540,7 @@ fn sync_mark_outbox_attempts(
 #[tauri::command]
 fn sync_apply(state: tauri::State<AppState>, request: SyncApplyRequest) -> Result<SyncApplyResult, String> {
     let conn = state.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    conn.execute_batch("BEGIN IMMEDIATE").map_err(err_to_string)?;
-    let result = apply_sync_request(&conn, &request);
-    match result {
-        Ok(value) => { conn.execute_batch("COMMIT").map_err(err_to_string)?; Ok(value) }
-        Err(error) => { let _ = conn.execute_batch("ROLLBACK"); Err(error) }
-    }
+    db::in_transaction(&conn, err_to_string, |conn| apply_sync_request(conn, &request))
 }
 
 /// The body of `sync_apply`, inside the caller's transaction.
@@ -2807,17 +2802,7 @@ fn run_import_transaction<T, F>(conn: &Connection, operation: F) -> Result<T, St
 where
     F: FnOnce(&Connection) -> Result<T, String>,
 {
-    conn.execute_batch("BEGIN IMMEDIATE").map_err(err_to_string)?;
-    match operation(conn) {
-        Ok(value) => {
-            conn.execute_batch("COMMIT").map_err(err_to_string)?;
-            Ok(value)
-        }
-        Err(error) => {
-            let _ = conn.execute_batch("ROLLBACK");
-            Err(error)
-        }
-    }
+    db::in_transaction(conn, err_to_string, operation)
 }
 
 #[tauri::command]

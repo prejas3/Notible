@@ -266,19 +266,11 @@ pub fn wipe(store: &Connection) -> R<()> {
 /// given) change in one transaction. A wipe cut off halfway must not leave
 /// some of a plugin's rows -- the sync lineage -- behind a fresh generation.
 fn wipe_to(store: &Connection, epoch: Option<&str>) -> R<()> {
-    store.execute_batch("BEGIN IMMEDIATE").map_err(s)?;
-    let result = store
-        .execute_batch("DELETE FROM plugin_store; DELETE FROM plugin_store_usage;")
-        .map_err(s)
-        .and_then(|_| set_meta(store, "generation", &new_token()))
-        .and_then(|_| epoch.map_or(Ok(()), |e| set_meta(store, "epoch", e)));
-    match result {
-        Ok(()) => store.execute_batch("COMMIT").map_err(s),
-        Err(e) => {
-            let _ = store.execute_batch("ROLLBACK");
-            Err(e)
-        }
-    }
+    crate::db::in_transaction(store, s, |store| {
+        store.execute_batch("DELETE FROM plugin_store; DELETE FROM plugin_store_usage;").map_err(s)?;
+        set_meta(store, "generation", &new_token())?;
+        epoch.map_or(Ok(()), |e| set_meta(store, "epoch", e))
+    })
 }
 
 /// SYNC-NO-LOSS (Hive #14, F7): a store that could not be checked or emptied

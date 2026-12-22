@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection, OptionalExtension, Result};
+use rusqlite::{params, Connection, OptionalExtension, Result, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 // ---------- Models ----------
@@ -1704,6 +1704,22 @@ fn migrate_trim_history_and_events(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// CCS/1 RULE:ONE-TRANSACTION (NO-470)
+/// RULE:every multi-statement write goes through here or a rusqlite `Transaction` | never a bare `BEGIN`/`COMMIT` batch
+/// WHY:a COMMIT refused by another reader (SQLITE_BUSY) leaves the transaction open; later writes land inside it, look saved, and vanish when the app closes
+/// The guard rolls back on every way out: an error, a panic, or a failed COMMIT.
+/// `db_error` turns SQLite's own error into the caller's error type.
+pub(crate) fn in_transaction<T, E>(
+    conn: &Connection,
+    db_error: impl Fn(rusqlite::Error) -> E,
+    run: impl FnOnce(&Connection) -> std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(&db_error)?;
+    let value = run(&tx)?;
+    tx.commit().map_err(&db_error)?;
+    Ok(value)
+}
+
 pub fn open(path: &str) -> Result<Connection> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
@@ -2254,18 +2270,9 @@ pub fn update_object_keeping(
     source: HistorySource,
     keep_replaced: bool,
 ) -> std::result::Result<Object, UpdateError> {
-    conn.execute_batch("BEGIN IMMEDIATE")?;
-    let result = update_object_inner(conn, id, title, content, props, expected_updated_at, writer, source, keep_replaced);
-    match result {
-        Ok(value) => {
-            conn.execute_batch("COMMIT")?;
-            Ok(value)
-        }
-        Err(error) => {
-            let _ = conn.execute_batch("ROLLBACK");
-            Err(error)
-        }
-    }
+    in_transaction(conn, UpdateError::Db, |conn| {
+        update_object_inner(conn, id, title, content, props, expected_updated_at, writer, source, keep_replaced)
+    })
 }
 
 /// Shared mutation path for local updates and an already-transactional MCP request.
@@ -2349,8 +2356,7 @@ pub fn set_object_type(
     new_type: &str,
     expected_updated_at: Option<i64>,
 ) -> std::result::Result<Object, UpdateError> {
-    conn.execute_batch("BEGIN IMMEDIATE")?;
-    let result = (|| -> std::result::Result<Object, UpdateError> {
+    in_transaction(conn, UpdateError::Db, |conn| {
         let previous = get_object(conn, id)?.ok_or(UpdateError::NotFound)?;
         if previous.r#type == new_type {
             return Ok(previous);
@@ -2402,17 +2408,7 @@ pub fn set_object_type(
         let updated = get_object(conn, id)?.ok_or(UpdateError::NotFound)?;
         record_history(conn, &updated, HistorySource::Local, None)?;
         Ok(updated)
-    })();
-    match result {
-        Ok(value) => {
-            conn.execute_batch("COMMIT")?;
-            Ok(value)
-        }
-        Err(error) => {
-            let _ = conn.execute_batch("ROLLBACK");
-            Err(error)
-        }
-    }
+    })
 }
 
 fn rollover_completed_cycle(
@@ -3241,18 +3237,7 @@ pub fn unreferenced_media(conn: &Connection, filenames: &[String]) -> Result<Vec
 
 /// Hard delete: removes the object, all relations touching it, and its history.
 pub fn delete_object(conn: &Connection, id: &str) -> Result<bool> {
-    conn.execute_batch("BEGIN IMMEDIATE")?;
-    let result = delete_in_transaction(conn, id);
-    match result {
-        Ok(value) => {
-            conn.execute_batch("COMMIT")?;
-            Ok(value)
-        }
-        Err(error) => {
-            let _ = conn.execute_batch("ROLLBACK");
-            Err(error)
-        }
-    }
+    in_transaction(conn, |e| e, |conn| delete_in_transaction(conn, id))
 }
 
 pub(crate) fn delete_in_transaction(conn: &Connection, id: &str) -> Result<bool> {
@@ -4413,6 +4398,11 @@ pub fn get_sync_tombstone(conn: &Connection, object_id: &str) -> Result<Option<S
 /// rejects a nested `BEGIN`, but `SAVEPOINT`s nest cleanly either way, so this
 /// stays safe both as a standalone call and inside a larger transaction.
 pub fn apply_sync_tombstone(conn: &Connection, tombstone: &SyncTombstone) -> Result<bool> {
+    // On its own, RELEASE would be the commit, and a refused one can't be undone
+    // through the savepoint: give it a real transaction (ONE-TRANSACTION).
+    if conn.is_autocommit() {
+        return in_transaction(conn, |e| e, |conn| apply_sync_tombstone(conn, tombstone));
+    }
     conn.execute_batch("SAVEPOINT apply_sync_tombstone")?;
     let result = (|| -> Result<bool> {
         if let Some(local) = get_object(conn, &tombstone.object_id)? {
@@ -7159,5 +7149,91 @@ mod media_reference_tests {
             })
             .unwrap();
         assert_eq!(stored, format!("![](media/{uuid}.png)"));
+    }
+}
+
+/// NO-470: a COMMIT refused because another program is reading the database.
+#[cfg(test)]
+mod blocked_commit_tests {
+    use super::*;
+
+    /// Runs `write` while a second connection holds a read, then checks that
+    /// nothing stayed open and that a later write survives reopening the file.
+    fn blocked(label: &str, write: impl FnOnce(&Connection, &Object) -> std::result::Result<(), String>) {
+        let dir = std::env::temp_dir().join(format!("notible-470-{label}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("notible.db");
+        let path = path.to_str().unwrap();
+        let conn = open(path).unwrap();
+        let note = create_object(&conn, "note", "before", None, None, None).unwrap();
+        let before = get_object(&conn, &note.id).unwrap().unwrap();
+        conn.busy_timeout(std::time::Duration::from_millis(50)).unwrap();
+
+        let reader = Connection::open(path).unwrap();
+        reader.execute_batch("BEGIN; SELECT count(*) FROM objects;").unwrap();
+        let error = write(&conn, &note).expect_err(label);
+        assert!(error.contains("locked"), "{label}: {error}");
+        assert!(conn.is_autocommit(), "{label}: the transaction stayed open");
+        let shown = get_object(&conn, &note.id).unwrap().expect(label);
+        assert_eq!((&shown.title, shown.updated_at), (&before.title, before.updated_at), "{label}: an uncommitted change is shown");
+        drop(reader);
+
+        update_object(&conn, &note.id, Some("after"), None, None, None).expect(label);
+        let later = create_object(&conn, "note", "made afterwards", None, None, None).unwrap();
+        drop(conn);
+        let conn = open(path).unwrap();
+        assert_eq!(get_object(&conn, &note.id).unwrap().unwrap().title, "after", "{label}");
+        assert!(get_object(&conn, &later.id).unwrap().is_some(), "{label}: a later note was lost");
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_refused_commit_leaves_no_open_transaction() {
+        blocked("update", |c, n| update_object(c, &n.id, Some("lost"), None, None, None).map(drop).map_err(|e| e.to_string()));
+        blocked("retype", |c, n| set_object_type(c, &n.id, "task", None).map(drop).map_err(|e| e.to_string()));
+        blocked("delete", |c, n| delete_object(c, &n.id).map(drop).map_err(|e| e.to_string()));
+        blocked("tombstone", |c, n| {
+            apply_sync_tombstone(c, &SyncTombstone { object_id: n.id.clone(), deleted_at: i64::MAX / 2 }).map(drop).map_err(|e| e.to_string())
+        });
+        blocked("string errors", |c, n| {
+            in_transaction(c, |e| e.to_string(), |c| {
+                c.execute("UPDATE objects SET title = 'lost' WHERE id = ?1", [&n.id]).map(drop).map_err(|e| e.to_string())
+            })
+        });
+    }
+
+    #[test]
+    fn a_panic_inside_rolls_back() {
+        let conn = open_in_memory().unwrap();
+        let note = create_object(&conn, "note", "before", None, None, None).unwrap();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            in_transaction(&conn, |e| e, |c| -> Result<()> {
+                c.execute("UPDATE objects SET title = 'lost' WHERE id = ?1", [&note.id])?;
+                panic!("injected")
+            })
+        }));
+        assert!(result.is_err() && conn.is_autocommit());
+        assert_eq!(get_object(&conn, &note.id).unwrap().unwrap().title, "before");
+    }
+
+    /// Every other place that used to write its own COMMIT now has to use the helper.
+    #[test]
+    fn no_module_commits_by_hand() {
+        for (name, source) in [
+            ("db.rs", include_str!("db.rs")),
+            ("lib.rs", include_str!("lib.rs")),
+            ("mcp_cleanup.rs", include_str!("mcp_cleanup.rs")),
+            ("mcp_writes.rs", include_str!("mcp_writes.rs")),
+            ("plugin_data.rs", include_str!("plugin_data.rs")),
+            ("plugin_store.rs", include_str!("plugin_store.rs")),
+            ("sync_conflicts.rs", include_str!("sync_conflicts.rs")),
+            ("trash.rs", include_str!("trash.rs")),
+            ("markdown_open.rs", include_str!("markdown_open.rs")),
+        ] {
+            for statement in ["BEGIN IMMEDIATE", "COMMIT"] {
+                assert!(!source.contains(&format!("execute_batch(\"{statement}")), "{name} runs {statement} by hand; use db::in_transaction");
+            }
+        }
     }
 }

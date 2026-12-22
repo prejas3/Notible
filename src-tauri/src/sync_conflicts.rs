@@ -591,21 +591,7 @@ pub struct Saved {
 }
 
 fn transaction<T>(conn: &Connection, run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    conn.execute_batch("BEGIN IMMEDIATE")
-        .map_err(|e| e.to_string())?;
-    match run() {
-        Ok(v) => {
-            if let Err(e) = conn.execute_batch("COMMIT") {
-                let _ = conn.execute_batch("ROLLBACK");
-                return Err(e.to_string());
-            }
-            Ok(v)
-        }
-        Err(e) => {
-            let _ = conn.execute_batch("ROLLBACK");
-            Err(e)
-        }
-    }
+    db::in_transaction(conn, |e| e.to_string(), |_| run())
 }
 pub fn resolve(conn: &Connection, request: &Resolution) -> Result<Saved, String> {
     transaction(conn, || {

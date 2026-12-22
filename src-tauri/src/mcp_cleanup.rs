@@ -542,8 +542,7 @@ pub fn apply(
     ensure_schema(conn).map_err(|e| e.to_string())?;
     usable_request(conn, session_id, request_id, approved)?;
     backup(conn).map_err(|e| format!("Nothing was moved: the backup failed ({e})"))?;
-    conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
-    let result = (|| -> Result<ApplyOutcome, String> {
+    crate::db::in_transaction(conn, |e| e.to_string(), |conn| {
         let (request, chosen) = usable_request(conn, session_id, request_id, approved)?;
         let favourite = favourite(conn, session_id).map_err(|e| e.to_string())?;
         for item in &chosen {
@@ -583,17 +582,7 @@ pub fn apply(
         audit(conn, "applied", request_id, Some(&operation_id), &request, &decisions, &format!("{} moved to trash", chosen.len()))
             .map_err(|e| e.to_string())?;
         Ok(ApplyOutcome { operation_id, trashed: chosen.len(), undo_until })
-    })();
-    match result {
-        Ok(outcome) => {
-            conn.execute_batch("COMMIT").map_err(|e| e.to_string())?;
-            Ok(outcome)
-        }
-        Err(error) => {
-            let _ = conn.execute_batch("ROLLBACK");
-            Err(error)
-        }
-    }
+    })
 }
 
 #[derive(Serialize, Debug)]
@@ -606,8 +595,7 @@ pub struct UndoOutcome {
 /// trashed by that cleanup and unchanged since come back; the rest stay.
 pub fn undo(conn: &Connection, operation_id: &str) -> Result<UndoOutcome, String> {
     ensure_schema(conn).map_err(|e| e.to_string())?;
-    conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
-    let result = (|| -> Result<UndoOutcome, String> {
+    crate::db::in_transaction(conn, |e| e.to_string(), |conn| {
         let (request_id, until, items, undone): (String, i64, String, Option<i64>) = conn
             .query_row(
                 "SELECT request_id, undo_until, items, undone_at FROM mcp_cleanup_undo WHERE operation_id = ?1",
@@ -646,17 +634,7 @@ pub fn undo(conn: &Connection, operation_id: &str) -> Result<UndoOutcome, String
         audit(conn, "undone", &request_id, Some(operation_id), &request, &detail, &format!("{} restored, {} skipped", outcome.restored.len(), outcome.skipped.len()))
             .map_err(|e| e.to_string())?;
         Ok(outcome)
-    })();
-    match result {
-        Ok(outcome) => {
-            conn.execute_batch("COMMIT").map_err(|e| e.to_string())?;
-            Ok(outcome)
-        }
-        Err(error) => {
-            let _ = conn.execute_batch("ROLLBACK");
-            Err(error)
-        }
-    }
+    })
 }
 
 /// MCP-CLEANUP (Hive #22): the hold across sync. A peer that purged a held
