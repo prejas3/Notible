@@ -311,6 +311,32 @@ button.spage-row:hover { background: var(--notible-hover); }
       ? { server: t("It uses another server now."), drive: t("It uses another Google account now."), folder: t("It uses another shared folder now.") }
       : { server: t("It uses your own server now."), drive: t("It uses Google Drive now."), folder: t("It uses a shared folder now.") })[place] ?? null;
 
+    /** The first five names, as links where the note is here. */
+    function itemNames(items) {
+      const quoted = (item) => t("“{title}”", { title: item.name || t("Untitled note") });
+      const shown = items.slice(0, 5).map((item, i) => [i ? ", " : "", item.id ? linkButton(quoted(item), "openItem", { arg: item.id }) : quoted(item)]);
+      return [shown, items.length > 5 ? ` ${t("and {count} more", { count: items.length - 5 })}` : ""];
+    }
+    /** Devices whose changes can't be read, with the reason for each. Sync Simple has no key to compare. */
+    function unreadDevices(devices) {
+      const reasonOf = (d) => (d.reason === "missing" ? "missing" : d.reason === "key" && !simple() ? "key" : "damaged");
+      const why = {
+        key: () => t("It uses another encryption key, or its file is damaged. Compare the key on both devices. If they differ, connect one of them again with the other one's key."),
+        damaged: () => t("Its file {where} is damaged. Open Notible on that device, change any note and sync: it then sends its notes again.", { where: where() }),
+        missing: () => t("Its file {where} is missing. Open Notible on that device, change any note and sync: it then sends its notes again.", { where: where() }),
+      };
+      const key = devices.some((d) => reasonOf(d) === "key");
+      const [only] = devices;
+      return {
+        title: devices.length > 1 ? t("We can't read the changes from some devices") : only.name ? t("We can't read the changes from “{device}”", { device: only.name }) : t("We can't read the changes from another device"),
+        text: devices.length > 1 ? null : why[reasonOf(only)](),
+        list: devices.length > 1 ? devices.map((d) => ["warn", h("b", null, d.name ? t("“{title}”", { title: d.name }) : t("Another device")), ". ", why[reasonOf(d)]()]) : null,
+        safe: t("Nothing was lost. Those notes are still on the device where they were written."),
+        buttons: [key ? [t("Connect again with the other key"), "connectAgain"] : null, [t("Try now"), "retry"]].filter(Boolean),
+        key,
+      };
+    }
+
     // ---------------------------------------------------------------- problems
     // One shape for every problem: what happened, whether the notes are safe,
     // what to do. An unknown code still gets that shape, with its `detail`.
@@ -318,8 +344,10 @@ button.spage-row:hover { background: var(--notible-hover); }
       offline: (p) => ({
         tone: "warn",
         title: placeOf() === "server" ? t("Can't reach your server") : placeOf() === "drive" ? t("Can't reach Google Drive") : t("Can't reach the shared place"),
-        text: p.since ? t("No answer since {time}. Check that this computer is online. We keep trying by ourselves.", { time: clock(p.since) }) : t("Check that this computer is online. We keep trying by ourselves."),
-        safe: t("Your changes stay on this device and are sent when the connection is back."),
+        text: !state.connection ? (placeOf() === "server" ? t("Check that this computer is online and the server is running, then try again.") : t("Check that this computer is online, then try again."))
+          : p.since ? t("No answer since {time}. Check that this computer is online. We keep trying by ourselves.", { time: clock(p.since) }) : t("Check that this computer is online. We keep trying by ourselves."),
+        extra: placeOf() === "server" ? t("Connecting from outside your home? Check that Tailscale or your VPN is on.") : null,
+        safe: state.connection ? t("Your changes stay on this device and are sent when the connection is back.") : t("Nothing has changed."),
         buttons: [[t("Try now"), "retry"]],
       }),
       certificate: () => ({
@@ -332,6 +360,13 @@ button.spage-row:hover { background: var(--notible-hover); }
       removed: () => ({
         title: t("This device was removed from the server"),
         text: t("Someone removed it in the server panel, so nothing is sent or downloaded. To go on, connect it again with a new link or code."),
+        safe: t("Your notes and encryption key are on this device."),
+        buttons: [[t("Connect again"), "connectAgain"], [t("Try now"), "retry"]],
+      }),
+      // The server doesn't say why, so both usual reasons are named.
+      expired: () => ({
+        title: t("The server no longer accepts this device"),
+        text: t("This happens when a device hasn't synced for about six months, or when the server was put back from an older backup. Connect it again with a new link or code."),
         safe: t("Your notes and encryption key are on this device."),
         buttons: [[t("Connect again"), "connectAgain"], [t("Try now"), "retry"]],
       }),
@@ -389,6 +424,16 @@ button.spage-row:hover { background: var(--notible-hover); }
         safe: t("Your changes stay on this device and are sent when the folder is back."),
         buttons: [[t("Try now"), "retry"], [t("Choose another folder"), "chooseFolder"]],
       }),
+      "folder-denied": (p) => ({
+        tone: "warn",
+        title: p.access === "read" ? t("We can't save in the shared folder") : t("The shared folder doesn't let this computer in"),
+        text: p.access === "read" ? t("This computer can only read {path}. Allow it to write there, in the settings of the NAS or of the computer that shares the folder.", { path: p.path || t("The folder") })
+          : t("{path} refused access. Often the NAS wants its password again. Open the folder in File Explorer, sign in there, then try again.", { path: p.path || t("The folder") }),
+        extra: p.access === "read" && state.connection ? t("Changes from your other devices still arrive.") : null,
+        safe: state.connection ? t("Your notes are on this device.") : t("Nothing has changed."),
+        buttons: state.connection ? [[t("Try now"), "retry"], [t("Choose another folder"), "chooseFolder"]] : [],
+      }),
+      unread: (p) => ({ tone: "warn", ...unreadDevices(p.devices?.length ? p.devices : [{}]) }),
       // Only the kind of place comes from the other device, never an address to
       // connect to: in a shared folder anyone could have written this notice.
       moved: (p) => ({
@@ -502,13 +547,22 @@ button.spage-row:hover { background: var(--notible-hover); }
         text: t("Allow it in Settings → Plugins → Access, then try again. Without it the images in your notes can't be moved."),
         safe: t("Nothing has changed."), buttons: [[t("Open Plugins"), "openPlugins"]],
       }),
-      "move-unfinished": () => ({
-        tone: "warn",
-        title: t("The old place isn't fully synced yet"),
-        text: t("Finish syncing there first, so nothing stays behind. Then change the place again."),
-        safe: t("Nothing has changed."), buttons: [[t("Go back"), "cancelSetup"]],
-      }),
-      // ---- after Disconnect
+      // ---- before and after Disconnect or a change of place
+      "last-sync": (p) => {
+        const move = p.action === "move";
+        const known = p.items?.length > 0;
+        return {
+          tone: "warn",
+          title: t("We couldn't send your last changes"),
+          text: move
+            ? known ? t("These changes stay on this device and go to the new place, but devices that still use the old one don't get them.") : t("Changes made here since the last sync stay on this device and go to the new place, but devices that still use the old one don't get them.")
+            : known ? t("These changes stay only on this device. If you reinstall or lose it, they are gone.") : t("Changes made here since the last sync stay only on this device. If you reinstall or lose it, they are gone."),
+          extra: known ? itemNames(p.items) : null,
+          safe: t("Nothing has changed yet."),
+          buttons: [[t("Try again"), move ? "changePlace" : "disconnect"], [move ? t("Change the place anyway") : t("Disconnect anyway"), move ? "changePlace" : "disconnect", "anyway", "danger"], [t("Cancel"), "dismissProblem"]],
+          key: move ? false : state.key?.saved === true ? true : "show",
+        };
+      },
       "still-listed": (p) => ({
         tone: "warn",
         title: t("Disconnected, but the server still lists this device"),
@@ -536,14 +590,15 @@ button.spage-row:hover { background: var(--notible-hover); }
       return h("section", { class: "spage-note", "data-tone": tone, "data-k": `problem-${p.code}`, "data-problem": p.code },
         h("div", { role: "alert" }, h("strong", null, icon("warn"), h("span", null, view.title))),
         h("p", { class: "spage-safe" }, icon("check"), h("span", null, view.safe)),
-        h("p", null, view.text),
+        view.text ? h("p", null, view.text) : null,
+        view.list ? list(...view.list) : null,
         p.retryAt && until(p.retryAt) > 0 && p.code !== "too-many" ? h("p", null, t("Next try in {seconds} s.", { seconds: until(p.retryAt) })) : null,
         state.pending ? h("p", null, plural(PENDING, state.pending)) : null,
         view.extra ? h("p", null, view.extra) : null,
         known && p.code !== "unknown" && p.code !== "unfinished" && p.detail ? h("small", null, p.detail) : null,
         key ? keyBox("problem") : null,
         buttons.length || key ? h("div", { class: "spage-acts" },
-          buttons.map(([label, act, arg, kind = "primary"], i) => button(label, act, { arg, kind: i ? "" : kind })),
+          buttons.map(([label, act, arg, kind], i) => button(label, act, { arg, kind: kind ?? (i ? "" : "primary") })),
           key ? keyButtons("problem") : null) : null);
     }
 
@@ -618,10 +673,21 @@ button.spage-row:hover { background: var(--notible-hover); }
         places().map((place) => h("button", { type: "button", id: `spage-way-${place}`, "aria-pressed": String(memory.place === place), "data-act": "pickWay", "data-arg": place }, placeName(place)))),
       h("small", null, t("Not sure? On that device open Settings → Sync: the second box shows it.")));
 
+    /** Every way to a server that isn't on this network. None needs more than the address, except Cloudflare Access. */
+    function outside() {
+      const open = Boolean(memory.outsideOpen);
+      return h("div", { class: "spage-part", "data-k": "outside" },
+        linkButton(t("Connecting from outside your home?"), "toggleOutside", { name: "next", expanded: open }),
+        open ? list(
+          ["muted", rich(t("**Tailscale, WireGuard or ZeroTier:** turn it on on this device and type the address the server has there."))],
+          ["muted", rich(t("**Your own domain** (Caddy, Traefik, nginx, Nginx Proxy Manager, Cloudflare Tunnel): its address is enough."))],
+          ["muted", rich(t("**Cloudflare Access in front of the server:** it also needs a service token, below."))]) : null,
+        open ? accessFields() : null);
+    }
     function accessFields() {
       const open = Boolean(memory.accessOpen);
       return h("div", { class: "spage-part", "data-k": "access" },
-        linkButton(t("The server is behind Cloudflare Access"), "toggleAccess", { name: "next", expanded: open }),
+        linkButton(usesLink() ? t("The server is behind Cloudflare Access") : t("Add a service token"), "toggleAccess", { name: "next", expanded: open }),
         open ? h("div", { class: "spage-two" },
           field("accessId", t("Client ID")), field("accessSecret", t("Client secret"), { secret: true })) : null,
         open ? h("small", null, t("A service token for this device. Windows keeps it protected together with the connection.")) : null);
@@ -676,7 +742,7 @@ button.spage-row:hover { background: var(--notible-hover); }
         }),
         linkButton(t("No link? I have a code and key"), "pickVia", { arg: "code", name: "key" }));
       } else {
-        parts.push(memory.role === "other" ? linkButton(t("I have a link"), "pickVia", { arg: "link", name: "link" }) : null, addressField(), codeField(),
+        parts.push(memory.role === "other" ? linkButton(t("I have a link"), "pickVia", { arg: "link", name: "link" }) : null, addressField(), outside(), codeField(),
           memory.role === "first" ? h("small", null, t("Do you have a NAS? With a server you don't choose its folder here. Set the NAS up on the server, for its files and backups.")) : null);
       }
       if (!usesLink() && !simple() && memory.role === "other") {
@@ -684,8 +750,7 @@ button.spage-row:hover { background: var(--notible-hover); }
           ? h("p", null, t("This device already has an encryption key and will use it."), " ", linkButton(t("Use another key"), "otherKey"))
           : keyField());
       }
-      if (place === "server" && !usesLink()) parts.push(accessFields());
-      else if (usesLink() && (memory.accessOpen || online().problem?.code === "no-server")) parts.push(accessFields());
+      if (usesLink() && (memory.accessOpen || online().problem?.code === "no-server")) parts.push(accessFields());
       return parts;
     }
 
@@ -795,6 +860,7 @@ button.spage-row:hover { background: var(--notible-hover); }
       if (transfer && !problem) return { tone: "busy", icon: "sync", title: state.connection.role === "first" ? t("Sending your notes") : t("Merging your notes"), text: t("Keep Notible open. If you close it, this continues when you open it again.") };
       if (problem) {
         if (problem.code === "moved") return { tone: "warn", icon: "warn", title: t("Your devices use different places"), text: last };
+        if (["unread", "last-sync"].includes(problem.code) || (problem.code === "folder-denied" && problem.access === "read")) return { tone: "warn", icon: "warn", title: t("Not everything is synced"), text: last };
         const soft = ["offline", "too-many", "clock"].includes(problem.code);
         return { tone: soft ? "warn" : "bad", icon: soft ? "pause" : "cross", title: soft && problem.code !== "clock" ? t("Waiting for the connection") : problem.code === "clock" ? t("Not everything is synced") : t("Sync has stopped"), text: last };
       }
@@ -813,11 +879,6 @@ button.spage-row:hover { background: var(--notible-hover); }
         const id = item.reason === "plugin" ? `plugin:${item.plugin ?? ""}` : item.reason;
         groups.set(id, [...(groups.get(id) ?? []), item]);
       }
-      const quoted = (item) => t("“{title}”", { title: item.name || t("Untitled note") });
-      const names = (group) => {
-        const shown = group.slice(0, 5).map((item, i) => [i ? ", " : "", item.id ? linkButton(quoted(item), "openItem", { arg: item.id }) : quoted(item)]);
-        return [shown, group.length > 5 ? ` ${t("and {count} more", { count: group.length - 5 })}` : ""];
-      };
       const reasons = {
         conflict: (g) => [h("b", null, plural(CONFLICTS, g.length)), t("The newer version was kept and the other one is beside it as a conflict copy.")],
         open: () => [h("b", null, t("Open in the editor")), t("Close the note or open another one, and it syncs.")],
@@ -835,7 +896,7 @@ button.spage-row:hover { background: var(--notible-hover); }
           ? [h("b", null, plural(NEEDS, group.length, { plugin })), t("Turn that plugin on or install it here, and they arrive.")]
           : (Object.hasOwn(reasons, id) ? reasons[id] : reasons.rejected)(group);
         const act = id.startsWith("plugin:") || id === "image-access" ? button(t("Open Plugins"), "openPlugins", { arg: group[0].pluginId }) : id === "conflict" && actions.reviewConflicts ? button(t("Review"), "reviewConflicts") : null;
-        return h("div", { class: "spage-row", "data-k": `wait-${id}`, "data-reason": id }, h("div", null, title, h("small", null, names(group)), h("small", null, text)), act);
+        return h("div", { class: "spage-row", "data-k": `wait-${id}`, "data-reason": id }, h("div", null, title, h("small", null, itemNames(group)), h("small", null, text)), act);
       });
       return h("section", { class: "spage-note", "data-tone": "warn", "data-k": "waiting" },
         h("strong", null, icon("warn"), h("span", null, t("What is waiting, and why"))),
@@ -994,9 +1055,11 @@ button.spage-row:hover { background: var(--notible-hover); }
       disconnect: {
         title: () => t("Disconnect this device?"),
         view: () => [
-          list(["ok", t("Your notes stay on this device.")], simple()
-            ? ["ok", t("The encryption key stays with the shared data, so you can connect again.")]
-            : ["warn", rich(t("**The encryption key is removed from this device.** If no other device has it and you haven't saved a copy, nobody can open the data {where} again.", { where: where() }))]),
+          list(["ok", t("Your notes stay on this device.")],
+            ["ok", t("We send your last changes first.")],
+            ["ok", simple() ? t("The shared notes and their encryption key stay {where}, so you can connect again. Your other devices keep syncing.", { where: where() }) : t("The encrypted notes stay {where}. Your other devices keep syncing.", { where: where() })],
+            state.connection.place === "server" ? null : ["muted", t("When no device uses them any more, you can delete the “{folder}” folder there.", { folder: simple() ? "Notible Sync Simple" : "Notible Sync" })],
+            simple() ? null : ["warn", rich(t("**The encryption key is removed from this device.** You need it to connect again. If no other device has it and you haven't saved a copy, nobody can open the data {where} again.", { where: where() }))]),
           keyValue() ? [keyBox("disconnect"), h("div", { class: "spage-acts" }, keyButtons("disconnect"))] : null,
           h("div", { class: "spage-acts" }, h("span", { class: "spage-gap" }), button(t("Cancel"), "closeDialog", { id: "spage-cancel" }), button(simple() ? t("Disconnect") : t("Disconnect and remove the key"), "disconnect", { kind: "danger" })),
         ],
@@ -1014,7 +1077,7 @@ button.spage-row:hover { background: var(--notible-hover); }
       move: {
         title: () => t("Change the place?"),
         view: () => [
-          list(["ok", t("We sync this device once more before anything changes.")], ["ok", t("The data in the old place stays there.")],
+          list(["ok", t("We sync this device once more before anything changes.")], ["ok", simple() ? t("The shared notes and their encryption key stay {where}.", { where: where() }) : t("The encrypted notes stay {where}. To use them again you need the encryption key you have now.", { where: where() })],
             ["warn", t("Sync all your devices first and stop editing. Then change the place on each of them, because the old place gets no more changes.")]),
           h("div", { class: "spage-acts" }, h("span", { class: "spage-gap" }), button(t("Cancel"), "closeDialog", { id: "spage-cancel" }), button(t("Choose a new place"), "changePlace", { kind: "primary" })),
         ],
@@ -1066,8 +1129,10 @@ button.spage-row:hover { background: var(--notible-hover); }
       const wrong = online().problem?.code;
       if (!wrong) memory.ledBack = null;
       // Once for each answer, or Next would lead straight back here.
-      if (wrong && wrong !== memory.ledBack && !busy.has("connect") && !busy.has("checkServer") && (memory.role || (simple() && memory.place)) && ["bad-code", "bad-link", "wrong-key", "key-missing", "link-mismatch", "no-server", "empty"].includes(wrong)) {
+      if (wrong && wrong !== memory.ledBack && !busy.has("connect") && !busy.has("checkServer") && (memory.role || (simple() && memory.place)) && ["bad-code", "bad-link", "wrong-key", "key-missing", "link-mismatch", "no-server", "empty", "folder-denied"].includes(wrong)) {
         memory.ledBack = wrong;
+        // Something else answered: the token fields are the way on, and stay while the user types.
+        if (wrong === "no-server") memory.outsideOpen = memory.accessOpen = true;
         if (memory.step !== "connect") {
           if (wrong === "bad-code" || wrong === "wrong-key") memory.code = "";
           if (wrong === "wrong-key" || wrong === "key-missing") memory.otherKey = true;
@@ -1083,6 +1148,7 @@ button.spage-row:hover { background: var(--notible-hover); }
       pickWay: (place) => { memory.place = place; memory.asked = null; if (online().problem) call("dismissProblem"); },
       pickVia: (via) => { memory.via = via; memory.asked = null; focusHeading = true; },
       otherKey: () => { memory.otherKey = true; },
+      toggleOutside: () => { memory.outsideOpen = !memory.outsideOpen; },
       toggleAccess: () => { memory.accessOpen = !memory.accessOpen; },
       useServer: (origin) => { memory.address = origin; },
       reveal: (name) => { memory.reveal = memory.reveal === name ? null : name; },
@@ -1112,9 +1178,9 @@ button.spage-row:hover { background: var(--notible-hover); }
       openReset: () => openDialog("reset"),
       openMove: () => openDialog("move"),
       closeDialog,
-      disconnect: () => { closeDialog(); forget(); call("disconnect"); },
+      disconnect: (how) => { closeDialog(); forget(); call("disconnect", { anyway: how === "anyway" }); },
       startOver: () => { closeDialog(); forget(); call("startOver"); },
-      changePlace: () => { closeDialog(); forget(); call("changePlace"); },
+      changePlace: (how) => { closeDialog(); forget(); call("changePlace", { anyway: how === "anyway" }); },
       connectAgain: () => { forget(); call("connectAgain"); },
       connectNewPlace: () => { forget(); call("connectNewPlace"); },
       connectAsNew: () => { forget(); call("connectAsNew"); },

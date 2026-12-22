@@ -54,7 +54,7 @@ All times are milliseconds (`Date.now()`). Leave out what you don't know.
 
 `setup`: `{ start, server, found, google: { signedIn, account }, folder: { path }, problem, busy, canCancel, movingFrom }`
 
-- `start`: where a new setup begins, for example `{ role: "other", place: "server" }` after "Connect again". Without it the page asks.
+- `start`: where a new setup begins, for example `{ role: "other", place: "server" }` after "Connect again". `otherKey: true` in it asks for a key although this device has one. Without it the page asks.
 - `server`: the answer to `checkServer`: `{ name, version, origin, fingerprint, trusted, matchesLink }`. The page moves on by itself. Without `trusted` or `matchesLink` it asks the user to compare fingerprints first. Clear it when a new check starts.
 - `found`: the answer to `findServers`: `[{ name, origin }]`, empty when none answered.
 - `busy`: `true` or a short translated text while connecting. `canCancel` + `movingFrom` (the old place) while changing the place.
@@ -72,12 +72,12 @@ All times are milliseconds (`Date.now()`). Leave out what you don't know.
 | `cancelSetup()` | leave the change of place, back to the old connection |
 | `syncNow()` | also continues the first transfer |
 | `retry()` | Try now, Try again, Check connection: look again and sync if it works |
-| `connectAgain()` | after `removed` or `certificate`: a new setup, keeping the key |
+| `connectAgain()` | after `removed`, `expired` or `certificate`: a new setup, keeping the key. After `unread` with the reason `key`: `start: { role: "other", place, otherKey: true }` with the same folder or account and `canCancel` |
 | `connectAsNew()` | after `restored` or `copied`: a new device identity, keeping the key |
 | `connectNewPlace()` | after `moved`: `setup` with `start: { role: "other", place }` (Simple: `{ place }`) and `canCancel`, keeping the key. Without `movingFrom`: the old place needs no last sync, what is here merges with the new place |
 | `keepOldPlace()` | after `moved`: clear the problem, go on in the old place and don't ask again about this move. Keep `movedTo` on that device |
-| `changePlace()` | confirmed: sync once more, then `setup` with `movingFrom` and `canCancel`, or the problem `move-unfinished` |
-| `disconnect()` | confirmed. If the server doesn't confirm the removal, answer with the problem `still-listed` and its `device` |
+| `changePlace({ anyway })` | confirmed: sync once more, then `setup` with `movingFrom` and `canCancel`, or the problem `last-sync` with `action: "move"`. `anyway: true`: go on without that sync. Delete nothing in the old place |
+| `disconnect({ anyway })` | confirmed: sync once more, then remove the connection and the key, or answer with the problem `last-sync` with `action: "disconnect"`. `anyway: true`: go on without that sync. Delete none of the notes at the place, a server included (NO-486): the dialog says that they stay. If the server doesn't confirm the removal, answer with the problem `still-listed` and its `device` |
 | `startOver()` | confirmed, after `unreadable`: remove the saved connection |
 | `createInvite()`, `closeInvite()` | "Add a device" on a server opened / closed. Drop the link on close |
 | `keySaved()` | the user saved the key: `key.saved = true` from now on |
@@ -95,9 +95,10 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 
 | Code | Values | Use it for |
 |---|---|---|
-| `offline` | `since`, `retryAt` | no answer: no network, time-out, 5xx, Google unreachable or its sign-in can't be renewed for lack of network (NO-468). The text follows the place |
+| `offline` | `since`, `retryAt` | no answer, connected or while connecting: no network, time-out, 5xx, Google unreachable or its sign-in can't be renewed for lack of network (NO-468). The text follows the place; for a server it also names Tailscale and a VPN |
 | `certificate` | | the certificate isn't the remembered one: a Wi-Fi login page or a renewed one (NO-472). Never suggests Disconnect |
-| `removed` | | the server says this device was removed |
+| `removed` | | the server says this device was removed: 401 with "This device was removed from the server" |
+| `expired` | | any other 401 from the server: 180 days without a sync, or a server put back to a time before this device joined |
 | `restored` | | any restored backup (NO-459), and a server put back to an older state |
 | `copied` | | a copied Notible folder or profile (NO-473) |
 | `unreadable` | | the saved connection can't be read |
@@ -106,12 +107,15 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 | `note-open` | `title` | an open note holds up the first transfer |
 | `google-signed-out` | | Google refuses the saved sign-in. Not for being offline |
 | `folder-missing` | `path` | the folder isn't there |
+| `folder-denied` | `access`: `read` or `none`, `path` | the folder is there, but only for reading, or it refuses this computer, see below |
+| `unread` | `devices`: `[{ name, reason }]` | the rest synced, but not the changes of these devices, see below |
 | `moved` | `place`, `device` | another device changed to a new place and this one still uses the old one, see below |
 | `full` | | really no space: server, Drive or the disk with the folder |
 | `folder-limit` | `limit`: `size`, `files` or `file` | Core's own limit for a shared folder, however large the disk: 1 GiB together, 20,000 files, 64 MiB for one file, see below |
 | `too-many` | `retryAt` | the server asks to slow down |
 | `app-old`, `server-old` | `app`, `server` | versions that don't fit |
 | `clock` | `device` | a wrong clock stops everything (NO-475); without `device` it is this computer |
+| `last-sync` | `action`: `disconnect` or `move`, `items`: `[{ id, name }]` | the sync before Disconnect or a change of place failed or took too long, see below |
 | `still-listed` | `device` | after Disconnect the server still lists the device (NO-442) |
 | `bad-code` | | used, expired or unknown code or link |
 | `bad-link` | | the link can't be read |
@@ -121,13 +125,12 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 | `not-empty` | | "the first device", but the place has data |
 | `empty` | `path` or `account` | the opposite of `not-empty`: another device should be there, but the place has no Notible data, see below |
 | `link-mismatch` | | the certificate isn't the one in the link |
-| `no-server` | | something answered, but not a Notible server (also Cloudflare Access) |
+| `no-server` | | something answered, but not a Notible server (also Cloudflare Access). Opens the service token fields |
 | `server-not-ready` | | the server isn't set up |
 | `image-access` | | the plugin may not read images |
-| `move-unfinished` | | the old place isn't synced yet |
 | `unknown` | `detail` | anything else |
 
-`bad-code`, `bad-link`, `wrong-key`, `key-missing`, `link-mismatch`, `no-server` and `empty` bring the user back to the fields. `pending` in the state is shown with a problem too.
+`bad-code`, `bad-link`, `wrong-key`, `key-missing`, `link-mismatch`, `no-server`, `empty` and `folder-denied` bring the user back to the fields. `pending` in the state is shown with a problem too.
 
 ### The place moved
 
@@ -143,6 +146,38 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 - A server with a link or a code and key: just connect. Merging with an empty server is what a first device does. The text exists in case the wiring needs it.
 - Sync Simple never asks whether this is the first computer, so there `empty` is that question, asked once.
 
+### The last sync failed
+
+- It belongs in `problem`, with the connection still there and nothing changed. "Try again" calls the same action with `anyway: false`, Cancel calls `dismissProblem`.
+- `items`: what was changed here and not sent. Leave it out if that isn't known; the text then says "since the last sync". If it is known that nothing waits, just go on.
+- While that sync runs, set `syncing`.
+
+### Changes that can't be read
+
+A run that couldn't read another device is never "Everything is synced" (NO-482): it ends with `unread` until a later run reads that device again. The others sync as usual.
+
+| `reason` | Use it for |
+|---|---|
+| `key` | the file doesn't open with this key and this device has never read that one. A wrong key and damage look the same, so the text names both. Not in Sync Simple, which shows it as `damaged` |
+| `damaged` | the file doesn't open, though this device has read that one before |
+| `missing` | the place lists the file but can't give it: 404, or a 500 for that file alone |
+
+`name` is inside the encrypted file: leave it out if this device has never read it. An old device's own file left behind after a change of key would stay `unread` for ever, so the wiring needs a way to drop it.
+
+### A folder that refuses
+
+By the operating system's error on Windows, not tried on a real NAS (NO-481):
+
+| Error | Code |
+|---|---|
+| writing fails with 5 or 19 while listing works | `folder-denied`, `read` |
+| opening or listing fails with 5, 86, 1219, 1326 or 1331 | `folder-denied`, `none` |
+| 2, 3, 53, 64, 67, 1231 | `folder-missing` |
+
+### From outside the home
+
+The page names the ways in from `services/notible-server/docs/self-host`. A client certificate (mTLS) isn't among them: Notible can't present one.
+
 ### The folder's limits
 
 | Core says (`src-tauri/src/sandbox.rs`) | Code |
@@ -152,7 +187,7 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 | "file too large for the shared folder (max 64 MB)", "… is larger than the shared folder allows (max 64 MB)" | `folder-limit`, `file` |
 | the operating system's "no space" (112 or 39 on Windows, 28 elsewhere) | `full` |
 
-One file over the limit is a device's notes and tables: an image is at most 20 MB. The way out is another place, so `changePlace` must not end in `move-unfinished` only because the old folder is at its limit.
+One file over the limit is a device's notes and tables: an image is at most 20 MB. The way out is another place, so `last-sync` lets the user go on when the old folder is at its limit.
 
 Reasons for `waiting`: `conflict`, `open` (in the editor), `plugin` (not installed or off; give `plugin`, NO-469), `image-missing`, `image-type`, `image-refused` (NO-471), `image-access`, `clock` (give `device`), `space` (that plugin's data is full), `rejected`.
 

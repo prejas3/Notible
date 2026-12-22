@@ -94,13 +94,13 @@ for (const { id, group, state, memory, dialog } of STATES) for (const lang of ["
     const card = it.find("[data-problem]");
     assert.equal(card.dataset.problem, problem.code, where);
     assert.ok(card.querySelector(".spage-safe").textContent, `${where}: doesn't say whether the notes are safe`);
-    // Trouble must never lead to Disconnect ("still-listed" comes after it).
-    if (problem.code !== "still-listed") assert.doesNotMatch(card.textContent, /disconnect|rozłącz/i, `${where}: advises Disconnect`);
+    // Trouble must never lead to Disconnect ("still-listed" comes after it, "last-sync" once it was chosen).
+    if (problem.code !== "still-listed" && problem.action !== "disconnect") assert.doesNotMatch(card.textContent, /disconnect|rozłącz/i, `${where}: advises Disconnect`);
   }
   if (group === "simple") {
     assert.ok(!it.find("[data-secret], #spage-key, [data-act=toggleKey], [data-arg=server]"), `${where}: Sync Simple shows a key or a server`);
   }
-  if (!["key-open", "save-key", "not-saved", "disconnect-key-unsaved", "start-over-key"].includes(id)) assert.ok(!text.includes(KEY), `${where}: the key is on the screen unasked`);
+  if (!["key-open", "save-key", "not-saved", "disconnect-key-unsaved", "start-over-key", "last-sync-disconnect-unknown"].includes(id)) assert.ok(!text.includes(KEY), `${where}: the key is on the screen unasked`);
   if (id !== "add-link-shown") assert.ok(!text.includes(LINK), `${where}: the link is on the screen unasked`);
   if (problem) seen.add(problem.code);
   for (const item of state.waiting ?? []) { seen.add(`wait:${item.reason}`); if (state.waiting.length < 6) assert.ok(text.includes(item.name), `${where}: ${item.name} isn't named`); }
@@ -109,7 +109,7 @@ for (const { id, group, state, memory, dialog } of STATES) for (const lang of ["
 }
 assert.deepEqual([...missing], [], "texts the locale check can't see");
 const block = source.slice(source.indexOf("const problems = {"), source.indexOf("const keyValue"));
-for (const [, code] of block.matchAll(/^ {6}"?([\w-]+)"?: \((?:p)?\) => \(\{/gm)) assert.ok(seen.has(code), `no test state for the problem ${code}`);
+for (const [, code] of block.matchAll(/^ {6}"?([\w-]+)"?: \((?:p)?\) => (?:\(\{|\{)/gm)) assert.ok(seen.has(code), `no test state for the problem ${code}`);
 for (const reason of ["conflict", "open", "plugin", "image-missing", "image-type", "image-refused", "image-access", "clock", "space", "rejected"]) assert.ok(seen.has(`wait:${reason}`), `no test state for ${reason}`);
 
 // ---------------------------------------------- the warnings about losing data
@@ -135,6 +135,30 @@ shows("simple-synced", /Anyone with access to this folder/);
 shows("add-old-server", /Notible Server 1\.0 or later/);
 shows("still-listed", /still lists this device/, /choose Devices and remove “Laptop”/);
 shows("certificate", /login page/, /renewed the certificate/);
+shows("first-server-outside", /Tailscale, WireGuard or ZeroTier/, /own domain/, /Cloudflare Access/, /Add a service token/);
+for (const id of ["offline", "setup-offline", "setup-offline-first"]) shows(id, /Tailscale or your VPN is on/);
+shows("no-server-code", /Client secret/);
+shows("expired", /about six months/, /encryption key are on this device/);
+shows("folder-read-only", /can only read Z:/, /still arrive/, /Not everything is synced/);
+shows("folder-refused", /File Explorer/, /Sync has stopped/);
+shows("unread-key", /changes from “Desktop”/, /Compare the key on both devices/, /Not everything is synced/);
+shows("unread-several", /“Desktop”\. Its file/, /“Old laptop”\. Its file/, /Another device\. It uses/);
+shows("disconnect-folder", /encrypted notes stay in the shared folder/, /delete the “Notible Sync” folder/);
+shows("simple-disconnect", /encryption key stay in the shared folder/, /“Notible Sync Simple” folder/);
+// What fits one place only isn't said about another.
+const hides = (id, part) => { const s = STATES.find((x) => x.id === id); const it = open(s.state, { memory: structuredClone(s.memory) }); if (s.dialog) it.act(s.dialog); assert.doesNotMatch(it.text(), part, `${id}: ${part}`); it.page.dispose(); };
+for (const id of ["offline-drive", "offline-folder", "setup-offline-drive"]) hides(id, /VPN|Tailscale/);
+for (const id of ["setup-offline", "setup-offline-drive"]) hides(id, /keep trying by ourselves/);
+for (const id of ["first-server", "other-code"]) hides(id, /Cloudflare|Tailscale/);
+hides("simple-unread", /encryption key/i);
+hides("unread-key", /Everything is synced/);
+hides("expired", /was removed/);
+shows("disconnect", /send your last changes first/, /encrypted notes stay on the server/, /You need it to connect again/);
+shows("move", /encrypted notes stay on the server/, /encryption key you have now/);
+shows("simple-move", /encryption key stay in the shared folder/);
+shows("last-sync-disconnect", /“Renovation plan”, “Shopping”/, /only on this device/, /they are gone/, /Not everything is synced/, /Show key/);
+shows("last-sync-disconnect-unknown", /since the last sync/, new RegExp(KEY));
+shows("last-sync-move", /and 2 more/, /go to the new place/);
 shows("moved-server", /“Desktop” now syncs somewhere else/, /uses your own server now/, /notes and encryption key are on this device/, /no longer exchanges changes/, /change it back on “Desktop”/, /different places/);
 shows("moved-folder", /uses another shared folder now/);
 shows("kept-old-place", /Everything is synced/, /now syncs somewhere else/);
@@ -211,6 +235,55 @@ for (const id of ["empty-folder", "simple-empty-folder"]) {
   const it = open(s.state, { memory: structuredClone(s.memory) });
   it.act("pickWay", "drive");
   assert.equal(it.calls.at(-1)[0], "dismissProblem");
+  it.page.dispose();
+}
+{
+  // From outside: one line until it is opened, and the token goes with the form.
+  const it = open(STATES[0].state, { memory: { role: "first", place: "server", step: "connect" } });
+  it.act("toggleOutside");
+  assert.equal(it.find("#spage-accessId"), null, "no token fields before they are asked for");
+  it.act("toggleAccess");
+  it.type("accessId", "id");
+  it.type("accessSecret", "secret");
+  it.type("address", "https://notes.example.com");
+  it.type("code", "K7QM-4XRD");
+  it.next();
+  assert.deepEqual(it.calls.at(-1)[1].access, { id: "id", secret: "secret" });
+  it.page.dispose();
+}
+for (const [via, field, value] of [["code", "address", "https://notes.example.com"], ["link", "link", LINK]]) {
+  // Something else answered: the token fields open by themselves and stay while the user types.
+  const setup = STATES[0].state;
+  const it = open(setup, { memory: { role: "other", place: "server", step: "connect", via, [field]: value } });
+  assert.equal(it.find("#spage-accessId"), null);
+  it.page.update({ ...setup, setup: { problem: { code: "no-server" } } });
+  it.type("accessId", "a");
+  it.page.update({ ...setup, setup: {} });
+  assert.equal(doc.activeElement.id, "spage-accessId", `${via}: the field stays`);
+  await settle();
+  it.page.dispose();
+}
+for (const [id, name] of [["last-sync-disconnect", "disconnect"], ["last-sync-move", "changePlace"]]) {
+  // The last sync failed: try again, go on anyway, or leave all as it is.
+  const it = open(STATES.find((x) => x.id === id).state);
+  it.act(name);
+  assert.deepEqual(it.calls.at(-1), [name, { anyway: false }]);
+  await settle();
+  it.act(name, "anyway");
+  assert.deepEqual(it.calls.at(-1), [name, { anyway: true }]);
+  await settle();
+  it.act("dismissProblem");
+  assert.equal(it.calls.at(-1)[0], "dismissProblem");
+  it.page.dispose();
+}
+{
+  // Another key: the new setup asks for it, though this device has one.
+  const s = STATES.find((x) => x.id === "unread-key");
+  const it = open(s.state);
+  it.act("connectAgain");
+  await settle();
+  it.page.update({ ...STATES[0].state, key: s.state.key, setup: { start: { role: "other", place: "folder", otherKey: true }, folder: { path: "Z:" }, canCancel: true } });
+  assert.ok(it.find("#spage-key") && it.find("[data-act=cancelSetup]"), "asks for the other key, and can go back");
   it.page.dispose();
 }
 {
