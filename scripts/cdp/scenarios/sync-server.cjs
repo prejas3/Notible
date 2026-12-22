@@ -366,9 +366,10 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     const n1 = await invoke(a.page, "create_object", { type: "note", title: "Made on A in a folder", content: doc("first"), props: "{}", parentId: null });
     const trashCases = [];
     if (process.env.SYNC_FIRST_TRASH === "1") {
-      for (const name of ["trash", "trash-edit", "delete", "delete-edit"]) {
+      for (const type of ["note", "task", "issue", "project"]) for (const action of ["trash", "trash-edit", "delete", "delete-edit"]) {
+        const name = action.replace(/(-edit)?$/, suffix => "-" + type + suffix);
         trashCases.push(await invoke(a.page, "create_object", {
-          type: "note", title: name, content: doc(name), props: "{}", parentId: null,
+          type, title: name, content: doc(name), props: "{}", parentId: null,
         }));
       }
       const { cursor } = await invoke(b.page, "sync_export");
@@ -711,9 +712,10 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
           check(title.startsWith("trash") ? row?.trashed_at != null && row.content === doc(title) : !row, title + " preserves the intended deletion state");
         }
         const copies = objects.filter(o => o.title.includes("(conflict copy"));
-        check(copies.length === 2 && ["trash-edit draft", "delete-edit draft"].every(
-          text => copies.some(o => o.content === doc(text) && o.trashed_at == null)
-        ), "both unseen edits survive exactly once and unchanged notes do not get copies");
+        const edited = trashCases.filter(o => o.title.endsWith("-edit"));
+        check(copies.length === edited.length && edited.every(
+          draft => copies.some(o => o.type === draft.type && o.content === doc(draft.title + " draft") && o.trashed_at == null)
+        ), "each unseen edit survives once in its original type and unchanged items get no copies");
       }
       process.exitCode = failures.length ? 1 : 0;
       return;

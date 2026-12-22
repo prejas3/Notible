@@ -275,7 +275,14 @@ export function mergeEmbeddedTables(baseContent, localContent, remoteContent, lo
  * to apply -- merged tables and conflict copies included -- plus a status
  * note per conflict.
  */
-export function planConflicts(remoteObjects, localById, bases, tableBases, copyLabel, now = Date.now()) {
+function parentIds(localById, remoteObjects) {
+  const parents = new Set();
+  for (const row of localById.values()) if (row.parent_id) parents.add(row.parent_id);
+  for (const row of remoteObjects) if (row.parent_id) parents.add(row.parent_id);
+  return parents;
+}
+
+export function planConflicts(remoteObjects, localById, bases, tableBases, copyLabel, now = Date.now(), parents = parentIds(localById, remoteObjects)) {
   const objects = [];
   const joinCopies = new Map();
   const notes = [];
@@ -317,13 +324,13 @@ export function planConflicts(remoteObjects, localById, bases, tableBases, copyL
 
     // Trash does not advance updated_at. Without a common base, keep the
     // trashed original and preserve a distinct live version outside Trash.
-    if (!base && local.type === "note" && remote.type === "note"
+    if (!base && local.type === remote.type
       && (local.trashed_at == null) !== (remote.trashed_at == null)) {
       const trashed = local.trashed_at == null ? remote : local;
       const live = trashed === local ? remote : local;
       objects.push({ ...trashed, updated_at: stamp });
       if (objectHash({ ...trashed, trashed_at: null }) !== objectHash(live)) {
-        const copy = joinCopy(live, "trash", localById);
+        const copy = joinCopy(live, "trash", localById, parents);
         if (copy) {
           joinCopies.set(remote.id, copy);
           objects.push(copy);
@@ -400,9 +407,15 @@ export function planConflicts(remoteObjects, localById, bases, tableBases, copyL
 }
 
 // Simultaneous first pulls must agree on one copy, including its title.
-function joinCopy(note, reason, localById) {
+// Preserve a typed row, never duplicate edges or reparent children. Keep
+// containers and unfamiliar plugin records out of the active workspace.
+const standaloneTypes = new Set(["note", "task", "issue", "project", "whiteboard", "table"]);
+function joinCopy(note, reason, localById, parents) {
   const hash = objectHash(note);
   const copy = conflictCopy(note.id, note, [reason + hash, hash, "", note.updated_at], note.updated_at).object;
+  if (!standaloneTypes.has(note.type) || parents.has(note.id)) {
+    copy.trashed_at = Math.max(1, note.updated_at);
+  }
   const existing = localById.get(copy.id);
   if (!existing) return copy;
   if (objectHash(existing) === objectHash(copy)) return null;
@@ -1325,7 +1338,7 @@ export async function pullPeer(lin, io, peer) {
   const pending = io.pendingDeletions ??= new Set();
   for (const { object_id: id, deleted_at } of apply.tombstones) {
     const note = io.localById.get(id);
-    if (note?.type === "note" && note.updated_at <= deleted_at) pending.add(id);
+    if (note && note.updated_at <= deleted_at) pending.add(id);
   }
   const aware = !lin.off && validated.lineageV === 1;
   const rejected = validated.lineageRejected ?? new Set();
@@ -1451,7 +1464,8 @@ export async function pullPeer(lin, io, peer) {
     merges++;
   }
 
-  const legacyPlan = planConflicts(legacy, io.localById, bases, tables, io.copyLabel);
+  const parents = parentIds(io.localById, apply.objects);
+  const legacyPlan = planConflicts(legacy, io.localById, bases, tables, io.copyLabel, Date.now(), parents);
   notes.push(...legacyPlan.notes);
   events.push(...legacyPlan.events);
   // SYNC-MERGE-A (Hive #5), fix round 1 (F-D/F-E): conflict copies ride in
@@ -1489,10 +1503,10 @@ export async function pullPeer(lin, io, peer) {
   const saves = new Map();
   for (const { object_id: id, deleted_at } of apply.tombstones) {
     const note = io.localById.get(id);
-    if (note?.type !== "note" || note.updated_at > deleted_at) continue;
+    if (!note || note.updated_at > deleted_at) continue;
     expected[id] = note.updated_at;
     if (note.created_at === note.updated_at || await alreadyShared(io, bases, note)) continue;
-    const copy = joinCopy(note, "delete", io.localById);
+    const copy = joinCopy(note, "delete", io.localById, parents);
     if (copy) saves.set(id, copy);
   }
   const rows = [...legacyPlan.joinCopies.values(), ...saves.values()];

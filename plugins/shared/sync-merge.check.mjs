@@ -525,6 +525,38 @@ for (const unsent of [false, true]) {
   await cycle(fresh);
   assert.equal(fresh.copies().length, 1, "rejoin preserves uncertain content");
 }
+// NO-447: same first-join decision in both directions and with legacy peers.
+for (const type of ["task", "issue", "project", "table", "whiteboard", "folder", "example.record"]) {
+  for (const reverse of [false, true]) {
+    drive.clear();
+    const A = new Device("A"), B = new Device("B");
+    A.legacy = B.legacy = reverse;
+    const row = (id, value, at) => ({ ...note(id, [value], at), type, props: JSON.stringify({ value }) });
+    A.put({ ...row("trash", "before", 1), trashed_at: 4 });
+    A.tomb.set("purged", 6);
+    B.put(row("trash", "draft", 3));
+    B.put(row("purged", "unsent", 5));
+    for (const d of reverse ? [B, A] : [A, B]) await cycle(d);
+    await settle([A, B], 6);
+    for (const d of [A, B]) {
+      assert.equal(d.rows.get("trash").trashed_at, 4);
+      assert.ok(!d.rows.has("purged"));
+      const copies = d.exported().filter(o => o.id !== "trash");
+      assert.deepEqual(copies.map(o => JSON.parse(o.props).value).sort(), ["draft", "unsent"]);
+      for (const copy of copies) {
+        assert.equal(copy.type, type);
+        assert.equal(copy.trashed_at != null, ["folder", "example.record"].includes(type));
+      }
+    }
+  }
+}
+{
+  const parent = { ...note("p", ["original"]), type: "project" };
+  const child = { ...note("c", ["child"]), parent_id: "p" };
+  const plan = M.planConflicts([{ ...parent, trashed_at: 7 }], new Map([["p", { ...parent, title: "edit" }], ["c", child]]), {}, {}, "A");
+  assert.ok(plan.joinCopies.get("p").trashed_at);
+  assert.equal(child.parent_id, "p");
+}
 // NO-440: independent histories, including peers without lineage support.
 for (const legacy of [false, true]) {
   for (const reverse of [false, true]) {
