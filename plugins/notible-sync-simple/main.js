@@ -2480,7 +2480,7 @@ export async function reconnect(context, recovery) {
 
 function restoredPanel(plugin, context, container, recovery) {
   const root = element("section", { className: "nsync-safety nsync-restore" }, [element("style", { textContent: styles })]);
-  root.append(element("p", { role: "alert", textContent: t("Sync pauses when the workspace changes and after every restore, even from the latest backup. Your notes are safe here. Connect as a new device to avoid overwriting newer edits.") }));
+  root.append(element("p", { role: "alert", textContent: t("Sync pauses when you copy a profile, change workspaces or restore a backup, even the latest one. Your notes are safe here. Connect as a new device to avoid overwriting newer edits.") }));
   if (recovery.key) {
     const value = element("code", { hidden: true });
     value.style.overflowWrap = "anywhere";
@@ -2588,7 +2588,7 @@ export async function pairingStorage(legacy, api) {
     const change = initial.keyChange;
     if (change && change.id !== initial.syncServer?.id) initial.key = change.previous;
     delete initial.keyChange;
-    if (saved !== null && (initial.key || initial.syncServer || initial.syncFolder || initial.refreshToken)) initial.workspaceChanged = true;
+    if (saved !== null && (JSON.parse(saved).copied || initial.key || initial.syncServer || initial.syncFolder || initial.refreshToken)) initial.workspaceChanged = true;
     await write(initial);
   } else current = JSON.parse(saved);
   if (!current || typeof current !== "object" || Array.isArray(current)) throw pairingFailure();

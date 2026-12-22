@@ -73,6 +73,49 @@ fn scope(profile: &std::path::Path, owner: &str) -> Result<[u8; 32], serde_json:
     Ok(Sha256::digest(serde_json::to_vec(&(profile, owner))?).into())
 }
 
+// Both plugins share one device. The profile path distinguishes a copied
+// directory on this PC. A local nonce distinguishes matching paths on two
+// PCs when only the roaming workspace travels. Neither is a credential.
+fn bind_profile(
+    conn: &Connection,
+    local: &Connection,
+    profile: &std::path::Path,
+) -> Result<String, Box<dyn std::error::Error>> {
+    local.execute_batch("CREATE TABLE IF NOT EXISTS installation(id INTEGER PRIMARY KEY CHECK(id=1), nonce TEXT NOT NULL);")?;
+    local.execute(
+        "INSERT OR IGNORE INTO installation VALUES(1, ?1)",
+        [Uuid::new_v4().to_string()],
+    )?;
+    let nonce: String = local.query_row("SELECT nonce FROM installation WHERE id=1", [], |r| {
+        r.get(0)
+    })?;
+    let binding = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(profile, nonce))?)
+    );
+    let prior = db::get_sync_state(conn, "profile_binding")?;
+    let current = db::get_sync_state(conn, "device_id")?;
+    if prior.as_ref() == Some(&binding) {
+        if let Some(id) = &current {
+            return Ok(id.clone());
+        }
+    }
+    // No prior marker is the ordinary upgrade path. Never rotate on upgrade.
+    let copied = prior.is_some() && current.is_some();
+    let tx = conn.unchecked_transaction()?;
+    let id = match current {
+        Some(id) if !copied => id,
+        _ => Uuid::new_v4().to_string(),
+    };
+    db::set_sync_state(&tx, "profile_binding", &binding)?;
+    db::set_sync_state(&tx, "device_id", &id)?;
+    if copied {
+        db::set_sync_state(&tx, "copied_device", &id)?;
+    }
+    tx.commit()?;
+    Ok(id)
+}
+
 fn operate(
     app: &AppHandle,
     conn: &Connection,
@@ -86,23 +129,40 @@ fn operate(
     } else {
         app.path().app_local_data_dir()?
     };
-    let device = match db::get_sync_state(conn, "device_id")? {
-        Some(id) => id,
-        None => {
-            let id = Uuid::new_v4().to_string();
-            db::set_sync_state(conn, "device_id", &id)?;
-            id
-        }
-    };
     let scope = scope(&profile, owner)?;
     std::fs::create_dir_all(&dir)?;
     let local = Connection::open(dir.join("sync-pairing.db"))?;
+    let device = bind_profile(conn, &local, &profile)?;
     let result = access_record(&local, &scope, &device, op, record)?;
+    if op == "read"
+        && result.is_none()
+        && db::get_sync_state(conn, "copied_device")?.as_ref() == Some(&device)
+    {
+        return Ok(Some(r#"{"restoredBeforeSetup":true,"copied":true}"#.into()));
+    }
     if op == "read" && result.is_none() && db::get_sync_state(conn, "restored")?.is_some() {
         // An older plugin may still have its only pairing in WebView storage.
         return Ok(Some(r#"{"restoredBeforeSetup":true}"#.into()));
     }
     Ok(result)
+}
+
+#[test]
+fn profile_changes_rotate_once_and_upgrades_preserve_identity() {
+    use std::path::Path;
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE sync_state(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        .unwrap();
+    db::set_sync_state(&db, "device_id", "original").unwrap();
+    let local = Connection::open_in_memory().unwrap();
+    let bind = |local, path| bind_profile(&db, local, Path::new(path)).unwrap();
+    assert_eq!(bind(&local, "A"), "original");
+    assert_eq!(bind(&local, "A"), "original");
+    let copy = bind(&local, "B");
+    assert_ne!(copy, "original");
+    assert_eq!(bind(&local, "B"), copy);
+    let other = Connection::open_in_memory().unwrap();
+    assert_ne!(bind(&other, "B"), copy);
 }
 
 fn access_record(
@@ -181,7 +241,9 @@ fn access_record(
     )?;
     if let Some((_, old)) = saved {
         let data: serde_json::Value = serde_json::from_str(&old).unwrap_or_default();
-        if !changed && op != "uninstall" && data["workspaceChanged"] != true { return Ok(None); }
+        if !changed && op != "uninstall" && data["workspaceChanged"] != true {
+            return Ok(None);
+        }
         if let Some(id) = data.pointer("/syncServer/id").and_then(|v| v.as_str()) {
             let _ = crate::sync_http::forget_token(id);
         }

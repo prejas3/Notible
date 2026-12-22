@@ -390,6 +390,47 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     }
     check((await syncNow(a)).state === "ok", "A synchronises through its folder first");
     const folderSnapshot = readdirSync(exchange).find((f) => /^device-.+\.json$/.test(f));
+    async function checkCopy(kind) {
+      // Only replace the databases of this run's disposable, stopped B.
+      const { DatabaseSync, backup } = require("node:sqlite");
+      const pid = owned.get(b.name);
+      if (!pid) throw new Error("Missing sandbox owner");
+      sandboxCli("stop", b.name, "--keep", "--pid", String(pid));
+      for (const file of ["notible.db", "sync-pairing.db"]) {
+        const source = new DatabaseSync(path.join(ROOT, a.name, "data", file), { readOnly: true });
+        try { await backup(source, path.join(ROOT, b.name, "data", file)); }
+        finally { source.close(); }
+      }
+      b = await open(b.name, true);
+      await b.page.getByRole("button", { name: "Settings", exact: true }).last().click();
+      await b.page.locator(".core-settings-nav button", { hasText: /^Sync$/ }).click();
+      await b.page.locator(".nsync-restore").waitFor({ timeout: 10000 });
+      const connect = b.page.getByRole("button", { name: "Connect as a new device", exact: true });
+      await connect.click();
+      await connect.nth(1).click();
+      await b.page.locator(".nsync").waitFor({ timeout: 10000 });
+      const id = async s => (await invoke(s.page, "sync_export")).deviceId;
+      check(await id(a) !== await id(b), "copied profile uses a distinct device id");
+      const sharedKey = await a.page.locator(".nsync-key code").last().textContent();
+      if (kind === "folder") {
+        sandboxCli("pick", b.name, folderPath);
+        await b.page.getByRole("button", { name: "Choose sync folder" }).click();
+        await b.page.locator("#nsync-pairing-key").fill(sharedKey);
+        await b.page.getByRole("button", { name: "Use this key" }).click();
+      } else {
+        await checkServer(b, origin, cli("device", "pair", vault).code);
+        await b.page.locator("#nsync-move-key").fill(sharedKey);
+        await pairNow(b);
+      }
+      await syncNow(b);
+      const create = (s, title) => invoke(s.page, "create_object", { type: "note", title, content: doc(title), props: "{}", parentId: null });
+      const first = await create(a, "After copy A");
+      const second = await create(b, "After copy B");
+      for (const s of [a, b, a]) await syncNow(s);
+      check(await title(a.page, second.id) === second.title && await title(b.page, first.id) === first.title, "copied profile syncs both ways over " + kind);
+      process.exitCode = failures.length ? 1 : 0;
+    }
+    if (process.env.SYNC_COPY === "folder") return await checkCopy("folder");
     const folderTime = statSync(path.join(exchange, folderSnapshot)).mtimeMs;
 
     // 2. Folder -> own server. The fingerprint shown is the server's; Core asks once.
@@ -464,6 +505,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     const stored = await a.page.evaluate(() => JSON.stringify({ ...localStorage }));
     check(!stored.includes("nts_d_"), "no device token in the webview's storage");
     await shoot(a.page, "2-connected");
+    if (process.env.SYNC_COPY === "server") return await checkCopy("server");
 
     if (restore) {
       const early = backup;

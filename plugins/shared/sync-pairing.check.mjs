@@ -59,8 +59,11 @@ export async function checkPairing(open, recover, reconnect, plugin) {
   assert.equal(clean.get("syncServer"), undefined);
   assert.deepEqual([...values], [["auto", false]]);
 
-  disk = JSON.stringify({ restoredBeforeSetup: true });
   api.replace = async record => { disk = record; };
+  disk = JSON.stringify({ restoredBeforeSetup: true, copied: true });
+  assert.equal((await open(legacy, api)).workspaceChanged, true);
+  assert.equal((await open(legacy, api)).workspaceChanged, true);
+  disk = JSON.stringify({ restoredBeforeSetup: true });
   values.set("key", "recoverable");
   values.set("syncServer", { id: "legacy" });
   const changed = { workspaceChanged: true, key: "recoverable" };
