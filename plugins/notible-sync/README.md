@@ -61,8 +61,10 @@ from the link, and the key is never sent to the server.
 - **Removed device**: a device revoked on the server says so and offers
   **Pair again**. A new pairing starts a fresh change feed, which a restored
   server needs.
-- **Disconnect** deletes this device's snapshot on the server and removes
-  the device while the server answers, then forgets the credential and
+- **Disconnect** synchronises once more, then removes the device while the
+  server answers. If that sync fails, it names what wasn't sent and lets you
+  go on or cancel. This device's encrypted snapshot stays on the server, so
+  another device with the key can still read it. The app then forgets the credential and
   clears the local key on Core with protected pairing. Notes stay on the device. Moving between Drive, a
   folder and a server uploads this device's workspace to the new
   destination and leaves the old one as it was.

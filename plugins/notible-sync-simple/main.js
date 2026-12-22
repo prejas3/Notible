@@ -2618,6 +2618,93 @@ async function resendImages(sync, key, names, remote, folder) {
 }
 // </sync-unread>
 
+// <sync-last>
+// NO-486: one more sync before Disconnect or a change of place. The same text
+// in both plugins; plugins/shared/sync-last.check.mjs runs it in each.
+export const lastSyncLimit = { ms: 15_000 };
+
+/** What was changed here since our last complete sync; null when that isn't known. */
+async function unsentItems(sync) {
+  const since = sync.context.storage.get("sentAt");
+  if (!since) return null;
+  const local = await sync.context.data.sync.export();
+  const newer = (rows, field) => (rows ?? []).some((row) => row[field] > since);
+  return {
+    items: local.objects.filter((row) => row.updated_at > since).map(({ id, title }) => ({ id, name: title })),
+    other: newer(local.tombstones, "deleted_at") || newer(local.relations, "created_at") || newer(local.relationTombstones, "deleted_at")
+      || (local.pluginData ?? []).some((row) => (row.updated_at ?? row.updatedAt ?? Infinity) > since),
+  };
+}
+
+/**
+ * Null: go on. Otherwise the page's `last-sync` problem, with nothing changed.
+ * A blocked Sync sends nothing here: run() refuses before it uploads.
+ */
+export async function finalSync(sync, action) {
+  const { storage } = sync.context;
+  if (!storage.get("key")) return null; // never set up here
+  const joined = storage.get("lastSync") || sync.target?.moving;
+  if (action === "move" && !sync.remote.signedIn()) return null; // everything goes to the new place anyway
+  let detail = "";
+  let timer;
+  const attempt = (async () => {
+    // One already running may have started before the last edit.
+    while (sync.applying) await sync.running;
+    return sync.run();
+  })().catch((error) => { detail = error?.message || String(error); return null; });
+  const result = await Promise.race([attempt, new Promise((resolve) => { timer = setTimeout(() => resolve("late"), lastSyncLimit.ms); })]);
+  clearTimeout(timer);
+  if (result && result !== "late") {
+    const received = !result.incomplete && !sync.unread.length;
+    if (!result.pendingImages && (action === "disconnect" || received)) return null;
+    return { code: "last-sync", action, sent: !result.pendingImages, detail: sync.status.text };
+  }
+  if (!joined) return null; // no sync here ever worked, so nobody counts on this place
+  if (result === "late") detail = t("It took too long.");
+  const unsent = await unsentItems(sync).catch(() => null);
+  if (unsent && !unsent.items.length && !unsent.other) return null; // nothing waits
+  return { code: "last-sync", action, items: unsent && !unsent.other ? unsent.items : undefined, known: unsent?.items ?? [], detail };
+}
+
+function askLast(ui, problem) {
+  const move = problem.action === "move";
+  const known = problem.known ?? [];
+  const text = problem.sent ? t("Your changes were sent, but some changes from other devices couldn’t be read here.")
+    : move ? t("Changes made here since the last sync go to the new place, but devices that still use the old one don’t get them.")
+      : t("Changes made here since the last sync stay only on this device. If you reinstall or lose it, they are gone.");
+  return new Promise((resolve) => {
+    const modal = ui.modal({
+      title: t("The last sync didn’t finish"),
+      mount({ container }) {
+        const cancel = element("button", { type: "button", textContent: t("Cancel") });
+        const go = element("button", { className: "nsync-button--danger", type: "button", textContent: t("Continue anyway") });
+        cancel.onclick = () => modal.dispose();
+        go.onclick = () => { resolve(true); modal.dispose(); };
+        const shown = known.slice(0, 6).map(({ name }) => element("li", { textContent: String(name || t("Untitled")).slice(0, 120) }));
+        if (known.length > 6) shown.push(element("li", { textContent: t("and {count} more", { count: known.length - 6 }) }));
+        const box = element("div", { className: "nsync-safety nsync-disconnect" }, [
+          element("p", { textContent: text }),
+          ...(shown.length ? [element("ul", {}, shown)] : []),
+          ...(problem.detail ? [element("p", { textContent: problem.detail })] : []),
+          element("p", { textContent: t("Nothing has changed yet.") }),
+          element("div", { className: "nsync-actions" }, [cancel, go]),
+        ]);
+        box.style.overflowWrap = "anywhere";
+        container.append(box);
+        cancel.focus();
+        return { dispose() { resolve(false); } };
+      },
+    });
+  });
+}
+
+/** True: go on with Disconnect or the change of place. */
+async function lastSyncDone(sync, action) {
+  const problem = await finalSync(sync, action);
+  return !problem || askLast(sync.context.ui, problem);
+}
+// </sync-last>
+
 function transport(context, target) {
   if (!target) return new Google(context.storage, context.oauth);
   const api = context.data.sync.folder;
@@ -2636,12 +2723,16 @@ function targetControls(sync, container, render) {
   if (!api && !sync.target) return;
   const controls = element("div", { className: "nsync-actions" });
   const failure = element("span", { role: "alert" });
+  let changing = false;
   async function change(pick) {
-    if (sync.switching) return;
-    sync.switching = true;
+    if (sync.switching || changing) return;
+    changing = true;
     try {
       const next = pick ? await api.pick(true) : null;
       if (pick && !next) return;
+      if (!await lastSyncDone(sync, "move")) return;
+      if (sync.applying) await sync.running;
+      sync.switching = true;
       const previous = sync.target;
       if (next && storage.get("lastSync") && await sync.checkEmpty(transport(sync.context, next), "other", { path: next.path })
           && !await sync.context.ui.confirm(t("No other device has synced here yet. Start here as the first device?"))) return;
@@ -2652,7 +2743,7 @@ function targetControls(sync, container, render) {
         storage.delete("bases:" + id);
         storage.delete("tableBases:" + id);
       }
-      for (const key of ["peers", "lastSync", "lastPush"]) storage.delete(key);
+      for (const key of ["peers", "lastSync", "lastPush", "sentAt"]) storage.delete(key);
       sync.pendingNotices?.clear();
       sync.seenTypes = sync.pushedDigest = undefined;
 
@@ -2672,7 +2763,7 @@ function targetControls(sync, container, render) {
       failure.textContent = String(error);
       sync.setStatus("error", String(error));
     } finally {
-      sync.switching = false;
+      changing = sync.switching = false;
     }
   }
   if (sync.target) {
@@ -2838,7 +2929,7 @@ export async function pairingStorage(legacy, api) {
   if (current.workspaceChanged) return { workspaceChanged: true, key: current.key };
   // A restored workspace never inherits the prior peer list, merge bases,
   // folder handles or change feed cursors, even after a delayed WebView flush.
-  const local = key => current.cacheId && /^(peers$|bases:|tableBases:|serverCursor:|folderId$|mediaFolderId$|lastSync$|lastPush$|pendingSince$)/.test(key)
+  const local = key => current.cacheId && /^(peers$|bases:|tableBases:|serverCursor:|folderId$|mediaFolderId$|lastSync$|lastPush$|sentAt$|pendingSince$)/.test(key)
     ? current.cacheId + ":" + key : key;
   let queue = Promise.resolve();
   let failed = false;
@@ -3124,6 +3215,7 @@ export class Sync {
     try {
       this.setStatus("busy", t("Synchronising…"));
       this.keyProblem = null;
+      const started = Date.now();
       const key = await this.ensureKey();
       const local = await this.context.data.sync.export();
       const listed = this.listed;
@@ -3275,6 +3367,7 @@ export class Sync {
 
       if (this.returnMove) await publishMove(this.remote, key, local.deviceId, null, Math.max(Date.now(), this.returnMove.time + 1));
       this.context.storage.set("lastSync", Date.now());
+      this.context.storage.set("sentAt", started);
       // One short line; every per-note sentence goes to `notes`, which the
       // panel folds away. Joined into this line they grew to a wall of text.
       const detail = [
@@ -3293,7 +3386,7 @@ export class Sync {
         ? t("The key file here doesn’t open any notes. Sync goes on with the key this device has. Don’t add another device yet.")
         : t("Not everything is synced. Changes from another device were refused here."), notes);
       else this.setStatus(pendingImages ? "error" : "ok", pendingImages ? notes.join(" ") : detail || t("Nothing new on either side"), pendingImages ? [] : notes);
-      return { pulled, skipped, notes, events, media, pushed, conflicts };
+      return { pulled, skipped, notes, events, media, pushed, conflicts, pendingImages };
     } catch (error) {
       this.keyProblem = error?.keyProblem ?? null;
       if (error?.retryDrive === this.remote) this.retryDrive?.(this.remote);
@@ -3340,6 +3433,20 @@ const styles = `
   border-radius: 8px;
   font: 13px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
   user-select: text;
+}
+.nsync-disconnect {
+  box-sizing: border-box;
+  width: min(640px, calc(100vw - 52px));
+  padding: 16px 16px 0;
+  gap: 16px;
+}
+.nsync-disconnect .nsync-actions {
+  justify-self: stretch;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0 -16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--notible-border);
 }
 .nsync {
   display: grid;
@@ -3438,8 +3545,8 @@ const styles = `
   font-weight: 600;
 }
 .nsync .nsync-button--primary:hover:not(:disabled) { border-color: var(--notible-accent-hover); background: var(--notible-accent-hover); }
-.nsync .nsync-button--danger { border-color: var(--notible-border); color: var(--notible-danger); }
-.nsync .nsync-button--danger:hover:not(:disabled) { border-color: var(--notible-danger); background: var(--notible-danger-surface); }
+:is(.nsync, .nsync-safety) .nsync-button--danger { border-color: var(--notible-border); color: var(--notible-danger); }
+:is(.nsync, .nsync-safety) .nsync-button--danger:hover:not(:disabled) { border-color: var(--notible-danger); background: var(--notible-danger-surface); }
 .nsync input:not([type="checkbox"]) {
   box-sizing: border-box;
   min-width: 0;
@@ -3632,6 +3739,10 @@ function mountPanel(sync, container) {
       const [accountRow, , account] = row("account", t("Google account"), t("Connected"));
       const out = element("button", { className: "nsync-button--danger", type: "button", textContent: t("Sign out and revoke access") });
       out.onclick = async () => {
+        out.disabled = true;
+        const go = await lastSyncDone(sync, "disconnect");
+        out.disabled = false;
+        if (!go) return;
         try { await sync.remote.signOut(); }
         catch (error) { sync.setStatus("error", error.message); return; }
         await sync.forgetLineage();

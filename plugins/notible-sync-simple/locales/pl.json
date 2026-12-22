@@ -1,5 +1,15 @@
 {
   "strings": {
+    "It took too long.": "Trwało to za długo.",
+    "Your changes were sent, but some changes from other devices couldn’t be read here.": "Twoje zmiany zostały wysłane, ale nie udało się tu odczytać części zmian z innych urządzeń.",
+    "Changes made here since the last sync go to the new place, but devices that still use the old one don’t get them.": "Zmiany zrobione tu od ostatniej synchronizacji trafią w nowe miejsce, ale urządzenia, które używają starego, ich nie dostaną.",
+    "Changes made here since the last sync stay only on this device. If you reinstall or lose it, they are gone.": "Zmiany zrobione tu od ostatniej synchronizacji zostaną tylko na tym urządzeniu. Jeśli je stracisz lub zainstalujesz system od nowa, przepadną.",
+    "The last sync didn’t finish": "Ostatnia synchronizacja się nie udała",
+    "Continue anyway": "Kontynuuj mimo to",
+    "Cancel": "Anuluj",
+    "Untitled": "Bez tytułu",
+    "and {count} more": "i jeszcze {count}",
+    "Nothing has changed yet.": "Na razie nic się nie zmieniło.",
     "Not everything is synced.": "Nie wszystko jest zsynchronizowane.",
     "The file from {device} can’t be read now. Sync will try again.": "Nie można teraz odczytać pliku z urządzenia: {device}. Synchronizacja spróbuje ponownie.",
     "The file from {device} is damaged. Open Notible there, change any note and sync.": "Plik z urządzenia {device} jest uszkodzony. Otwórz tam Notible, zmień dowolną notatkę i zsynchronizuj.",

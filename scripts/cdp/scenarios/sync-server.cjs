@@ -12,6 +12,8 @@
 // SYNC_RESTORE=1 restores a pre-Sync backup. "same" restores a paired
 // backup. "peer" also keeps another up-to-date device in the vault.
 // "sequence" restores the early backup and then the newest paired one.
+// SYNC_LAST=sole|peer|offline checks the last sync before Disconnect (NO-486)
+// and that the snapshot left on the server is enough for the next device.
 // SYNC_CRASH=1 forces a process-tree stop after pairing and Disconnect.
 // SYNC_MIGRATE=1 starts with the 0.5.2 plugin, upgrades it, and exercises
 // forced stops and downgrade. Only the disposable profiles created here run.
@@ -514,6 +516,43 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       process.exitCode = failures.length ? 1 : 0;
       return;
     }
+    if (process.env.SYNC_LAST) {
+      const mode = process.env.SYNC_LAST;
+      const saved = await key();
+      const join = async s => {
+        await checkServer(s, origin, cli("device", "pair", vault).code);
+        await s.page.locator("#nsync-move-key").fill(saved);
+        await pairNow(s);
+        await syncNow(s);
+      };
+      if (mode === "peer") await join(b);
+      const note = await invoke(a.page, "create_object", { type: "note", title: "Final edit", content: doc("only here"), props: "{}", parentId: null });
+      if (mode === "offline") await stopServer();
+      await disconnect(a);
+      if (mode === "offline") {
+        const proceed = a.page.getByRole("button", { name: "Continue anyway" });
+        await proceed.waitFor({ timeout: 10000 });
+        await a.page.getByRole("button", { name: "Cancel", exact: true }).last().click();
+        check(await a.page.locator(".nsync-key code").last().textContent() === saved, "cancel after failed sync keeps the key");
+        await disconnect(a);
+        await proceed.click();
+      }
+      await a.page.locator(".nsync-server-rows").waitFor({ state: "detached", timeout: 10000 });
+      check(await title(a.page, note.id) === note.title, "Disconnect keeps the last edit here");
+      if (mode !== "offline") {
+        if (mode === "peer") await syncNow(b);
+        else await join(b);
+        check(await title(b.page, note.id) === note.title && await title(b.page, n1.id) === n1.title, "B recovers the complete final snapshot");
+        await invoke(a.page, "update_object", { id: note.id, content: doc("after leaving") });
+        await invoke(a.page, "delete_object", { id: n1.id });
+        await join(a);
+        const { objects } = await invoke(a.page, "sync_export");
+        check(objects.filter(o => o.title === note.title).length === 1 && /after leaving/.test(await content(a.page, note.id)), "rejoining keeps newer text exactly once");
+        check(!objects.some(o => o.id === n1.id && !o.trashed_at), "rejoining does not resurrect a deletion");
+      }
+      process.exitCode = failures.length ? 1 : 0;
+      return;
+    }
     if (process.env.SYNC_COPY === "server") return await checkCopy("server");
 
     if (restore) {
@@ -898,6 +937,9 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     await a.page.getByRole("button", { name: "Use Google Drive" }).waitFor();
     await a.page.locator("#nsync-pairing-key").fill(recovery);
     await a.page.getByRole("button", { name: "Use this key" }).click();
+    // Only A's own snapshot is in this folder, so NO-481's question comes up.
+    await a.page.getByText("Start here as the first device?").waitFor({ timeout: 10000 });
+    await a.page.getByRole("button", { name: "Confirm", exact: true }).click();
     await a.page.locator(".nsync-key code").last().waitFor({ state: "attached" });
     check((await syncNow(a)).state === "ok", "A synchronises through the folder again");
     check(statSync(path.join(exchange, folderSnapshot)).mtimeMs > folderTime, "the folder has A's current snapshot");

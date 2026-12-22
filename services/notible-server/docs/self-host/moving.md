@@ -47,6 +47,6 @@ For a public endpoint, test `curl -fsS https://notes.example.com/v1/info` and ch
 
 ## Rollback
 
-Finish a successful sync and back up each device first. Select **Disconnect** in **Own server**. The app keeps the local workspace and key, attempts to remove that device's server snapshot and pairing, and stops server sync. If the server was offline, revoke the device in the admin panel. Disconnecting the last device can remove the last current snapshot. Keep an independent backup.
+Finish a successful sync and back up each device first. Select **Disconnect** in **Own server**. The app keeps the local workspace and key, syncs once more, attempts to remove that device's pairing, and stops server sync. The encrypted snapshot stays on the server. Sync plugins up to 0.5.2 delete it, so with those, disconnecting the last device can remove the last current snapshot. If the server was offline, revoke the device in the admin panel. Keep an independent backup.
 
 To stay local, leave sync disconnected. To switch back, choose the previous folder or sign in to Drive explicitly. Start with the most complete device, verify the original key, synchronise and inspect changes before repeating on other devices. The old location may contain edits made since the switch.

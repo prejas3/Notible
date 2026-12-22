@@ -551,3 +551,6 @@ await checkPlaces(await import("./main.js"), false);
 
 import { checkUnread } from "../shared/sync-unread.check.mjs";
 await checkUnread(await import("./main.js"), false);
+
+import { checkLast } from "../shared/sync-last.check.mjs";
+await checkLast(await import("./main.js"), false);
