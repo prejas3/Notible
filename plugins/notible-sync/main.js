@@ -2677,9 +2677,9 @@ export function emptyPlace(files, id, role, location, installation) {
   return { code: "empty", ...location };
 }
 
-export async function publishMove(remote, key, device, place, time = Date.now()) {
+export async function publishMove(remote, key, device, place, time = Date.now(), installation) {
   const folder = await remote.mediaFolderId();
-  const bytes = await seal(key, { device, place, time });
+  const bytes = await seal(key, { device, place, time, installation });
   await remote.upload(crypto.randomUUID() + ".move.bin", bytes, undefined, folder);
 }
 
@@ -2706,7 +2706,7 @@ export async function readMoves(remote, key, files, cache = new Map()) {
   return latest;
 }
 
-async function checkMoves(sync, key, id) {
+async function checkMoves(sync, key, { deviceId, installation }) {
   const { remote, context: { storage } } = sync;
   if (!remote.mediaFolderId) return;
   if (sync.moveRemote !== remote || sync.moveKey !== storage.get("key")) {
@@ -2719,15 +2719,33 @@ async function checkMoves(sync, key, id) {
   const latest = await readMoves(remote, key, media, sync.moveCache);
   sync.moves = new Map();
   sync.placeProblem = null;
+  const own = [];
   for (const [device, move] of latest) {
-    if (!move.place || device === id) continue;
+    if (!move.place) continue;
+    // A restore changes the device ID, but keeps this profile's installation.
+    // Legacy notices have only the device ID.
+    if (move.installation ? move.installation === installation : device === deviceId) {
+      own.push(move);
+      continue;
+    }
     sync.moves.set(device, move);
     if (storage.get("keptMove:" + device) === move.time) continue;
     if (!sync.placeProblem || move.time > sync.placeProblem.time)
       sync.placeProblem = { code: "moved", ...move };
   }
-  sync.returnMove = latest.get(id)?.place ? latest.get(id) : null;
-  if (sync.placeProblem) throw new Error(t("Another device moved. Sync here is paused. Choose the new location or keep using this one."));
+  if (sync.placeProblem) {
+    // Otherwise two returning devices wait for each other forever. Only
+    // withdraw our own notices. A failed write is retried on the next run.
+    await withdrawMoves(remote, key, own);
+    throw new Error(t("Another device moved. Sync here is paused. Choose the new location or keep using this one."));
+  }
+  return own;
+}
+
+async function withdrawMoves(remote, key, moves) {
+  for (const move of moves ?? []) {
+    await publishMove(remote, key, move.device, null, Math.max(Date.now(), move.time + 1));
+  }
 }
 
 export function prepareNotice(sync, next, disconnect = false) {
@@ -2742,7 +2760,7 @@ export function prepareNotice(sync, next, disconnect = false) {
   return async () => {
     try {
       const local = await sync.context.data.sync.export();
-      await publishMove(old, decodeKey(key), local.deviceId, place);
+      await publishMove(old, decodeKey(key), local.deviceId, place, Date.now(), local.installation);
     } catch {
       sync.moveFailed = true;
       sync.context.ui.notice(t("Other devices could not be notified. Change the sync location on each device."), { timeoutMs: 15000 });
@@ -4227,7 +4245,7 @@ export class Sync {
       const names = ownNames(this.remote, local);
       const [mine] = names;
 
-      await checkMoves(this, key, local.deviceId);
+      const returns = await checkMoves(this, key, local);
       const ownFile = files.find((file) => file.name === mine);
       const unchanged = await isOurLast(this, key, ownFile, local.installation);
       let pulled = 0;
@@ -4419,7 +4437,7 @@ export class Sync {
         await savePairing(this.context.storage, { syncServer: { ...this.target, moving: false } });
         this.target.moving = false;
       }
-      if (this.returnMove) await publishMove(this.remote, key, local.deviceId, null, Math.max(Date.now(), this.returnMove.time + 1));
+      await withdrawMoves(this.remote, key, returns);
       this.context.storage.set("lastSync", Date.now());
       this.context.storage.set("sentAt", started);
       if ((this.context.storage.get("pendingSince") ?? Infinity) <= started) this.context.storage.delete("pendingSince");

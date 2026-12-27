@@ -890,8 +890,12 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       await shoot(b.page, "waiting");
       const start = Date.now();
       await disconnect(b);
+      const proceed = b.page.getByRole("button", { name: "Continue anyway" });
+      await proceed.waitFor({ timeout: 22000 });
+      check(Date.now() - start >= 14000, "Disconnect waits for the final sync before asking");
+      await proceed.click();
       await b.page.locator(".nsync-server-rows").waitFor({ state: "detached", timeout: 5000 });
-      check(Date.now() - start < 5000 && !!await title(b.page, n2.id), "disconnect during pacing keeps local notes and finishes promptly");
+      check(!!await title(b.page, n2.id), "disconnect during pacing keeps local notes after confirmation");
       if (cli("device", "list").some(d => d.name === "Laptop" && !d.revoked)) {
         check(await b.page.getByText(/server didn’t confirm removal/).first().isVisible(), "unconfirmed leave points to the admin panel");
       }

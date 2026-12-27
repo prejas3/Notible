@@ -19,6 +19,62 @@ export async function checkPlaces(plugin, simple) {
   };
   const sync = make();
   sync.remote = remote;
+  // Both devices left F. The first back must still respect the other's
+  // warning, but cannot leave its own warning blocking the second return.
+  const returning = (deviceId, installation) => {
+    const device = make();
+    device.context.data.sync.apply = async () => ({ appliedObjects: 0, skipped: [] });
+    device.context.data.sync.export = async () => ({ ...local, deviceId, installation });
+    device.remote = remote;
+    return device;
+  };
+  const leave = async (id, installation, place) => {
+    const device = returning(id, installation);
+    device.target = { id: "f", path: "F" };
+    device.context.data.sync.folder = {
+      write: async (_, name, data) => blobs.set(name.slice("media.".length), new Uint8Array(Buffer.from(data, "base64"))),
+    };
+    await plugin.prepareNotice(device, place === "server" ? { kind: "server" } : { path: "G" })();
+  };
+  for (const place of simple ? ["folder"] : ["folder", "server"]) {
+    for (const [first, second] of [["a", "b"], ["b", "a"]]) {
+      blobs.clear();
+      for (const id of [first, second]) await leave(id, id, place);
+      const a = returning(first, first);
+      const b = returning(second, second);
+      if (simple) await a.run();
+      else await assert.rejects(a.run(), /Another device moved/);
+      assert.equal(a.placeProblem.device, second);
+      assert.equal(blobs.has(`device-${first}-${first}.json`), simple);
+      const moves = await readMoves(remote, key);
+      assert.equal(moves.get(first).place, null, `${place}: ${first} returned`);
+      assert.equal(moves.get(second).place, place);
+      await b.run();
+      await a.run();
+      assert(!a.placeProblem && !b.placeProblem);
+    }
+  }
+  if (!simple) {
+    blobs.clear();
+    await leave("before", "same-profile", "server");
+    const restored = returning("after", "same-profile");
+    const peer = returning("peer", "other-profile");
+    await assert.rejects(peer.run(), /Another device moved/);
+    await restored.run();
+    await peer.run();
+    assert.equal((await readMoves(remote, key)).get("before").place, null);
+    blobs.clear();
+    await publishMove(remote, key, "after", "folder");
+    await publishMove(remote, key, "peer", "server");
+    restored.remote = { ...remote, upload: async () => { throw new Error("offline"); } };
+    await assert.rejects(restored.run(), /offline/);
+    assert.equal((await readMoves(remote, key)).get("after").place, "folder");
+    assert.equal(restored.placeProblem.device, "peer");
+    await assert.rejects(peer.run(), /Another device moved/);
+    restored.remote = remote;
+    await restored.run();
+  }
+  blobs.clear();
   const put = async (device, place, time) => blobs.set(crypto.randomUUID() + ".move.bin", await seal(key, { device, place, time }));
   await put("desk", "server", 10);
   await sync.run().catch(() => {});
