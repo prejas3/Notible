@@ -4522,7 +4522,7 @@ button.spage-row:hover { background: var(--notible-hover); }
         view.text ? h("p", null, view.text) : null,
         view.list ? list(...view.list) : null,
         p.retryAt && until(p.retryAt) > 0 && p.code !== "too-many" ? h("p", null, t("Next try in {seconds} s.", { seconds: until(p.retryAt) })) : null,
-        state.pending ? h("p", null, pendingText()) : null,
+        state.pending && state.connection ? h("p", null, pendingText()) : null,
         view.extra ? h("p", null, view.extra) : null,
         busy.has("signIn") && buttons.some(([, act]) => act === "signIn") ? h("p", { role: "status" }, t("Finish signing in in your browser, then come back here.")) : null,
         p.detail ? h("small", null, p.detail) : null,
@@ -4747,7 +4747,7 @@ button.spage-row:hover { background: var(--notible-hover); }
           h("h3", { tabindex: "-1" }, asked.movingFrom ? t("Do your other devices already use the new place?") : t("Do you already sync Notible on another device?")),
           h("div", { class: "spage-two" },
             h("button", { type: "button", class: "spage-tile", "data-act": "pickRole", "data-arg": "other" }, icon("link"), h("b", null, t("Yes, connect this device")), h("small", null, places().includes("server") ? t("With a link, a code, Google Drive or a shared folder") : t("Through Google Drive or a shared folder"))),
-            h("button", { type: "button", class: "spage-tile", "data-act": "pickRole", "data-arg": "first" }, icon(deviceIcon(state.device?.kind)), h("b", null, t("No, this is the first")), h("small", null, t("You choose a place and create an encryption key")))),
+            h("button", { type: "button", class: "spage-tile", "data-act": "pickRole", "data-arg": "first" }, icon(deviceIcon(state.device?.kind)), h("b", null, t("No, this is the first")), h("small", null, asked.movingFrom && keyValue() ? t("You choose a place, and your encryption key stays the same") : t("You choose a place and create an encryption key")))),
           h("p", null, asked.movingFrom === "server" ? t("Same server, new address? Choose Yes. Your encryption key stays the same.") : t("The same notes on all your devices, encrypted before they leave this one.")),
           asked.canCancel ? h("div", { class: "spage-acts" }, button(t("Cancel"), "cancelSetup")) : null));
         return parts;

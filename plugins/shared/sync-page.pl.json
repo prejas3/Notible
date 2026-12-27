@@ -61,7 +61,7 @@
     "Something else answered instead of your server": "Zamiast Twojego serwera odpowiedziało coś innego",
     "On a hotel, café or office network, open the network's login page in a browser first. Sync then continues by itself.": "W sieci hotelu, kawiarni lub biura otwórz najpierw w przeglądarce stronę logowania do tej sieci. Potem synchronizacja ruszy sama.",
     "Nothing was sent. Your notes and encryption key are on this device.": "Nic nie wysłaliśmy. Notatki i klucz szyfrowania są na tym urządzeniu.",
-    "I renewed the certificate": "Certyfikat był wymieniony",
+    "I renewed the certificate": "Certyfikat został odnowiony",
     "This device was removed from the server": "To urządzenie usunięto z serwera",
     "Someone removed it in the server panel, so nothing is sent or downloaded. To go on, connect it again with a new link or code.": "Ktoś usunął je w panelu serwera, więc nic nie wysyłamy ani nie pobieramy. Żeby synchronizować dalej, połącz je ponownie nowym linkiem lub kodem.",
     "Your notes and encryption key are on this device.": "Notatki i klucz szyfrowania są na tym urządzeniu.",
@@ -284,7 +284,7 @@
     "Keep Notible open. If you close it, this continues when you open it again.": "Nie zamykaj Notible. Jeśli je zamkniesz, dokończymy po ponownym otwarciu.",
     "Waiting for the connection": "Czekamy na połączenie",
     "Not everything is synced": "Nie wszystko jest zsynchronizowane",
-    "Sync has stopped": "Synchronizacja stoi",
+    "Sync has stopped": "Synchronizacja zatrzymana",
     "Syncing…": "Synchronizujemy…",
     "Ready to sync": "Gotowe do synchronizacji",
     "Sync works": "Synchronizacja działa",
@@ -473,6 +473,7 @@
     "It also ends Notible's access at Google, so your other devices may have to sign in again.": "Kończy też dostęp Notible do konta Google, więc inne urządzenia mogą wymagać ponownego zalogowania.",
     "Syncing this device once more…": "Jeszcze jedna synchronizacja tego urządzenia…",
     "Do your other devices already use the new place?": "Czy Twoje inne urządzenia korzystają już z nowego miejsca?",
-    "Same server, new address? Choose Yes. Your encryption key stays the same.": "Ten sam serwer, nowy adres? Wybierz Tak. Klucz szyfrowania zostaje ten sam."
+    "Same server, new address? Choose Yes. Your encryption key stays the same.": "Ten sam serwer, nowy adres? Wybierz Tak. Klucz szyfrowania zostaje ten sam.",
+    "You choose a place, and your encryption key stays the same": "Wybierzesz miejsce, a klucz szyfrowania zostaje ten sam"
   }
 }

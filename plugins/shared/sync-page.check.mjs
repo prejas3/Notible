@@ -339,6 +339,12 @@ for (const [id, name] of [["last-sync-disconnect", "disconnect"], ["last-sync-mo
   assert.equal(again.find("#spage-same").checked, false, "Back asks for the comparison again");
   again.page.dispose();
 }
+// Nothing is "waiting to be sent" before the first connection: everything is.
+{
+  const { state, memory } = STATES.find((x) => x.id === "simple-empty-folder");
+  assert.doesNotMatch(open({ ...state, pending: true }, { memory: structuredClone(memory) }).text(), /waiting to be sent/);
+}
+
 // ------------------------------------------------------------------- connected
 {
   const synced = STATES.find((s) => s.id === "synced").state;
@@ -400,6 +406,11 @@ for (const [id, name] of [["last-sync-disconnect", "disconnect"], ["last-sync-mo
   assert.equal(it.calls.at(-1)[0], "stopSignIn");
   it.page.dispose();
 }
+// A text that says which button to press uses the button's own name, in Polish too.
+const buttonNames = [...source.matchAll(/\[t\("([^"]+)"\), (?:"|act|during)/g)].map((m) => m[1]);
+for (const [en, text] of Object.entries(pl)) for (const [, name] of en.matchAll(/“([^”{]+)”/g))
+  if (buttonNames.includes(name)) assert.ok(text.includes(`„${pl[name]}”`), `“${pl[name]}” is called something else in: ${text}`);
+assert.ok(buttonNames.includes("I renewed the certificate"));
 // Every button is a page command or an action the caller has to supply.
 const commands = source.slice(source.indexOf("const commands = {"), source.indexOf("/** A new setup starts"));
 for (const act of pluginActs) assert.ok(ACTIONS.includes(act) || new RegExp(`^ {6}${act}\\b`, "m").test(commands), `nobody handles ${act}`);
