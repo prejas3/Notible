@@ -90,6 +90,32 @@ Each device writes **one file**, `device-<id>.json`, in a visible
 writes to someone else's file, so there are no write conflicts, locks or
 CRDTs.
 
+In a folder or on Drive the name also carries a mark of the installation,
+`device-<id>-<mark>.json`, so two copies of one Notible folder never write the
+same file. After an update the plugin removes the old `device-<id>.json`, but
+only when everything in it is on this device too, or when this device's key
+can't open it.
+A server names each device's file itself and refuses a write over a version
+the device hasn't seen.
+
+### Copied Notible folders
+
+If you copied the Notible data folder to another computer and use both:
+
+- Update **Notible and this plugin on both computers**. A copy that still runs
+  an older version is not recognised, and its changes may not reach the other
+  copy.
+- Once both are updated, one of them pauses at its next sync and offers
+  **Connect as a new device**. Nothing is overwritten. Until you connect it, the
+  newest changes made there may stay only on that computer.
+- A **full clone** of a computer (the whole disk, or Notible's data together
+  with its local app data at the same path) can't be told apart. Connect the
+  clone as a new device **before it syncs**: with Sync's automatic runs off or
+  the computer offline, create a backup on the clone in **Settings → Backups
+  and recovery** and restore that backup there. Sync then pauses and offers **Connect as a new device**.
+
+### Changes
+
 The plugin reads and writes through `context.data.sync`, the change log
 Notible keeps for every save. Deletions therefore travel as real tombstones,
 not as a guess that "the object is missing, so it was deleted".

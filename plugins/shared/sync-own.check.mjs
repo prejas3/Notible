@@ -9,8 +9,9 @@ const json = (value) => btoa(JSON.stringify(value));
 function place(kind, plugin) {
   const files = new Map();
   let clock = 0;
+  const get = (name, gone) => { if (!files.has(name)) throw new Error(gone); return files.get(name).bytes; };
   const where = {
-    files, uploads: 0, before: null,
+    kind, files, uploads: 0, before: null,
     put(name, bytes) { files.set(name, { bytes, at: `v${++clock}` }); },
     // What a restored disk or server gives back: old content with its old version.
     backup: () => new Map([...files].map(([name, file]) => [name, { ...file }])),
@@ -25,7 +26,7 @@ function place(kind, plugin) {
     remote(server) {
       if (kind === "folder") return new plugin.SharedFolder({
         list: async () => [...files].map(([name, file]) => ({ name, modified: file.at })),
-        read: async (name) => Buffer.from(files.get(name).bytes).toString("base64"),
+        read: async (name) => Buffer.from(get(name, "The system cannot find the file specified. (os error 2)")).toString("base64"),
         write: async (name, data) => { await where.write(name, new Uint8Array(Buffer.from(data, "base64"))); return true; },
         remove: async (name) => { files.delete(name); },
       });
@@ -52,7 +53,8 @@ function place(kind, plugin) {
       const remote = {
         kind: "google-drive", signedIn: () => true, folderId: async () => "", mediaFolderId: async () => "media.",
         list: async (prefix = "") => [...files].filter(([name]) => prefix ? name.startsWith(prefix) : !name.startsWith("media.")).map(([name, file]) => ({ id: name, name: name.slice(prefix.length), modifiedTime: file.at })),
-        download: async (id) => files.get(id).bytes,
+        download: async (id) => get(id, "Drive returned 404: not found"),
+        delete: async (id) => { files.delete(id); },
         upload: async (name, bytes, id, prefix = "") => {
           const target = id ?? prefix + name;
           await where.write(target, bytes);
@@ -66,18 +68,18 @@ function place(kind, plugin) {
   return where;
 }
 
-export async function checkOwn(plugin, simple) {
-  const { Sync, encodeKey, seal, unseal, readPauses } = plugin;
+/** `released` can be the real code of an older version; by default a device without a mark stands in for it. */
+export async function checkOwn(plugin, simple, released = plugin) {
+  const { encodeKey, seal, unseal, readPauses } = plugin;
   readPauses.splice(0, readPauses.length, 1, 1);
   const key = crypto.getRandomValues(new Uint8Array(32));
   let time = Date.now() - 1_000_000;
 
-  const device = (id, where, { mark, server = id, rows = new Map() } = {}) => {
-    const kept = new Map([["key", encodeKey(key)]]);
+  const device = (id, where, { mark, server = id, rows = new Map(), gone = new Map(), code = plugin, splitFrom } = {}) => {
+    const kept = new Map([["key", encodeKey(key)], ...(splitFrom ? [["splitFrom", splitFrom]] : [])]);
     const store = new Map();
-    const gone = new Map();
-    const d = { rows, gone, kept, split: 0, file: `device-${server}.json` };
-    d.sync = new Sync({
+    const d = { rows, gone, kept, split: 0, file: mark && where.kind !== "server" ? `device-${id}-${mark}.json` : `device-${server}.json` };
+    d.sync = new code.Sync({
       storage: { get: (k) => kept.get(k), set: (k, v) => { kept.set(k, structuredClone(v)); }, delete: (k) => { kept.delete(k); } },
       store: {
         get: async (k) => store.get(k), set: async (k, v) => { store.set(k, v); }, delete: async (k) => { store.delete(k); },
@@ -164,52 +166,146 @@ export async function checkOwn(plugin, simple) {
       assert.equal((await a.sent()).objects.length, 2);
     }
 
+    const devices = (where) => [...where.files.keys()].filter((name) => name.startsWith("device-"));
+    const inPlace = async (where) => (await Promise.all(devices(where).map(async (name) => (await unseal(key, where.files.get(name).bytes)).objects.map((row) => row.title)))).flat();
+    const titles = (d) => [...d.rows.values()].map((row) => row.title).sort();
+    const copy = (d) => ({ rows: new Map(d.rows), gone: new Map(d.gone), splitFrom: d.kept.get("splitFrom") });
+
     // A folder copied under 1.3.0, then both computers updated.
-    for (const first of [0, 1]) {
+    for (const marks of [["m-1", "m-2"], ["m-2", "m-1"]]) {
       const where = setup(kind);
-      const marks = first ? ["m-1", "m-2"] : ["m-2", "m-1"];
       const old = device("desk", where);
       old.edit("n1", "shared");
       await old.run();
-      const one = device("desk", where, { mark: marks[0], rows: new Map(old.rows) });
-      const two = device("desk", where, { mark: marks[1], rows: new Map(old.rows) });
+      const one = device("desk", where, { mark: marks[0], ...copy(old) });
+      const two = device("desk", where, { mark: marks[1], ...copy(old) });
       one.edit("mine", "from one"); two.edit("yours", "from two");
       await one.run();
       assert.equal(one.split, 0, "a file without a mark is not a copy");
       const held = where.files.get(one.file);
-      await assert.rejects(two.run(), (error) => error.copied === true);
-      assert.equal(two.split, 1);
-      assert.equal(two.sync.status.state, "error");
+      // One server file: whoever finds the other's pauses. Two files: the marks decide.
+      const [loser, winner] = kind === "server" || marks[1] === "m-2" ? [two, one] : [one, two];
+      if (loser === one) await two.run();
+      await assert.rejects(loser.run(), (error) => error.copied === true);
+      assert.equal(loser.split, 1);
+      assert.equal(loser.sync.status.state, "error");
       assert.equal(where.files.get(one.file), held, `${kind}: nothing overwritten`);
-      assert.equal(await two.run(), null, "stays paused");
-      one.edit("mine", "again");
-      await one.run(); await one.run();
-      assert.equal(one.split, 0, "the other one goes on");
-      assert.equal(one.sync.status.state, "ok");
+      assert.equal(await loser.run(), null, "stays paused");
+      winner.edit("more", "again");
+      await winner.run(); await winner.run();
+      assert.equal(winner.split, 0, "the other one goes on");
+      assert.equal(winner.sync.status.state, "ok");
 
       // The copy connects as a new device: both get everything.
-      const fresh = device("desk-2", where, { mark: marks[1], rows: two.rows });
-      for (const d of [fresh, one, fresh]) await d.run();
-      for (const d of [fresh, one]) assert.deepEqual([...d.rows.keys()].sort(), ["mine", "n1", "yours"]);
+      const fresh = device("desk-2", where, { mark: loser === one ? marks[0] : marks[1], ...copy(loser) });
+      for (const d of [fresh, winner, fresh]) await d.run();
+      for (const d of [fresh, winner]) assert.deepEqual([...d.rows.keys()].sort(), ["mine", "more", "n1", "yours"]);
+      assert.deepEqual(devices(where).sort(), [fresh.file, winner.file].sort(), "what it wrote under the old id is gone");
+      const before = where.uploads;
+      for (const d of [fresh, winner]) await d.run();
+      assert.equal(where.uploads, before);
     }
 
-    // Both write at the same moment.
-    {
+    // NO-499: both write at the same moment, after both have looked.
+    for (const marks of [["m-1", "m-2"], ["m-2", "m-1"]]) {
       const where = setup(kind);
-      const one = device("desk", where, { mark: "m-1" });
-      const two = device("desk", where, { mark: "m-2" });
-      one.edit("a", "a"); two.edit("b", "b");
-      await one.run(); await unmark(where, one.file);
-      where.before = async () => { one.edit("a", "a2"); await one.run(); };
+      const old = device("desk", where);
+      old.edit("n1", "shared");
+      await old.run();
+      const one = device("desk", where, { mark: marks[0], ...copy(old) });
+      const two = device("desk", where, { mark: marks[1], ...copy(old) });
+      one.edit("a", "from one"); two.edit("b", "from two");
+      where.before = async () => { await one.run(); };
       if (kind === "server") {
         await assert.rejects(two.run(), (error) => error.copied === true);
-        assert.equal((await one.sent()).installation, "m-1", "the server refuses the blind write");
-      } else {
-        await two.run(); // the folder can't refuse: the one that finds the other's file pauses
-        await assert.rejects(one.run(), (error) => error.copied === true);
-        assert.equal((await two.sent()).installation, "m-2");
-        await two.run();
-        assert.equal(two.split, 0);
+        assert.equal((await one.sent()).installation, marks[0], "the server refuses the blind write");
+        continue;
+      }
+      await two.run();
+      const both = await inPlace(where);
+      assert(both.includes("from one") && both.includes("from two"), `${kind}: both edits are in the place`);
+
+      // Others get both, once, before anybody does anything. The released version too, in either order.
+      const c = device("other", where, { mark: "m-c" });
+      const o = device("older", where, { code: released });
+      for (const d of [c, o, c, o]) await d.run();
+      assert.deepEqual(titles(c), ["from one", "from two", "shared"]);
+      assert.deepEqual([c.sync.status.state, o.sync.status.state], ["ok", "ok"]);
+      assert.deepEqual(titles(o), ["from one", "from two", "shared"], "through the third device at the latest");
+
+      const [loser, winner] = marks[0] === "m-2" ? [one, two] : [two, one];
+      await winner.run();
+      await assert.rejects(loser.run(), (error) => error.copied === true);
+      assert.deepEqual([winner.split, loser.split], [0, 1], "exactly one pauses");
+      const fresh = device("desk-2", where, { mark: "m-2", ...copy(loser) });
+      for (let i = 0; i < 2; i++) for (const d of [fresh, winner, c, o]) await d.run();
+      for (const d of [fresh, winner, c, o]) assert.deepEqual(titles(d), ["from one", "from two", "shared"]);
+      const before = where.uploads;
+      for (const d of [fresh, winner, c, o]) await d.run();
+      assert.equal(where.uploads, before, `${kind}: and it settles`);
+    }
+
+    if (kind !== "server") {
+      // The unmarked file goes once ours is there, so nobody joins on old notes.
+      {
+        const where = setup(kind);
+        const old = device("desk", where, { code: released });
+        old.edit("n1", "old text"); old.edit("n2", "to delete");
+        await old.run();
+        const a = device("desk", where, { mark: "m-a", ...copy(old) });
+        a.edit("n1", "new text"); a.remove("n2");
+        // A device on the released version reads the change of name without a copy or an error.
+        const o = device("older", where, { code: released });
+        await o.run();
+        await a.run();
+        assert.deepEqual(devices(where).sort(), [a.file, o.file].sort());
+        for (const d of [o, a, o]) await d.run();
+        const late = device("late", where, { mark: "m-l" });
+        const lateOld = device("late-old", where, { code: released });
+        for (const d of [late, lateOld, a, o]) { await d.run(); assert.equal(d.sync.status.state, "ok"); }
+        for (const d of [a, o, late, lateOld]) assert.deepEqual(titles(d), ["new text"]);
+      }
+      // A full clone has the same mark. Restored, it is another device, and neither removes the other's file.
+      {
+        const where = setup(kind);
+        const a = device("desk", where, { mark: "m-a" });
+        a.edit("n1", "shared");
+        await a.run();
+        const clone = device("desk-2", where, { mark: "m-a", ...copy(a) });
+        for (const d of [clone, a, clone, a]) await d.run();
+        assert.deepEqual(devices(where).sort(), [a.file, clone.file].sort(), `${kind}: a clone's file is not ours`);
+        const before = where.uploads;
+        for (const d of [clone, a]) await d.run();
+        assert.equal(where.uploads, before);
+      }
+      // It stays while it holds a note we lack, and while a copy on the released version still writes it.
+      {
+        const where = setup(kind);
+        const twin = device("desk", where, { code: released });
+        twin.edit("n1", "shared");
+        await twin.run();
+        const a = device("desk", where, { mark: "m-a", ...copy(twin) });
+        twin.edit("t", "only on the twin");
+        await twin.run();
+        const theirs = where.files.get(twin.file);
+        a.edit("a", "only on a");
+        await a.run(); await a.run();
+        assert.equal(where.files.get(twin.file), theirs);
+        assert.equal(a.split, 0);
+        const c = device("other", where, { mark: "m-c" });
+        await c.run();
+        assert.deepEqual(titles(c), ["only on a", "only on the twin", "shared"]);
+      }
+      {
+        const where = setup(kind);
+        const twin = device("desk", where, { code: released });
+        twin.edit("n1", "shared");
+        await twin.run();
+        const a = device("desk", where, { mark: "m-a", ...copy(twin) });
+        for (let i = 0; i < 3; i++) { await a.run(); await new Promise((done) => setTimeout(done, 2)); await twin.run(); }
+        const before = where.uploads;
+        for (let i = 0; i < 3; i++) { await a.run(); await twin.run(); }
+        assert.equal(where.uploads, before, `${kind}: the two versions don't push each other round`);
       }
     }
 

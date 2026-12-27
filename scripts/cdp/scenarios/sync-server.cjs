@@ -185,6 +185,15 @@ async function syncNow(s) {
   return { state: await state(page), text: await page.locator(".nsync-status .status").innerText() };
 }
 
+// In one step: the panel can repaint in between, and that empties the field.
+async function useKey({ page }, key) {
+  await page.locator("#nsync-pairing-key").waitFor();
+  await page.evaluate((key) => {
+    document.querySelector("#nsync-pairing-key").value = key;
+    [...document.querySelectorAll(".nsync button")].find((button) => button.textContent === "Use this key").click();
+  }, key);
+}
+
 const serverRow = (page, label) => page.evaluate((label) => {
   for (const row of document.querySelectorAll(".nsync-server-row")) {
     if (row.querySelector(".nsync-server-row__label")?.textContent === label) return row.querySelector(".nsync-server-row__value")?.textContent ?? "";
@@ -402,6 +411,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       const pid = owned.get(b.name);
       if (!pid) throw new Error("Missing sandbox owner");
       sandboxCli("stop", b.name, "--keep", "--pid", String(pid));
+      await sleep(4000);
       for (const file of ["notible.db", "sync-pairing.db"]) {
         const source = new DatabaseSync(path.join(ROOT, a.name, "data", file), { readOnly: true });
         try { await backup(source, path.join(ROOT, b.name, "data", file)); }
@@ -426,8 +436,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
         await b.page.getByRole("button", { name: "Choose sync folder" }).click();
         // A copy found while running keeps its key; one found at the start has none.
         if (!hasKey) {
-          await b.page.locator("#nsync-pairing-key").fill(sharedKey);
-          await b.page.getByRole("button", { name: "Use this key" }).click();
+          await useKey(b, sharedKey);
         }
       } else {
         await checkServer(b, origin, cli("device", "pair", vault).code);
@@ -447,6 +456,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       const { DatabaseSync, backup } = require("node:sqlite");
       const settings = await a.page.evaluate(() => ({ ...localStorage }));
       for (const s of [a, b]) sandboxCli("stop", s.name, "--keep", "--pid", String(owned.get(s.name)));
+      await sleep(4000); // WebView2 helpers outlive a forced stop, and a restart that meets them hangs
       const dir = (s, file) => path.join(ROOT, s.name, "data", file);
       const source = new DatabaseSync(dir(a, "notible.db"));
       source.exec("DELETE FROM sync_state WHERE key IN ('profile_binding','copied_device')");
@@ -466,13 +476,27 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       await install(b);
       const ran = await syncNow(a);
       check(ran.state === "ok", "A syncs after the update, no false pause", ran.text);
-      const own = () => kind === "folder" && readFileSync(path.join(exchange, folderSnapshot)).toString("base64");
-      const before = own();
+      const shared = () => readdirSync(exchange).filter((f) => /^device-/.test(f));
+      const [ownFile] = kind === "folder" ? shared() : [];
+      if (kind === "folder") check(shared().length === 1 && ownFile !== folderSnapshot, "A's marked file replaces the one 0.5.2 wrote", shared().join(", "));
+      const own = () => kind === "folder" && readFileSync(path.join(exchange, ownFile)).toString("base64");
+      let before = own();
       await invoke(b.page, "create_object", { type: "note", title: "Only on the copy", content: doc("x"), props: "{}", parentId: null });
       await panel(b);
       const now = b.page.getByRole("button", { name: "Synchronise now" });
       if (!await now.isVisible()) await b.page.getByText("Synchronise", { exact: true }).click({ timeout: 5000 });
       await now.click();
+      if (kind === "folder") {
+        // Each copy has its own file; the marks decide which one pauses, and a run of the other changes nothing.
+        const paused = await b.page.locator(".nsync-restore").waitFor({ timeout: 8000 }).then(() => true, () => false);
+        if (!paused) {
+          check(shared().length === 2 && own() === before, "both copies' files are in the place");
+          await a.page.getByRole("button", { name: "Synchronise now" }).click();
+          await a.page.locator(".nsync-restore").waitFor({ timeout: 20000 });
+          [a, b] = [b, a]; // from here on, "b" is the copy that paused
+          before = own();
+        }
+      }
       await b.page.locator(".nsync-restore").waitFor({ timeout: 20000 });
       check(own() === before, "the copy pauses and overwrites nothing");
       await shoot(b.page, "copied-" + kind);
@@ -487,6 +511,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       await connectCopy(kind, true);
       const { objects } = await invoke(a.page, "sync_export");
       check(objects.some((o) => o.title === "Only on the copy"), "the copy's own note reaches A");
+      if (kind === "folder") check(shared().length === 2, "one file for each device is left", shared().join(", "));
       const last = await syncNow(a);
       check(last.state === "ok", "A never paused", last.text);
       process.exitCode = failures.length ? 1 : 0;
@@ -496,8 +521,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       if (kind === "folder") {
         sandboxCli("pick", b.name, folderPath);
         await b.page.getByRole("button", { name: "Choose sync folder" }).click();
-        await b.page.locator("#nsync-pairing-key").fill(sharedKey);
-        await b.page.getByRole("button", { name: "Use this key" }).click();
+        await useKey(b, sharedKey);
       } else {
         await checkServer(b, origin, cli("device", "pair", vault).code);
         await b.page.locator("#nsync-move-key").fill(sharedKey);

@@ -2408,8 +2408,9 @@ export function folderProblem(error, path, readable = false) {
   return null;
 }
 
-export function emptyPlace(files, id, role, location) {
-  if (role !== "other" || files.some(f => /^device-.+\.json$/.test(f.name) && f.name !== "device-" + id + ".json")) return null;
+export function emptyPlace(files, id, role, location, installation) {
+  const own = ownNames({}, { deviceId: id, installation });
+  if (role !== "other" || files.some(f => /^device-.+\.json$/.test(f.name) && !own.includes(f.name))) return null;
   return { code: "empty", ...location };
 }
 
@@ -2533,7 +2534,7 @@ export async function openSnapshot(remote, key, file, patient = true) {
   }
 }
 
-const peerOfFile = (peers, file) => Object.entries(peers).find(([id, peer]) => peer.file === file.id || file.name === `device-${id}.json`)?.[1];
+const peerOfFile = (peers, file) => Object.entries(peers).find(([id, peer]) => peer.file === file.id || file.name === `device-${id}.json` || file.name.startsWith(`device-${id}-`))?.[1];
 
 /** Collects what one run couldn't read. `peers` is what earlier runs read. */
 function unreadFiles(sync, peers) {
@@ -2594,9 +2595,9 @@ function keyProblem(code) {
 }
 
 /** Before a key is saved for a place: never a second key where notes are already kept. */
-export async function checkPlaceKey(remote, key, ownName) {
+export async function checkPlaceKey(remote, key, own) {
   const files = (await remote.list()).filter((file) => SNAPSHOT_FILE.test(file.name));
-  if (!files.some((file) => file.name !== ownName)) return;
+  if (!files.some((file) => !own.includes(file.name))) return;
   if (!key) throw keyProblem("not-empty");
   for (const file of files) {
     try { await openSnapshot(remote, key, file); return; }
@@ -2631,7 +2632,10 @@ async function resendImages(sync, key, names, remote, folder) {
  * the usual "Connect as a new device" pause takes over. Nothing is sent.
  */
 async function pauseCopied(sync) {
+  // The file sent under the shared id, for retireOld once this copy is connected.
+  const [mine] = ownNames({}, await sync.context.data.sync.export());
   await sync.context.data.sync.pairing?.copied?.();
+  sync.context.storage.set("splitFrom", mine);
   sync.copied = true;
   throw Object.assign(new Error(t("Sync pauses when you copy a profile, change workspaces or restore a backup, even the latest one. Your notes are safe here. Connect as a new device to avoid overwriting newer edits.")), { copied: true });
 }
@@ -2667,6 +2671,73 @@ async function sendOwn(sync, key, name, snapshot, checked) {
   // A folder doesn't tell the version of what we wrote: the next run reads it once.
   const written = remote.uploaded;
   sync.sent = { id, version: written && written.id === id ? written.version : undefined, writtenAt: snapshot.writtenAt, deviceId: snapshot.deviceId };
+}
+// NO-499: a folder and Drive can't refuse a write, so two copies of one Notible
+// folder must never write the same file: the name carries the installation's
+// mark. The server names files itself and refuses a write over an unseen one.
+const shortMark = (mark) => (isString(mark) ? mark.slice(0, 16) : "");
+
+/** Our file in this place, then the one that versions without marks wrote. */
+function ownNames(remote, { deviceId, installation }) {
+  if (remote.ownName) return [remote.ownName()];
+  const plain = `device-${deviceId}.json`;
+  return installation ? [`device-${deviceId}-${shortMark(installation)}.json`, plain] : [plain];
+}
+
+/**
+ * Who a snapshot counts as here. Two copies with one device id are two
+ * devices to everybody else, or one's edits would hide the other's.
+ */
+function peerIdOf(peers, { deviceId, installation, writtenAt }, file) {
+  const known = peers[deviceId];
+  if (!known?.mark || known.file === file.id || known.mark === installation) return deviceId;
+  const other = `${deviceId}.${shortMark(installation) || "old"}`;
+  // Without a mark and older: what that device left behind when it was updated.
+  return installation || peers[other] || writtenAt > (known.writtenAt ?? 0) ? other : deviceId;
+}
+
+/** Whether everything in `old` is here already, or was deleted here since. */
+function covers(local, old) {
+  const list = (value) => (Array.isArray(value) ? value : []);
+  const objects = new Map(local.objects.map((row) => [row.id, row.updated_at]));
+  const gone = new Map(list(local.tombstones).map((row) => [row.object_id, row.deleted_at]));
+  const link = (row) => JSON.stringify([row.from_id, row.to_id, row.kind]);
+  const links = new Set([...list(local.relations), ...list(local.relationTombstones)].map(link));
+  const cell = (row) => JSON.stringify([row.plugin_id, row.key]);
+  const data = new Map(list(local.pluginData).map((row) => [cell(row), row.updated_at]));
+  return list(old.objects).every((row) => objects.get(row.id) >= row.updated_at || gone.get(row.id) >= row.updated_at)
+    && list(old.tombstones).every((row) => gone.has(row.object_id) || objects.get(row.object_id) > row.deleted_at)
+    && list(old.relations).every((row) => links.has(link(row)) || gone.has(row.from_id) || gone.has(row.to_id))
+    && list(old.pluginData).every((row) => data.get(cell(row)) >= row.updated_at);
+}
+
+/**
+ * After our own file is in place: remove the file we wrote before it had a
+ * mark, and the one this copy wrote under the shared id before it paused, so a
+ * joining device reads no old notes from them. The mark alone doesn't make a
+ * file ours: a full clone has the same one. Kept when they hold anything we lack.
+ * An unmarked one that our key can't open goes too, as it was overwritten before.
+ */
+async function retireOld(sync, key, files, local, [mine, plain]) {
+  if (!plain) return; // a server, or a Core without marks
+  const { remote, context: { storage } } = sync;
+  const split = storage.get("splitFrom");
+  const kept = (sync.keptOld ??= new Map());
+  for (const file of files) {
+    const unmarked = file.name === plain;
+    if (file.name === mine || !(unmarked || file.name === split)) continue;
+    if (file.modifiedTime && kept.get(file.id) === file.modifiedTime) continue;
+    let found = null;
+    try { found = await openSnapshot(remote, key, file); }
+    catch (error) { if (error.unread !== "closed") continue; } // gone, or can't be read now
+    const retired = storage.get("retiredAt") ?? 0;
+    // Written again after we removed it: a copy that still runs an old version.
+    const alive = unmarked && retired && !(found?.writtenAt <= retired);
+    if (alive || (found ? !covers(local, found) : !unmarked)) { kept.set(file.id, file.modifiedTime); continue; }
+    if (unmarked && found) storage.set("retiredAt", Math.max(retired, found.writtenAt ?? 0));
+    // Everything is sent by now, so a failure here waits for the next run.
+    await remote.delete(file.id).catch(() => {});
+  }
 }
 // </sync-own>
 
@@ -2795,7 +2866,7 @@ function targetControls(sync, container, render) {
         storage.delete("bases:" + id);
         storage.delete("tableBases:" + id);
       }
-      for (const key of ["peers", "lastSync", "lastPush", "sentAt"]) storage.delete(key);
+      for (const key of ["peers", "lastSync", "lastPush", "sentAt", "retiredAt"]) storage.delete(key);
       sync.pendingNotices?.clear();
       sync.seenTypes = sync.pushedDigest = sync.sent = undefined;
 
@@ -3140,8 +3211,8 @@ export class Sync {
       // NO-487: Syncthing may bring the notes before the key. A second key
       // here would split the devices. One that has the key puts it back.
       if (!cached && files.some((file) => SNAPSHOT_FILE.test(file.name))) {
-        const { deviceId } = await this.context.data.sync.export();
-        if (files.some((file) => SNAPSHOT_FILE.test(file.name) && file.name !== `device-${deviceId}.json`)) throw keyProblem("key-missing");
+        const own = ownNames(remote, await this.context.data.sync.export());
+        if (files.some((file) => SNAPSHOT_FILE.test(file.name) && !own.includes(file.name))) throw keyProblem("key-missing");
       }
       const mine = cached ?? encodeKey(crypto.getRandomValues(new Uint8Array(32)));
       // ifAbsent: on the sandbox shared folder, where a second create would
@@ -3173,8 +3244,8 @@ export class Sync {
       // key every device sees, so move to it, but only when it opens the
       // others' notes: a foreign key file must not lock this device out.
       const others = files.filter((file) => SNAPSHOT_FILE.test(file.name));
-      const { deviceId } = await this.context.data.sync.export();
-      let opens = !others.some((file) => file.name !== `device-${deviceId}.json`);
+      const own = ownNames(remote, await this.context.data.sync.export());
+      let opens = !others.some((file) => !own.includes(file.name));
       for (const file of others) if (!opens) opens = await openSnapshot(remote, bytes, file).then(() => true, (error) => { if (error.unread) return false; throw error; });
       if (!opens) { this.strangeKey = true; return decodeKey(cached); }
       this.context.storage.set("checkMedia", true);
@@ -3265,8 +3336,8 @@ export class Sync {
 
   async checkEmpty(remote, role, location) {
     if (role !== "other" || !remote.signedIn()) return null;
-    const { deviceId } = await this.context.data.sync.export();
-    return emptyPlace(await remote.list(), deviceId, role, location);
+    const { deviceId, installation } = await this.context.data.sync.export();
+    return emptyPlace(await remote.list(), deviceId, role, location, installation);
   }
 
   /** `[{ name, reason }]` of the last run, for the page's `unread`. */
@@ -3303,7 +3374,8 @@ export class Sync {
       // Snapshots only: the key file lives in this folder too, and feeding it
       // to `unseal` would put a permanent complaint in the status line.
       const files = (listed ?? await this.remote.list()).filter((file) => /^device-.+\.json$/.test(file.name));
-      const mine = `device-${local.deviceId}.json`;
+      const names = ownNames(this.remote, local);
+      const [mine] = names;
 
       await checkMoves(this, key, local.deviceId);
       const ownFile = files.find((file) => file.name === mine);
@@ -3340,7 +3412,7 @@ export class Sync {
         knownPeers: Object.keys(peers),
         peerBases: id => this.context.storage.get("bases:" + id),
         readPublished: async () => {
-          const own = files.find(file => file.name === mine);
+          const own = ownFile ?? files.find(file => names.includes(file.name));
           if (!own) return [];
           const bytes = await this.remote.download(own.id);
           try {
@@ -3359,7 +3431,7 @@ export class Sync {
       let refused = false;
 
       for (const file of files) {
-        if (file.name === mine) continue;
+        if (names.includes(file.name)) continue;
         if (file.modifiedTime && this.seen.get(file.id) === file.modifiedTime) continue;
         // One peer failing -- unreadable, or refused by the database -- must
         // not stop the others or this device's own push, and must never be
@@ -3368,10 +3440,22 @@ export class Sync {
           const raw = await openSnapshot(this.remote, key, file, unread.patient(file));
           opened += 1;
           const validated = { ...validateSnapshot(raw, types), ...readLineage(raw) };
+          // NO-474: two copies of one Notible folder. Both see the other's
+          // file; the marks decide which one pauses.
+          const self = validated.deviceId === local.deviceId;
+          if (self && foreignMark(raw, local.installation) && local.installation > raw.installation) await pauseCopied(this);
+          validated.deviceId = peerIdOf(peers, raw, file);
+          const known = peers[validated.deviceId];
+          // Never applied to itself, and a device's older file never overrides its newer one.
+          if (self || (known?.file && known.file !== file.id && (known.writtenAt ?? 0) > (validated.writtenAt ?? 0))) {
+            this.seen.set(file.id, file.modifiedTime);
+            continue;
+          }
           peers[validated.deviceId] = {
             name: validated.deviceName || peers[validated.deviceId]?.name || "",
             writtenAt: validated.writtenAt,
             file: file.id,
+            mark: raw.installation ?? known?.mark,
             version: peers[validated.deviceId]?.file === file.id ? peers[validated.deviceId].version : undefined,
           };
           if (validated.rejected.length) notes.push(`${file.name}: skipped ${validated.rejected.length} object${validated.rejected.length === 1 ? "" : "s"}`);
@@ -3404,7 +3488,7 @@ export class Sync {
             peers[validated.deviceId].version = file.modifiedTime;
           }
         } catch (error) {
-          if (placeFailed(error)) throw error;
+          if (error.copied || placeFailed(error)) throw error;
           if (error.unread) { if (!unread.add(file, error)) continue; }
           else refused = true;
           notes.push(`${file.name}: ${error?.message || String(error)}`);
@@ -3443,6 +3527,7 @@ export class Sync {
         this.pushedDigest = digest;
         this.context.storage.set("lastPush", Date.now());
       }
+      if (!held?.size) await retireOld(this, key, files, fresh, names);
       if (held?.size) throw new Error([t("A local note was held back. Try synchronising again."), ...notes].join(" "));
 
       if (this.returnMove) await publishMove(this.remote, key, local.deviceId, null, Math.max(Date.now(), this.returnMove.time + 1));

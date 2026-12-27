@@ -54,7 +54,9 @@ Decisions for the maintainer are collected in §17.
   ciphertext and tag. Before upload the plugin hashes the snapshot and skips
   the upload if nothing changed. Every device reads every other device's
   file. **Nobody writes another device's file**, so there are no write
-  conflicts on the remote and no locks.
+  conflicts on the remote and no locks. In a folder and on Drive the name is
+  `device-<id>-<mark>.json`: two copies of one Notible folder share the id, but
+  not the installation's mark (NO-499).
 - **Key.** 32 random bytes, shown as Crockford base32 (no I, L, O, U). It is
   created on the first device and typed on the next. It never leaves the
   devices. GCM's tag proves that a file was written by a key holder; paired
