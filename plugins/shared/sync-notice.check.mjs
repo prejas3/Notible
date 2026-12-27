@@ -59,8 +59,13 @@ export async function checkNotices(Sync, pluginId, dir) {
   const run = src.slice(src.indexOf("  async run() {"), src.indexOf("\n  }\n", src.indexOf("  async run() {")));
   assert.equal(run.split("events.push(...result.events);").length, 2, "run() collects every peer's events");
   assert.equal(run.split("this.notifyMerges(events);").length, 2, "run() shows one notice per cycle");
-  assert.match(src, /id: "nsync-notices-toggle", type: "checkbox", checked: sync\.context\.storage\.get\("mergeNotices"\) \?\? true/);
-  assert.match(src, /switchFor\(notices\)/, "the setting is the app's switch, not an OS checkbox");
+  if (src.includes("// <sync-page>")) {
+    assert.ok(src.includes('notices: storage.get("mergeNotices") ?? true'));
+    assert.ok(src.includes('storage.set("mergeNotices", change.notices)'));
+    assert.ok(src.includes('class: "core-switch"'));
+  } else {
+    assert.ok(src.includes("nsync-notices-toggle") && src.includes("switchFor(notices)"));
+  }
   const manifest = JSON.parse(readFileSync(new URL("plugin.json", dir), "utf8"));
   assert.equal(manifest.locales?.pl, "locales/pl.json");
   const block = src.slice(src.indexOf("const NOTICE = {"), src.indexOf("// </sync-merge>"));
@@ -69,6 +74,10 @@ export async function checkNotices(Sync, pluginId, dir) {
   assert.ok(keys.length >= 11, `found ${keys.length} notice strings`);
   for (const key of keys) assert.ok(pl[key], `Polish for: ${key}`);
   // SYNC-NOTICE fix (Hive #16, F7): the setting itself goes through i18n, in Polish too.
+  if (src.includes("// <sync-page>")) {
+    assert.ok(src.includes('toggle("notices", t("Tell me about merged changes")'));
+    assert.ok(pl["Tell me about merged changes"]);
+  } else {
   const setting = ["Merge notices", "Show sync merge notices", "A short notice after a sync that kept another device's version over yours, brought back a note you deleted, or saved a conflict copy.", "On", "Off"];
   const panel = src.slice(src.indexOf("const notices = element(") - 400, src.indexOf("nsync-notices-toggle\", textContent") + 2000);
   for (const key of setting) {
@@ -77,6 +86,7 @@ export async function checkNotices(Sync, pluginId, dir) {
   }
   assert.ok(src.includes('tr("Show sync merge notices")'), "the switch label is translated");
   assert.ok(src.includes('i18n.t("Merge notices")') || src.includes('tr("Merge notices")'), "the heading is translated");
+  }
   // SYNC-NOTICE fix round 2 (Hive #16, R2-4): two copies of one note from one peer
   // both survive the pending batch, including across a notice that failed to show.
   store.delete("mergeNotices");

@@ -112,6 +112,8 @@ export const STATES = [
   S("problem", "note-open", on({ lastSync: null, problem: { code: "note-open", title: "Renovation plan" } })),
   S("problem", "google-signed-out", on({ problem: { code: "google-signed-out" } }, drive)),
   S("problem", "folder-missing", on({ problem: { code: "folder-missing", path: folder.path } }, folder)),
+  S("problem", "folder-busy", on({ problem: { code: "folder-busy" } }, folder)),
+  S("problem", "last-sync-waiting", on({ problem: { code: "last-sync", action: "move", sent: true, items: [{ name: "Budget" }] } }, folder)),
   S("problem", "offline-folder", on({ problem: { code: "offline" } }, folder)),
   S("problem", "folder-read-only", on({ pending: 5, problem: { code: "folder-denied", access: "read", path: folder.path } }, folder)),
   S("problem", "folder-refused", on({ problem: { code: "folder-denied", access: "none", path: "\\\\nas\\home\\Notible" } }, { ...folder, path: "\\\\nas\\home\\Notible" })),

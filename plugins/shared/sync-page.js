@@ -332,7 +332,8 @@ button.spage-row:hover { background: var(--notible-hover); }
         text: devices.length > 1 ? null : why[reasonOf(only)](),
         list: devices.length > 1 ? devices.map((d) => ["warn", h("b", null, d.name ? t("“{title}”", { title: d.name }) : t("Another device")), ". ", why[reasonOf(d)]()]) : null,
         safe: t("Nothing was lost. Those notes are still on the device where they were written."),
-        buttons: [key ? [t("Connect again with the other key"), "connectAgain"] : null, [t("Try now"), "retry"]].filter(Boolean),
+        buttons: [key ? [t("Connect again with the other key"), "connectAgain"] : null, [t("Try now"), "retry"],
+          actions.ignoreUnread && devices.some(d => d.reason !== "missing") ? [t("Don't show this for these files again"), "ignoreUnread"] : null].filter(Boolean),
         key,
       };
     }
@@ -416,6 +417,11 @@ button.spage-row:hover { background: var(--notible-hover); }
         text: t("Google no longer accepts the saved sign-in. Sign in again and sync continues."),
         safe: simple() ? t("Your notes are on this device.") : t("Your notes and encryption key are on this device."),
         buttons: [[t("Sign in with Google"), "signIn"]],
+      }),
+      "folder-busy": () => ({
+        tone: "warn", title: t("Another program is using a sync file"),
+        text: t("Try again shortly. You don't need to change any settings."),
+        safe: t("Your notes are on this device."), buttons: [[t("Try now"), "retry"]],
       }),
       "folder-missing": (p) => ({
         tone: "warn",
@@ -553,8 +559,8 @@ button.spage-row:hover { background: var(--notible-hover); }
         const known = p.items?.length > 0;
         return {
           tone: "warn",
-          title: t("We couldn't send your last changes"),
-          text: move
+          title: p.sent ? t("The last sync didn't finish") : t("We couldn't send your last changes"),
+          text: move && p.sent ? t("These items are still waiting in the old place. They can come along when the device that has them moves too.") : move
             ? known ? t("These changes stay on this device and go to the new place, but devices that still use the old one don't get them.") : t("Changes made here since the last sync stay on this device and go to the new place, but devices that still use the old one don't get them.")
             : known ? t("These changes stay only on this device. If you reinstall or lose it, they are gone.") : t("Changes made here since the last sync stay only on this device. If you reinstall or lose it, they are gone."),
           extra: known ? itemNames(p.items) : null,

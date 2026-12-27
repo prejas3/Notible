@@ -107,6 +107,7 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 | `note-open` | `title` | an open note holds up the first transfer |
 | `google-signed-out` | | Google refuses the saved sign-in. Not for being offline |
 | `folder-missing` | `path` | the folder isn't there |
+| `folder-busy` | | a temporary Windows sharing violation (32) |
 | `folder-denied` | `access`: `read` or `none`, `path` | the folder is there, but only for reading, or it refuses this computer, see below |
 | `unread` | `devices`: `[{ name, reason }]` | the rest synced, but not the changes of these devices, see below |
 | `moved` | `place`, `device` | another device changed to a new place and this one still uses the old one, see below |
@@ -153,6 +154,8 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 - While that sync runs, set `syncing`.
 
 ### Changes that can't be read
+
+`ignoreUnread()` hides the current unreadable versions only. Missing files keep retrying.
 
 A run that couldn't read another device is never "Everything is synced" (NO-482): it ends with `unread` until a later run reads that device again. The others sync as usual.
 

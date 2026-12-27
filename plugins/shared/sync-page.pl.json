@@ -1,5 +1,10 @@
 {
   "strings": {
+    "Don't show this for these files again": "Nie pokazuj tego ponownie dla tych plików",
+    "Another program is using a sync file": "Inny program używa pliku synchronizacji",
+    "Try again shortly. You don't need to change any settings.": "Spróbuj ponownie za chwilę. Nie musisz zmieniać ustawień.",
+    "The last sync didn't finish": "Ostatnia synchronizacja nie zakończyła się",
+    "These items are still waiting in the old place. They can come along when the device that has them moves too.": "Te elementy nadal czekają w poprzednim miejscu. Trafią tutaj, gdy urządzenie, na którym są zapisane, też zmieni miejsce synchronizacji.",
     "{count} note": "{count} notatka",
     "{count} notes": "{count} notatek",
     "{count} notes#few": "{count} notatki",

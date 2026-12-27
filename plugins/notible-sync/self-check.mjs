@@ -7,6 +7,8 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { inlinedPage, pageBlock } from "../../scripts/sync-page-inline.mjs";
+assert.equal(inlinedPage(readFileSync(new URL("./main.js", import.meta.url), "utf8").replace(/\r\n/g, "\n")), pageBlock());
 import { checkPairing, checkDriveRefresh } from "../shared/sync-pairing.check.mjs";
 import plugin, { leaveServer, pairingStorage, recoverPairing, reconnect, migrationKey, verifyDestination, canInvite, protocolProblem, ServerRemote, Sync, SharedFolder, encodeKey, decodeKey, seal, unseal, safeParse, validateSnapshot, planApply, gunzip, mediaNamesIn, mediaNamesOf, mergeTableProps, mergeEmbeddedTables, nextBases, planConflicts, objectHash, pluralText, CHANGES_IN, MERGED, EDITED_BOTH, HELD_BACK } from "./main.js";
 // SYNC-MERGE-A (Hive #5): main.js carries a copy of plugins/shared/sync-merge.js.
