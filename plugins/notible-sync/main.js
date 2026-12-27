@@ -127,7 +127,7 @@ export function decodeKey(text) {
   const out = [];
   for (const character of clean) {
     const index = ALPHABET.indexOf(character);
-    if (index < 0) throw new Error(t("The workspace key contains an invalid character."));
+    if (index < 0) throw new Error(t("The encryption key contains an invalid character."));
     value = (value << 5) | index;
     bits += 5;
     if (bits >= 8) {
@@ -135,7 +135,7 @@ export function decodeKey(text) {
       bits -= 8;
     }
   }
-  if (out.length !== 32) throw new Error(t("The workspace key must decode to 32 bytes."));
+  if (out.length !== 32) throw new Error(t("The encryption key must decode to 32 bytes."));
   return new Uint8Array(out);
 }
 
@@ -182,7 +182,7 @@ export async function unseal(keyBytes, bytes) {
   } catch {
     // Wrong key and tampering are indistinguishable here, and should be:
     // both mean "do not write this to the database".
-    throw new Error(t("This snapshot was not written by a paired device, or the workspace key is wrong."));
+    throw new Error(t("This file was not written by one of your devices, or the encryption key is wrong."));
   }
   return safeParse(dec.decode(await gunzip(plain)));
 }
@@ -2395,16 +2395,16 @@ export function serverProblem(error) {
   if (error instanceof ServerProblem) return error;
   const text = String(error?.message ?? error);
   if (text.startsWith("certificate-changed")) {
-    return new ServerProblem("certificate-changed", t("The server's certificate has changed. You may need to sign in to this network. Sync will wait for the original certificate. If it was renewed, verify the new fingerprint with your administrator before pairing again."));
+    return new ServerProblem("certificate-changed", t("The server's certificate has changed. You may need to sign in to this network. Sync waits for the original certificate. If it was renewed, compare the new fingerprint before you connect again."));
   }
   if (text.startsWith("certificate-untrusted")) {
-    return new ServerProblem("certificate-untrusted", t("The server's certificate is not trusted. Pair again to check its fingerprint."));
+    return new ServerProblem("certificate-untrusted", t("The server's certificate is not trusted. Connect again to check its fingerprint."));
   }
   if (text.startsWith("unreachable")) {
     return new ServerProblem("unreachable", t("Can't reach the server. Your changes are kept here and sync when it is back."));
   }
   if (text.startsWith("pair-failed: 401") || text.startsWith("pair-failed: 404")) {
-    return new ServerProblem("http", t("The server did not accept this pairing code. Codes work once and for 10 minutes: make a new one."));
+    return new ServerProblem("http", t("The server did not accept this code. Codes work once, for 10 minutes: make a new one."));
   }
   if (text.startsWith("pair-failed: 429")) {
     return new ServerProblem("http", t("Too many attempts. Wait a few minutes and try again."));
@@ -2452,8 +2452,8 @@ const SNAPSHOT_NAME = /^device-[A-Za-z0-9_-]{1,128}\.json$/;
 // token). Snapshots are `device-<server device id>.json`, media
 // `media/<uuid>.<ext>`; every write is conditional on the listed revision.
 function serverRefusal(reason) {
-  if (reason === "This device was removed from the server") return new ServerProblem("revoked", t("This device was removed from the server. Pair it again to keep syncing."));
-  if (reason === "Invalid credentials") return Object.assign(new ServerProblem("revoked", t("The server no longer accepts this device's token. Pair it again to keep syncing.")), { expired: true });
+  if (reason === "This device was removed from the server") return new ServerProblem("revoked", t("This device was removed from the server. Connect it again to keep syncing."));
+  if (reason === "Invalid credentials") return Object.assign(new ServerProblem("revoked", t("The server no longer accepts this device. Connect it again to keep syncing.")), { expired: true });
   return serverProblem("unreachable");
 }
 
@@ -2738,7 +2738,7 @@ async function checkMoves(sync, key, { deviceId }) {
     // Otherwise two returning devices wait for each other forever. Only
     // withdraw our own notices. A failed write is retried on the next run.
     await withdrawMoves(remote, key, own);
-    throw new Error(t("Another device moved. Sync here is paused. Choose the new location or keep using this one."));
+    throw new Error(t("Another device now syncs in another place. Sync here is paused. Choose the new place or keep the old one."));
   }
   return own;
 }
@@ -2765,7 +2765,7 @@ export function prepareNotice(sync, next, disconnect = false) {
       await publishMove(old, decodeKey(key), local.deviceId, place, Date.now(), sync.context.storage);
     } catch {
       sync.moveFailed = true;
-      sync.context.ui.notice(t("Other devices could not be notified. Change the sync location on each device."), { timeoutMs: 15000 });
+      sync.context.ui.notice(t("We couldn't tell your other devices about the new place. Change it on each of them."), { timeoutMs: 15000 });
     }
   };
 }
@@ -3077,7 +3077,7 @@ function recoverKeyChange(storage) {
   if (!pending) return;
   if (storage.get("syncServer")?.id !== pending.id) {
     storage.set("key", pending.previous);
-    if (storage.get("key") !== pending.previous) throw new Error(t("Could not switch workspace keys safely. Check your settings and try again."));
+    if (storage.get("key") !== pending.previous) throw new Error(t("Could not change the encryption key safely. Check your settings and try again."));
   }
   storage.delete("keyChange");
 }
@@ -3122,7 +3122,7 @@ async function switchTarget(sync, next, initialKey, { disconnect = false, accoun
       // Keep the old selection until the new selection has been saved.
       if (next?.kind === "server") {
         const previousKey = storage.get("key");
-        const failed = () => { throw new Error(t("Could not switch workspace keys safely. Check your settings and try again.")); };
+        const failed = () => { throw new Error(t("Could not change the encryption key safely. Check your settings and try again.")); };
         try {
           if (previousKey && initialKey !== previousKey) {
             storage.set("keyChange", { id: next.id, previous: previousKey });
@@ -3156,7 +3156,7 @@ async function switchTarget(sync, next, initialKey, { disconnect = false, accoun
     sync.moveFailed = false;
     await notify?.();
     sync.remote = transport(sync.context, next);
-    sync.setStatus("idle", t("Never synchronised."));
+    sync.setStatus("idle", t("Not synced yet."));
   } finally {
     sync.switching = false;
   }
@@ -3193,7 +3193,7 @@ export async function leaveServer(sync, target) {
 function checkLinkPin(link, probe) {
   if (link?.badFingerprint) throw new ServerProblem("http", t("The link's certificate fingerprint is damaged. Copy the link again."));
   if (link?.fingerprint && probe.fingerprint !== link.fingerprint) {
-    throw new ServerProblem("certificate-changed", t("The server's certificate does not match the pairing link. Do not pair: check the address and the link."));
+    throw new ServerProblem("certificate-changed", t("The server's certificate does not match the link. Don't connect: check the address and the link."));
   }
 }
 
@@ -3203,9 +3203,9 @@ export async function pairChecked(api, state, name) {
   if (!probe || probe.origin !== origin || (link && serverOrigin(link.origin) !== origin)) throw new ServerProblem("http", t("Check the server first."));
   checkLinkPin(link, probe);
   const raw = (link?.code ?? code).toUpperCase().replace(/[-\s]/g, "");
-  if (!/^[A-Z0-9]{8}$/.test(raw)) throw new Error(t("Enter an eight-character pairing code or paste the full link."));
+  if (!/^[A-Z0-9]{8}$/.test(raw)) throw new Error(t("Type the eight-character code or paste the full link."));
   const value = raw.slice(0, 4) + "-" + raw.slice(4);
-  if (!value) throw new ServerProblem("http", t("Enter the pairing code from the server's admin page or another device."));
+  if (!value) throw new ServerProblem("http", t("Type the code from the server panel or another device."));
   const grant = await api.pair(origin, probe.fingerprint, value, name, access);
   return { grant, key: link?.key };
 }
@@ -3216,10 +3216,10 @@ export function migrationKey(stored, linked, entered) {
     if (!input) continue;
     const clean = input.toUpperCase().replace(/[-\s]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1").replace(/U/g, "V");
     if (!/^[0-9A-Z]{52}$/.test(clean) || encodeKey(decodeKey(clean)).replace(/-/g, "") !== clean)
-      throw new Error(t("Check all 52 workspace key characters, including the last one."));
+      throw new Error(t("Check all 52 characters of the encryption key, including the last one."));
   }
   const keys = [stored, linked, entered].filter(Boolean).map(value => encodeKey(decodeKey(value)));
-  if (new Set(keys).size > 1) throw new Error(t("This key differs from the key on this device. Check the workspace before pairing."));
+  if (new Set(keys).size > 1) throw new Error(t("This key differs from the key on this device. Check it before you connect."));
   return keys[0];
 }
 
@@ -3244,12 +3244,12 @@ export async function verifyDestination(remote, key, storage) {
     // Another device won. Only a matching key can proceed.
     files.push({ id: VAULT_CLAIM });
   }
-  if (!key) throw Object.assign(new Error(t("This vault already contains data. The workspace key is missing. Get a fresh link or code and the workspace key.")), { keyProblem: "key-missing" });
+  if (!key) throw Object.assign(new Error(t("There is already data on this server. The encryption key is missing. Get a new link, or a new code and the encryption key.")), { keyProblem: "key-missing" });
   const bytes = decodeKey(key);
   for (const file of files) {
     const encrypted = await remote.download(file.id);
     try { await unseal(bytes, encrypted); }
-    catch { throw Object.assign(new Error(t("The workspace key does not match this vault. Check for typos. The code was used. Get a fresh link or code.")), { keyProblem: "wrong-key" }); }
+    catch { throw Object.assign(new Error(t("The encryption key does not open the data on this server. Check for typos. The code was used up. Get a new link or code.")), { keyProblem: "wrong-key" }); }
   }
   return key;
 }
@@ -3260,8 +3260,8 @@ const pairingFields = ["key", "syncServer", "syncFolder", "deviceName", "refresh
 const privateField = key => pairingFields.includes(key) || key.startsWith("pendingVaultKey:");
 function pairingFailure(key) {
   const error = new Error(key
-    ? t("Could not save or verify protected pairing data. Sync is paused. Save your key privately and restart Notible.")
-    : t("Could not save or verify protected pairing data. Sync is paused. Restart Notible."));
+    ? t("Could not save or check the protected connection data. Sync is paused. Save your encryption key and restart Notible.")
+    : t("Could not save or check the protected connection data. Sync is paused. Restart Notible."));
   Object.defineProperty(error, "recoveryKey", { value: key });
   return error;
 }
@@ -3312,7 +3312,7 @@ export async function recoverPairing(context, reset) {
     // including the restore guard, instead of discarding readable data.
     const readable = () => api.read().then(() => true, () => false);
     if (await readable()) return pairingStorage(context.storage, api);
-    if (!await context.ui.confirm(t("Remove the saved pairing and key from this device? Your notes will stay here. You may need the key from another device to open existing data."), {
+    if (!await context.ui.confirm(t("Remove the saved connection and encryption key from this device? Your notes stay here. You may need the key from another device to open existing data."), {
       title: t("Set up Sync again"), confirmLabel: t("Set up Sync again"), danger: true,
     })) return null;
     if (await readable()) return pairingStorage(context.storage, api);
@@ -3405,7 +3405,7 @@ export class Sync {
     this.remote = transport(context, this.target);
     this.applying = false;
     this.openObjectId = null;
-    this.status = { state: "idle", text: t("Never synchronised.") };
+    this.status = { state: "idle", text: t("Not synced yet.") };
     this.listeners = new Set();
   }
 
@@ -3454,7 +3454,7 @@ export class Sync {
 
   keyBytes() {
     const stored = this.context.storage.get("key");
-    if (!stored) throw new Error(t("This device is not paired yet."));
+    if (!stored) throw new Error(t("This device is not connected yet."));
     return decodeKey(stored);
   }
 
@@ -3636,7 +3636,7 @@ export class Sync {
     try {
       this.pageError = this.progress = this.retryAt = null;
       this.waiting = [];
-      this.setStatus("busy", t("Synchronising…"));
+      this.setStatus("busy", t("Syncing…"));
       this.keyProblem = null;
       this.imageProgress = "";
       if (this.remote instanceof ServerRemote) this.remote.onWait = seconds => {
@@ -3753,7 +3753,7 @@ export class Sync {
           if (this.target?.moving && deferred.length && !skipped) {
             const held = deferred[0];
             const title = local.objects.find(item => item.id === held.id)?.title || held.title || held.id;
-            notes.unshift(t("“{title}” is open. Save your changes, open a different note (create a new one if needed), then return to Sync and choose Synchronise now.", { title }));
+            notes.unshift(t("“{title}” is open. Open a different note (create a new one if needed), then return to Sync and choose Continue.", { title }));
           }
           for (const row of deferred) this.waiting.push({ id: row.id, name: local.objects.find((item) => item.id === row.id)?.title || row.title, reason: "open" });
           skipped += deferred.length;
@@ -3845,7 +3845,7 @@ export class Sync {
         this.pushedDigest = digest;
         this.context.storage.set("lastPush", Date.now());
       }
-      if (held?.size) throw new Error([t("A local note was held back. Try synchronising again."), ...notes].join(" "));
+      if (held?.size) throw new Error([t("A local note was held back. Sync again."), ...notes].join(" "));
 
       if (this.target?.moving) {
         await savePairing(this.context.storage, { syncServer: { ...this.target, moving: false } });
@@ -5704,7 +5704,7 @@ export default {
         context = { ...context, storage };
       } catch (error) {
         const key = error?.recoveryKey ?? context.storage.get("key");
-        context.ui.notice(t("Notible can’t read the saved pairing on this Windows account. Your notes are safe. Retry to keep the pairing."));
+        context.ui.notice(t("Notible can’t read the saved connection on this Windows account. Your notes are safe. Try again to keep the connection."));
         this._disposables = [context.settings.register({
           id: "sync", title: t("Account & sync"),
           mount: ({ container }) => this._sync || this._recovery

@@ -1,6 +1,6 @@
 # Client certificates in front of sync
 
-Use [compose.mtls.yaml](../../deploy/compose.mtls.yaml) for clients that can present a TLS identity. **The current desktop Own server form cannot supply a client certificate.** Choose [Serve](tailscale.md) for normal desktop sync. Test this profile with curl or a compatible managed client. A certificate supplements the normal Notible device token.
+Use [compose.mtls.yaml](../../deploy/compose.mtls.yaml) for clients that can present a TLS identity. **Notible on the desktop cannot supply a client certificate.** Choose [Serve](tailscale.md) for normal desktop sync. Test this profile with curl or a compatible managed client. A certificate supplements the normal Notible device token.
 
 ## Ports and protocol
 

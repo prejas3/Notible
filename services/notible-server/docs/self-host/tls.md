@@ -13,7 +13,7 @@ Both listeners use the same certificate but different ports. Use a private LAN o
 
 ## TLS and pinning
 
-For self-signed HTTPS read the SHA-256 fingerprint in the trusted console. From a new directory on a trusted device run the first two commands and compare every byte before the third. Compare the same pin in Own server when pairing.
+For self-signed HTTPS read the SHA-256 fingerprint in the trusted console. From a new directory on a trusted device run the first two commands and compare every byte before the third. Compare the same fingerprint in Notible when you connect a device.
 
 ```sh
 openssl s_client -connect 192.168.1.10:7443 </dev/null 2>/dev/null | openssl x509 -out pinned.pem
@@ -21,7 +21,7 @@ openssl x509 -in pinned.pem -noout -fingerprint -sha256
 curl --cacert pinned.pem -fsS https://192.168.1.10:7443/v1/info
 ```
 
-Changing NOTIBLE_DOMAIN can regenerate the self-signed leaf. Verify the new pin independently and re-pair affected clients.
+Changing NOTIBLE_DOMAIN can regenerate the self-signed leaf. Verify the new pin independently and connect the affected devices again.
 
 **Own certificate.** Set CERT_DIR to a protected absolute directory containing fullchain.pem (leaf then intermediates) and matching unencrypted key.pem, readable by UID 10001. Use a DNS SAN matching the client URL. Mount the directory rather than individual files. Replace both files atomically per file, check renewal logs after one minute or send SIGHUP. The process retains its previous certificate on a bad replacement. For a private issuer trust the CA on clients or plan to verify and update pins.
 

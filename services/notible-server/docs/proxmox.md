@@ -122,7 +122,7 @@ After the next PBS backup, `docker compose logs notible-server` or the audit log
 
 You now have two independent layers: PBS restores the whole VM, the server's own backups restore just the notes database and blobs (see [backups](backups.md)). Test a restore of each once.
 
-**Neither contains the workspace key.** Notes are encrypted on your devices. Keep the key on at least one device and on the recovery sheet. A server backup without it cannot be read by anyone, including you.
+**Neither contains the encryption key.** Notes are encrypted on your devices. Keep the key on at least one device and on the recovery sheet. A server backup without it cannot be read by anyone, including you.
 
 ## 7. Upgrades
 

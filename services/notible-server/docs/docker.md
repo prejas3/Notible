@@ -67,7 +67,7 @@ The log shows a `listening` event with the certificate's **SHA-256 fingerprint**
 
 1. Open `https://HOST_IP:7444/`, compare the fingerprint the browser shows with the one in the log, and accept it.
 2. Enter the setup code, choose a username and a strong password, and store the ten recovery codes.
-3. In Notible, open Settings → Sync → Own server, enter `https://HOST_IP:7443`, check that the fingerprint matches, and pair with a code from the panel.
+3. In Notible, open Settings → Sync, choose **No, this is the first**, then **Own server**. Type `https://HOST_IP:7443` and a code from the panel's **Add a device** page, and check that the fingerprint matches.
 
 `docker compose ps` shows `healthy` once the server is ready.
 
@@ -133,7 +133,7 @@ Recommended:
    { "userland-proxy": false }
    ```
 
-3. Check: pair a device, then look at Devices in the admin panel. It should show the device's LAN address, not `172.x.y.1`.
+3. Check: connect a device, then look at Devices in the server panel. It should show the device's LAN address, not `172.x.y.1`.
 
 The Caddy and Cloudflare variants are not affected: the proxy reports the client address in `X-Forwarded-For`, and the server trusts that header only from the proxy's fixed address on a private network.
 
@@ -170,11 +170,11 @@ sudo chown 10001:10001 secrets/at-rest.key && sudo chmod 400 secrets/at-rest.key
 
 Compose mounts file secrets with the host file's owner and mode, so the file must be readable by uid 10001. The same applies to `NOTIBLE_ADMIN_PASSWORD_FILE`, `NOTIBLE_DNS_TOKEN_FILE`, and `NOTIBLE_CERT_FILE` / `NOTIBLE_KEY_FILE`.
 
-Decide on at-rest encryption **before the first start**. Turning it on or off later makes the server refuse to start with `Storage mode or key mismatch`. Keep a copy of the key outside the server: backups of an encrypted server are useless without it. **The workspace key that encrypts your notes is never on the server** and is not in any server backup.
+Decide on at-rest encryption **before the first start**. Turning it on or off later makes the server refuse to start with `Storage mode or key mismatch`. Keep a copy of the key outside the server: backups of an encrypted server are useless without it. **The encryption key of your notes is never on the server** and is not in any server backup.
 
 ## Certificates
 
-- **Self-signed (default).** Generated in `/data/tls` on first start and valid for 20 years, because devices pin its fingerprint. It changes only if `NOTIBLE_DOMAIN` changes or `/data/tls` is lost, and then every device must pair again. Set `NOTIBLE_DOMAIN` before the first start.
+- **Self-signed (default).** Generated in `/data/tls` on first start and valid for 20 years, because devices pin its fingerprint. It changes only if `NOTIBLE_DOMAIN` changes or `/data/tls` is lost, and then every device must connect again. Set `NOTIBLE_DOMAIN` before the first start.
 - **Own certificate** (`NOTIBLE_TLS=own`, `NOTIBLE_CERT_FILE`, `NOTIBLE_KEY_FILE`), e.g. from a NAS or certbot on the host. Mount both files read-only. The server **reloads them without a restart**: it checks the files every minute and loads a changed pair. A half-written pair (new certificate, old key) is refused and the old one keeps serving until the pair matches. To reload at once after a renewal, run `docker compose kill -s HUP notible-server`. The log shows `certificate_reloaded` or `certificate_reload_failed`. Devices that pinned the old fingerprint ask to confirm the new one unless the certificate is publicly trusted.
 - **ACME in the server** (`NOTIBLE_TLS=acme`) needs port 80 or a DNS token. Behind Docker, prefer the Caddy variant.
 - **Behind Caddy or Cloudflare** the server speaks HTTP on a private network and the proxy handles certificates.

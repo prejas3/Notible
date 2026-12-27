@@ -258,7 +258,7 @@ function PluginRemovalActions({ id, busy, cancel, remove }: {
   }
   return <>
     {key && <>
-      <p>{t("Save the workspace key before removing Sync. Without another copy, you could lose access to your synced data.")}</p>
+      <p>{t("Save the encryption key before removing Sync. Without another copy, you could lose access to your synced data.")}</p>
       {shown && <code className="core-removal-key">{key}</code>}
       <div className="core-removal-key-actions">
         <button className="core-button" type="button" onClick={() => setShown(!shown)}>{shown ? t("Hide key") : t("Show key")}</button>
@@ -268,7 +268,7 @@ function PluginRemovalActions({ id, busy, cancel, remove }: {
         }}>{copied ? t("Copied") : t("Copy key")}</button>
       </div>
     </>}
-    {unreadable && <p role="alert">{t("The workspace key can’t be read. Removing Sync may erase your only copy. Cancel and try again later if you need it.")}</p>}
+    {unreadable && <p role="alert">{t("The encryption key can’t be read. Removing Sync may erase your only copy. Cancel and try again later if you need it.")}</p>}
     <div className="core-modal-actions">
       <button type="button" className="core-button" autoFocus onClick={cancel}>{t("Cancel")}</button>
       <button type="button" className="core-button core-button-danger" disabled={busy || (key === undefined && !unreadable)} onClick={event => void confirmRemoval(event.currentTarget)}>{t("Remove")}</button>

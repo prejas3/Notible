@@ -188,13 +188,13 @@ try {
   await fill("Device name", "Studio desktop");
   await click("Confirm");
   await page.getByText("Studio desktop").waitFor();
-  await nav("Pairing");
-  assert.ok(await page.getByText("Settings → Sync → Own server → Add a device", { exact: true }).isVisible());
-  await click("Create pairing code");
+  await nav("Add a device");
+  assert.ok(await page.getByText("Settings → Sync → Add a device", { exact: true }).isVisible());
+  await click("Create a code");
   await page.getByRole("dialog").locator(".nb-control-trigger").click();
   await page.getByRole("option").first().waitFor();
   await page.keyboard.press("Enter");
-  await click("Generate code");
+  await click("Create code");
   await page.locator("pre.pair").waitFor();
   await click("Done");
   await nav("Tokens");
@@ -247,7 +247,7 @@ try {
     "Status",
     "Users",
     "Devices",
-    "Pairing",
+    "Add a device",
     "Tokens",
     "Security",
     "Storage",
@@ -266,7 +266,7 @@ try {
   await click("Confirm");
   await dialog.waitFor({ state: "detached" });
   await nav("Devices");
-  await click("Revoke");
+  await click("Remove");
   await click("Confirm");
   await dialog.waitFor({ state: "detached" });
   await nav("Security");

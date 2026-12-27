@@ -169,14 +169,14 @@ folder in place of Google Drive, and the plugins use it with no sign-in:
 node scripts/cdp/sandbox.cjs start claude-sync-a --shared claude-sync
 node scripts/cdp/sandbox.cjs start claude-sync-b --shared claude-sync
 # install the sync plugin from plugins/ on both (see the scenario), then
-# "Synchronise now" on A, then on B: A's notes arrive on B.
+# "Sync now" on A, then on B: A's notes arrive on B.
 ```
 
 - `--shared` takes a name, never a path: the folder is
   `<sandbox root>/.shared/<name>`, and Core refuses any folder that is not
   directly inside a `.shared` folder, so a typo cannot hand plugins your
   Documents. Use a fresh name per run (or delete the folder): a
-  workspace key left there by an older run is picked up by the new
+  key file left there by an older run is picked up by the new
   sandboxes. That still works, but it is no longer a first-run test.
 - `stop` does not delete the shared folder. Delete it yourself at the end.
 - In a script, give sandboxes and the shared folder names unique to the run,
@@ -191,11 +191,13 @@ node scripts/cdp/sandbox.cjs start claude-sync-b --shared claude-sync
   B → A, both editing one note → merge notice; `SYNC_SHOTS=<dir>` takes
   screenshots in both themes at `SYNC_SIZE`).
 - Own server (NO-383): `scripts/cdp/scenarios/sync-server.cjs` starts a real
-  `services/notible-server` on loopback with a self-signed certificate, pairs
+  `services/notible-server` on loopback with a self-signed certificate, connects
   two sandboxes and covers moves between folder, Drive and server, the
   change feed, offline and restart, a revoked device, a changed certificate
   and mDNS over loopback. Test instances look for servers on loopback only,
   so there is no firewall prompt. `SYNC_THEME=paper|night`, `SYNC_SHOTS=<dir>`.
+  Both scenarios work the Sync page through `scripts/cdp/sync-ui.cjs`; use it
+  for your own.
 
 How it is fenced: the Core commands (`sandbox_shared_*` in
 `src-tauri/src/sandbox.rs`) refuse every call unless this is a debug build

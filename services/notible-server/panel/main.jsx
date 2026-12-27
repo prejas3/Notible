@@ -59,6 +59,8 @@ const groups = [
   ["Support", { Help: CircleHelp }],
 ];
 const pages = Object.assign({}, ...groups.map((g) => g[1]));
+// The words Notible uses for the same thing. The key stays: it is in people's links.
+const label = (page) => (page === "Pairing" ? "Add a device" : page);
 const root = document.querySelector("#root");
 const now = () => Date.now();
 const time = (v) =>
@@ -558,7 +560,7 @@ function Checklist({ overview, owner, paired, save, busy, enroll }) {
             <div className="actions">
               {s.confirm && <Button disabled={busy} onClick={() => save({ codes: overview.codes })}>I saved the codes</Button>}
               {s.enroll ? <Button variant="primary" disabled={busy} onClick={enroll}>Enable 2FA</Button>
-                : <a href={"#" + s.page}>{s.page} <ChevronRight /></a>}
+                : <a href={"#" + s.page}>{label(s.page)} <ChevronRight /></a>}
             </div>
           </div>
         ))}
@@ -912,13 +914,13 @@ function App() {
                   "Activity",
                 ]}
                 rows={deviceRows}
-                empty="Pair your first device to see activity."
+                empty="Add your first device to see activity."
               />
             </Block>
             <div className="actions">
               <a href="#Pairing">
                 <Plus />
-                Pair a device
+                Add a device
               </a>
               <a href="#Backups">
                 <Archive />
@@ -1036,7 +1038,7 @@ function App() {
               </p>
               <a href="#Pairing">
                 <Plus />
-                Pair device
+                Add a device
               </a>
             </div>
             {users.map((u) => (
@@ -1049,14 +1051,14 @@ function App() {
                       variant="danger"
                       onClick={() =>
                         confirm(
-                          "Sign out all devices?",
+                          "Remove all devices?",
                           "devices/revoke-all",
                           { user: u.id },
-                          "Each device must pair again.",
+                          "They stop syncing. Notes on them stay. Each one can connect again with a new link or code.",
                         )
                       }
                     >
-                      Sign out all
+                      Remove all
                     </Button>
                   )
                 }
@@ -1069,7 +1071,7 @@ function App() {
                     "Version",
                     "Actions",
                   ]}
-                  empty="No devices paired."
+                  empty="No devices yet."
                   rows={devices
                     .filter((d) => d.user === u.id)
                     .map((d) => [
@@ -1081,7 +1083,7 @@ function App() {
                       d.ip || "—",
                       o.clients[d.id] || "Unknown",
                       d.revoked ? (
-                        "Revoked"
+                        "Removed"
                       ) : (
                         <div className="actions">
                           <Button
@@ -1100,14 +1102,14 @@ function App() {
                             variant="danger"
                             onClick={() =>
                               confirm(
-                                "Revoke device?",
+                                "Remove device?",
                                 "devices/revoke",
                                 { id: d.id },
-                                d.name + " will need a new pairing code.",
+                                d.name + " stops syncing. Notes on it stay. It can connect again with a new link or code.",
                               )
                             }
                           >
-                            Revoke
+                            Remove
                           </Button>
                         </div>
                       ),
@@ -1117,43 +1119,74 @@ function App() {
             ))}
           </>
         );
-      case "Pairing":
+      case "Pairing": {
+        const address = !o.domain || o.domain === "localhost"
+          ? "https:// and this server's address in your network, port " + o.port
+          : "https://" + o.domain + (o.behindProxy ? "" : ":" + o.port);
         return (
           <>
-            <Block title="Connect a device">
+            <Block title="With a link from a device that already syncs">
+              <ol>
+                <li>
+                  On that device open <strong>Settings → Sync → Add a device</strong>.
+                </li>
+                <li>Copy the link and move it safely to the new device.</li>
+                <li>
+                  On the new device open <strong>Settings → Sync</strong>, choose{" "}
+                  <strong>Yes, connect this device</strong> and paste the link.
+                </li>
+              </ol>
               <p>
-                On a connected device, open{" "}
-                <strong>Settings → Sync → Own server → Add a device</strong>.
-                Paste the private link into Notible Sync on the new device.
-                The link includes your workspace key. Keep it private.
+                The link contains your encryption key, so don't show it to anyone.
               </p>
+            </Block>
+            <Block title="With a code: your first device, or when you can't move a link">
+              <ol>
+                <li>
+                  On the device open <strong>Settings → Sync</strong>. For your first
+                  device choose <strong>No, this is the first</strong>, then{" "}
+                  <strong>Own server</strong>. Otherwise choose{" "}
+                  <strong>Yes, connect this device</strong>, then{" "}
+                  <strong>I have a code and key</strong>.
+                </li>
+                <li>
+                  Type the server address: <strong>{address}</strong>
+                </li>
+                <li>
+                  Create a code and type it there. It works once, for 10 minutes.
+                </li>
+                <li>
+                  {o.fingerprint && !o.behindProxy
+                    ? "Compare the certificate fingerprint with the one below."
+                    : "Check that the address is right and the certificate is trusted."}
+                </li>
+              </ol>
               <p>
-                <strong>First device or no link?</strong> Choose the account
-                and vault below and enter the one-time code on the new device.
-                For an existing vault, transfer the workspace key separately
-                through a trusted channel. This panel never receives it.
+                Every device after the first also needs your encryption key. A device
+                that syncs shows it in its Sync settings. This panel can't, because the
+                server never gets it.
               </p>
               <Button
                 variant="primary"
                 onClick={() =>
                   ask(
-                    "Pair a device",
+                    "Create a code",
                     "pair",
                     {},
                     [["vault", "Account and vault", vaults]],
                     (r) =>
-                      secret("Pairing code", r.code, {
+                      secret("Code for one device", r.code, {
                         expires: r.expires,
-                        hint: "Enter this code on the device. It works once.",
+                        hint: "Type this code in Notible on the device. It works once.",
                       }),
                     "",
                     false,
-                    "Generate code",
+                    "Create code",
                   )
                 }
               >
                 <ScanLine />
-                Create pairing code
+                Create a code
               </Button>
             </Block>
             <Block title="Connection details">
@@ -1165,12 +1198,13 @@ function App() {
                 }}
               />
               <p>
-                Compare the fingerprint on both screens before accepting a
-                self-signed certificate.
+                If the fingerprints on the two screens differ, don't connect: it may
+                be another server.
               </p>
             </Block>
           </>
         );
+      }
       case "Tokens":
         return (
           <>
@@ -1455,7 +1489,7 @@ function App() {
                 Pause writes and verify the selected version. Run a test restore
                 and check free space. Restore creates a safety copy, replaces
                 accounts and data, and revokes sessions and tokens. Sign in
-                again and re-pair devices.
+                again and connect the devices again.
               </p>
               <Data
                 head={["Created", "Kind", "Actions"]}
@@ -1663,8 +1697,8 @@ function App() {
             <Block title="Getting started">
               <p>
                 <a href="#Users">Create accounts</a>, then{" "}
-                <a href="#Pairing">pair each device</a>. Keep your workspace key
-                offline. Recovery codes restore account access only.
+                <a href="#Pairing">add each device</a>. Keep a copy of your encryption
+                key offline. Recovery codes restore account access only.
               </p>
               <p>
                 <a href="#Exposure">Review exposure</a> and{" "}
@@ -1743,7 +1777,7 @@ function App() {
                       key={k}
                     >
                       <Icon />
-                      {k}
+                      {label(k)}
                     </a>
                   ))}
                 </div>
@@ -1775,7 +1809,7 @@ function App() {
                 <Server />
                 {model?.overview.name || "Server"}
                 <ChevronRight />
-                {page}
+                {label(page)}
               </span>
               <div className="actions">
                 <button
@@ -1790,7 +1824,7 @@ function App() {
               </div>
             </header>
             <article key={page}>
-              <h1>{page}</h1>
+              <h1>{label(page)}</h1>
               {model?.page === page ? content() : <p>Loading…</p>}
             </article>
           </main>

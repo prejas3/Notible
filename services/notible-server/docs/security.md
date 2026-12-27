@@ -2,11 +2,11 @@
 
 ## Boundaries
 
-The device encrypts and authenticates a workspace snapshot or media **before upload**. Keep the workspace key on paired devices. The service treats the request as opaque bytes. It cannot prove a client encrypted them. A misconfigured client could upload plaintext. The scripted HTTPS test checks a real encrypted fixture for round-trip integrity, byte equality on disk, entropy and absence of known plaintext and key bytes. Entropy is a diagnostic only.
+The device encrypts and authenticates a workspace snapshot or media **before upload**. Keep the encryption key on your devices. The service treats the request as opaque bytes. It cannot prove a client encrypted them. A misconfigured client could upload plaintext. The scripted HTTPS test checks a real encrypted fixture for round-trip integrity, byte equality on disk, entropy and absence of known plaintext and key bytes. Entropy is a diagnostic only.
 
 The server sees vault and device IDs, object names, sizes, SHA-256 digests, revision history, usage timing, network peers and bearer tokens in transit at the TLS endpoint. Deduplication reveals identical payloads within one installation. Do not put titles, user filenames or secret material in IDs, lease names, idempotency keys or server names. The normal request logger records time, event, method and status. It omits paths, headers, IP addresses, bodies and credentials. Check proxy logging separately.
 
-A stolen token can read the entire vault's ciphertext, replace or delete its own snapshot and create new media. It cannot mutate another device's snapshot or replace existing media. A stolen device with the workspace key is a different threat. Revoking a token cannot retract copies already downloaded. Device budgets reset on restart. Login, pairing and lockout state persist in SQLite. A reverse proxy should limit concurrent connections, body times and unauthenticated traffic. See [accounts](accounts.md) for session and token policies.
+A stolen token can read the entire vault's ciphertext, replace or delete its own snapshot and create new media. It cannot mutate another device's snapshot or replace existing media. A stolen device with the encryption key is a different threat. Revoking a token cannot retract copies already downloaded. Device budgets reset on restart. Login, pairing and lockout state persist in SQLite. A reverse proxy should limit concurrent connections, body times and unauthenticated traffic. See [accounts](accounts.md) for session and token policies.
 
 ## Durable writes
 
@@ -25,7 +25,7 @@ umask 077
 node -e "require('node:fs').writeFileSync('storage.key',require('node:crypto').randomBytes(32).toString('hex'),{flag:'wx',mode:0o600})"
 ```
 
-Mount this file read-only. Configure `atRestKeyFile` to point to it. Never reuse the workspace key. The server derives a per-file key with HKDF-SHA256, a random 32-byte salt and a format label. Each 64 KiB chunk uses AES-256-GCM with its own 96-bit index nonce and 16-byte tag. A range read verifies each touched chunk before releasing its bytes using [Node crypto](https://nodejs.org/docs/latest-v24.x/api/crypto.html). The implementation does not protect against a compromised running service or malicious changes to the metadata database.
+Mount this file read-only. Configure `atRestKeyFile` to point to it. Never reuse the encryption key. The server derives a per-file key with HKDF-SHA256, a random 32-byte salt and a format label. Each 64 KiB chunk uses AES-256-GCM with its own 96-bit index nonce and 16-byte tag. A range read verifies each touched chunk before releasing its bytes using [Node crypto](https://nodejs.org/docs/latest-v24.x/api/crypto.html). The implementation does not protect against a compromised running service or malicious changes to the metadata database.
 
 The volume records the mode and a key check value. A mismatch prevents startup. Do not change the mode or replace a key on a populated volume. Keep a separate protected copy of the key. Losing it requires rebuilding the server copy from devices that still hold the data.
 

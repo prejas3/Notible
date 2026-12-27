@@ -2486,7 +2486,7 @@ export function prepareNotice(sync, next, disconnect = false) {
       await publishMove(old, decodeKey(key), local.deviceId, place);
     } catch {
       sync.moveFailed = true;
-      sync.context.ui.notice(t("Other devices could not be notified. Change the sync location on each device."), { timeoutMs: 15000 });
+      sync.context.ui.notice(t("We couldn't tell your other devices about the new place. Change it on each of them."), { timeoutMs: 15000 });
     }
   };
 }
@@ -2819,7 +2819,7 @@ async function switchTarget(sync, next, _key, { disconnect = false, account } = 
     sync.moveFailed = false;
     await notify?.();
     sync.remote = transport(sync.context, next);
-    sync.setStatus("idle", t("Never synchronised."));
+    sync.setStatus("idle", t("Not synced yet."));
   } finally { sync.switching = false; }
   sync.watchFolder?.();
   if (previous && previous.id !== next?.id) await data.sync.folder?.forget(previous.id).catch(() => {});
@@ -2832,8 +2832,8 @@ const pairingFields = ["key", "syncServer", "syncFolder", "deviceName", "refresh
 const privateField = key => pairingFields.includes(key) || key.startsWith("pendingVaultKey:");
 function pairingFailure(key) {
   const error = new Error(key
-    ? t("Could not save or verify protected pairing data. Sync is paused. Save your key privately and restart Notible.")
-    : t("Could not save or verify protected pairing data. Sync is paused. Restart Notible."));
+    ? t("Could not save or check the protected connection data. Sync is paused. Save your encryption key and restart Notible.")
+    : t("Could not save or check the protected connection data. Sync is paused. Restart Notible."));
   Object.defineProperty(error, "recoveryKey", { value: key });
   return error;
 }
@@ -2884,7 +2884,7 @@ export async function recoverPairing(context, reset) {
     // including the restore guard, instead of discarding readable data.
     const readable = () => api.read().then(() => true, () => false);
     if (await readable()) return pairingStorage(context.storage, api);
-    if (!await context.ui.confirm(t("Remove the saved pairing and key from this device? Your notes will stay here. You may need the key from another device to open existing data."), {
+    if (!await context.ui.confirm(t("Remove the saved connection and encryption key from this device? Your notes stay here. You may need the key from another device to open existing data."), {
       title: t("Set up Sync again"), confirmLabel: t("Set up Sync again"), danger: true,
     })) return null;
     if (await readable()) return pairingStorage(context.storage, api);
@@ -2973,7 +2973,7 @@ export class Sync {
     this.remote = transport(context, this.target);
     this.applying = false;
     this.openObjectId = null;
-    this.status = { state: "idle", text: t("Never synchronised.") };
+    this.status = { state: "idle", text: t("Not synced yet.") };
     this.listeners = new Set();
   }
 
@@ -3232,7 +3232,7 @@ export class Sync {
     // merges already committed when a later step (export, media, upload) fails.
     const events = [];
     try {
-      this.setStatus("busy", t("Synchronising…"));
+      this.setStatus("busy", t("Syncing…"));
       this.pageError = this.retryAt = null;
       this.waiting = [];
       this.keyProblem = null;
@@ -3410,7 +3410,7 @@ export class Sync {
         this.pushedDigest = digest;
         this.context.storage.set("lastPush", Date.now());
       }
-      if (held?.size) throw new Error([t("A local note was held back. Try synchronising again."), ...notes].join(" "));
+      if (held?.size) throw new Error([t("A local note was held back. Sync again."), ...notes].join(" "));
 
       if (this.returnMove) await publishMove(this.remote, key, local.deviceId, null, Math.max(Date.now(), this.returnMove.time + 1));
       this.context.storage.set("lastSync", Date.now());
@@ -3429,7 +3429,7 @@ export class Sync {
       if (this.remote.conflicted) notes.push(t("Ignored conflicted copies in the sync folder."));
       this.lastResult = [detail || t("Nothing new on either side"), this.remote.conflicted ? t("Ignored conflicted copies in the sync folder.") : null].filter(Boolean).join(" · ");
       if ((this.context.storage.get("pendingSince") ?? Infinity) <= started) this.context.storage.delete("pendingSince");
-      if (this.placeProblem?.code === "moved") this.setStatus("error", t("Another device may have moved. Check its sync location. Sync here continues."), notes);
+      if (this.placeProblem?.code === "moved") this.setStatus("error", t("Another device may now sync in another place. Check it in its Sync settings. Sync here continues."), notes);
       else if (this.unread.length) this.setStatus("error", unreadText(this.unread), notes);
       else if (refused || this.strangeKey) this.setStatus("error", this.strangeKey
         ? t("The key file here doesn’t open any notes. Sync goes on with the key this device has. Don’t add another device yet.")
@@ -5189,7 +5189,7 @@ export default {
         context = { ...context, storage };
       } catch (error) {
         const key = error?.recoveryKey ?? context.storage.get("key");
-        context.ui.notice(t("Notible can’t read the saved pairing on this Windows account. Your notes are safe. Retry to keep the pairing."));
+        context.ui.notice(t("Notible can’t read the saved connection on this Windows account. Your notes are safe. Try again to keep the connection."));
         this._disposables = [context.settings.register({
           id: "sync", title: t("Account & sync"),
           mount: ({ container }) => this._sync || this._recovery

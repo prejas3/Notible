@@ -28,7 +28,14 @@ Turn built-in plugins on and off, install from the market, and change each plugi
 
 ## Sync
 
-When Notible Sync or Sync Simple is on, its settings have their own section here, **Sync**: your account, the workspace key and how often it synchronises.
+When Notible Sync or Sync Simple is on, it has its own section here, **Sync**. It says whether everything is synced, when it last was and which devices take part, and what to do if something is wrong.
+
+- **First device:** choose **No, this is the first** and a place where your devices meet: your own server, Google Drive or a shared folder. Then save the **encryption key**, in a password manager or on paper. Nobody can recover it for you.
+- **Next device, with your own server:** on a device that syncs choose **Add a device** and copy the link. On the new one choose **Yes, connect this device** and paste it. The link contains your key, so don't show it to anyone.
+- **Next device, with Google Drive or a folder:** choose **Yes, connect this device**, the same place, and paste the encryption key.
+- **Sync Simple** has no key to copy: choose the same place on each computer. Whoever can open that place can read your notes.
+
+Make a backup before you connect a device that already has notes. **Change place…** moves this device to another place, and **Disconnect…** ends sync on it. Your notes stay on the device in both cases.
 
 ## AI assistants
 

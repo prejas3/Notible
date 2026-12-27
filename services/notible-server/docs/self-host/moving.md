@@ -10,27 +10,36 @@ Complete [server setup](lan.md) and create an owner before moving a device. For 
 
 ## TLS and first connection
 
-The first device claims an empty vault with a small encrypted marker that remains after disconnecting. If two devices start together, only one new key can win. Wait for that device to finish, then use its **Add a device** link on the other computer. Keep the key even after the last device disconnects. Use a new vault to start over with another key.
+The first device claims an empty vault with a small encrypted marker that remains after disconnecting. If two devices start together, only one new key can win. Wait for that device to finish, then connect the other computer with a link from **Add a device**. Keep the key even after the last device disconnects. Use a new vault to start over with another key.
 
-1. Back up the local workspace, including media and local history. If you already use Drive or a folder, finish editing, close open notes and click **Synchronise now** on each device. Run it again on the first device to collect the last changes. Resolve outstanding warnings before switching. Keep the old encrypted files as a fallback.
-2. In the server panel open **Pairing**, select the correct account and vault, then create a single-use code. On your first computer select **Use own server**. Review the counts of items, images and plugin records. Enter the sync address and code. Use **Behind Cloudflare Access** only if your operator configured it.
-3. Choose **Check server**. Compare a self-signed certificate fingerprint with the operator's trusted console. For public HTTPS, verify the hostname and trusted certificate. Stop if anything differs.
-4. Choose **Pair this device** and approve the native prompt. For an active Drive or folder target the app runs one final sync before switching. It uses one destination at a time. Other devices stay on their original target until you move them.
-5. Wait for **Workspace transferred**. The first run merges peer snapshots by object ID and sends encrypted managed images and a full encrypted snapshot. If it stays pending, open **Synchronise**, read the error and choose **Synchronise now** after correcting the problem. Keep the old copies and avoid editing on another device until the transfer finishes.
+1. Back up the local workspace, including media and local history. If you already use Drive or a folder, finish editing, close open notes and choose **Sync now** on each device. Run it again on the first device to collect the last changes. Look at **What is waiting, and why** before switching. Keep the old encrypted files as a fallback.
+2. In the server panel open **Add a device**, select the correct account and vault, and create a code. It works once, for 10 minutes.
+3. On your first computer open **Settings → Sync**. If nothing syncs yet, choose **No, this is the first**. If it already uses Drive or a folder, open its place under **Details**, choose **Change place…** and then **No, this is the first**. Choose **Own server** and type the address and the code. Behind Cloudflare Access, see [its guide](cloudflare.md) for the service token.
+4. Compare the certificate fingerprint with the one in the server panel, tick **The fingerprints are the same** and go on. For public HTTPS, check the hostname. Stop if anything differs.
+5. Read **What we will send**, choose **Connect and send** and approve Notible's question. A device that already syncs does one more sync in the old place first. If that sync fails, the page names what wasn't sent and lets you try again, go on or cancel. A device uses one place at a time, and the others stay in the old place until you change it on them. They are told that this one moved.
+6. Wait for **Everything is synced**. Until then the page shows how many images were sent. If the first transfer stops, it says why and offers **Continue**. Avoid editing on another device until it finishes.
 
 ## Secrets and additional devices
 
-The pairing code authorizes a device. The workspace key decrypts the data. A local-only device creates a key automatically for an empty vault. An already paired device reuses its existing key. Open **Workspace key**, save that key in a password manager and keep a separate offline copy. A password reset on the server cannot recreate it.
+A code lets a device in. The **encryption key** opens the data. The first device creates the key, unless it already has one from an earlier place, which stays the same. Save it when the page asks: in a password manager, with a separate offline copy. You find it again under **Settings → Sync → Encryption key**. A password reset on the server cannot recreate it, and nobody can recover it for you.
 
-Choose **Join an existing vault**. On the connected device open **Settings → Sync → Own server → Add a device**. Paste the private link on the new device. For manual entry use the server address, an eight-character pairing code and the 52-character **Workspace key**. Dashes and case are optional. Use **Show key** in private to check it. A correctly formatted but wrong key can use up the code. Request another code after correcting the key.
+To connect the next device:
 
-Back up both devices before pairing. Sync downloads the vault, merges by ID and uploads the result. Distinct items stay, even if they share a title. For overlapping edits the newer version wins and the older may become a conflict copy. Deletions travel too. Trashed notes stay in the Trash on first join. Sync saves unsent edits as conflict copies if a note is deleted. On first join or rejoining, notes deleted on one device may return as copies. This protection applies only to notes.
+1. On a device that already syncs open **Settings → Sync → Add a device**. Copy the link and move it safely. It works once, for 10 minutes, and contains your encryption key, so don't show it to anyone. Clear the clipboard afterwards.
+2. On the new device open **Settings → Sync**, choose **Yes, connect this device** and paste the link.
+3. Read **What happens to your notes** and choose **Connect and merge**. Make a new link for each device.
 
-On the first device choose **Add a device**. On the second device open its existing workspace, select **Use own server** and paste the full one-time link in the pairing field. Check the server and pair. Generate a new link for each device. The link can include the workspace key after `#`. Share it privately and clear the clipboard afterwards.
+If you can't move a link, choose **I have a code and key** on the new device. Type the server address, the 8-character code from the server panel or from **Add a device**, and the 52-character encryption key. Dashes and case don't matter, and the page counts the characters. A key of the right length that isn't yours can use up the code: make another one after correcting the key.
 
-To restore onto an empty device, follow the same steps with a fresh link. Wait for the transfer to finish before opening notes. You do not need to import a backup first.
+Back up both devices first. Sync merges by ID. Different notes all stay, even with the same title. If the same note changed in two places, the newer version wins and the older may stay beside it as a conflict copy. Deletions travel too. Notes in the Trash stay there the first time. Notes deleted on one device may come back as copies when a device connects for the first time or again. This protection covers notes only.
 
-If **Add a device** stays disabled after the transfer, the server may lack invitation support. Create another code in the admin panel and use the first device's workspace key when prompted. If the key differs, confirm the destination first. Open **Show old workspace key** and save it privately to retain access to old Drive or folder snapshots. Choose **Use the vault key and merge** only if you intend to combine the workspaces. Cancelling leaves the original key active. If verification used up a code, generate a fresh one. Never replace a key just to dismiss a warning.
+To restore onto an empty device, follow the same steps with a new link. Wait for the transfer to finish before opening notes. You do not need to import a backup first.
+
+If the server can't make links yet, update it to Notible Server 1.0 or later, or use a code and the key. If the new device already has another encryption key, the page says so. The old key still opens the data in the old place, so save it first. Choose **Use the server's key and merge** only if you want to join the two sets of notes.
+
+## The same server under a new address
+
+You moved the server to a domain, a VPN address or another port? Choose **Change place…** on each device, then **Yes, connect this device**, and use a new link or code with the new address. The encryption key stays the same, and your other devices keep syncing under the old address until you change them.
 
 ## Hardening checklist
 
@@ -43,10 +52,10 @@ If **Add a device** stays disabled after the transfer, the server may lack invit
 
 Open a large note, nested page, image, whiteboard and trashed item on both devices. Compare the item counts and plugin records. Edit a test note on each computer in turn and check that both see the changes. Existing IDs merge. Independent imports with different IDs remain separate. If the same field changed on both devices, check the conflict notice and compare both versions before removing a copy.
 
-For a public endpoint, test `curl -fsS https://notes.example.com/v1/info` and check that `nc -vz -w 3 notes.example.com 7444` fails from outside the operator network. For LAN, use the [verified certificate](lan.md) and check 7444 from a guest device. Check the server's device list and remove abandoned pairings.
+For a public endpoint, test `curl -fsS https://notes.example.com/v1/info` and check that `nc -vz -w 3 notes.example.com 7444` fails from outside the operator network. For LAN, use the [verified certificate](lan.md) and check 7444 from a guest device. Open **Devices** in the server panel and remove devices you no longer use.
 
 ## Rollback
 
-Finish a successful sync and back up each device first. Select **Disconnect** in **Own server**. The app keeps the local workspace and key, syncs once more, attempts to remove that device's pairing, and stops server sync. The encrypted snapshot stays on the server. Sync plugins up to 0.5.2 delete it, so with those, disconnecting the last device can remove the last current snapshot. If the server was offline, revoke the device in the admin panel. Keep an independent backup.
+Finish a successful sync and back up each device first. Save the encryption key, then choose **Settings → Sync → Disconnect…**. The app syncs once more, removes the device from the server and removes the key from this device. Your notes stay. The encrypted snapshot stays on the server. Sync plugins up to 0.5.2 delete it, so with those, disconnecting the last device can remove the last current snapshot. If the server didn't answer, the page says so: remove the device in the server panel under **Devices**. Keep an independent backup.
 
-To stay local, leave sync disconnected. To switch back, choose the previous folder or sign in to Drive explicitly. Start with the most complete device, verify the original key, synchronise and inspect changes before repeating on other devices. The old location may contain edits made since the switch.
+To stay local, leave sync disconnected. To switch back, use **Change place…** and choose the previous folder or Google Drive. Start with the most complete device, sync and look at the changes before you do the same on the others. The old location may contain edits made since the switch.

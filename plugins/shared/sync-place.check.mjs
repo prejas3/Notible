@@ -44,7 +44,7 @@ export async function checkPlaces(plugin, simple) {
       const a = returning(first, first);
       const b = returning(second, second);
       if (simple) await a.run();
-      else await assert.rejects(a.run(), /Another device moved/);
+      else await assert.rejects(a.run(), /Another device now syncs in another place/);
       assert.equal(a.placeProblem.device, second);
       assert.equal(blobs.has(`device-${first}-${first}.json`), simple);
       const moves = await readMoves(remote, key);
@@ -61,18 +61,18 @@ export async function checkPlaces(plugin, simple) {
     // A disk cloned before the move shares the installation mark but
     // reconnects with a different device ID and never published this notice.
     const clone = returning("clone", "same-profile");
-    await assert.rejects(clone.run(), /Another device moved/);
+    await assert.rejects(clone.run(), /Another device now syncs in another place/);
     const restored = returning("after", "same-profile");
     restored.context.storage = new Map(saved);
     const peer = returning("peer", "other-profile");
-    await assert.rejects(peer.run(), /Another device moved/);
+    await assert.rejects(peer.run(), /Another device now syncs in another place/);
     await restored.run();
     await peer.run();
     assert.equal((await readMoves(remote, key)).get("before").place, null);
     // Remembering an earlier move by that ID must not authorize a later one.
     const later = (await readMoves(remote, key)).get("before").time + 1;
     await publishMove(remote, key, "before", "folder", later);
-    await assert.rejects(restored.run(), /Another device moved/);
+    await assert.rejects(restored.run(), /Another device now syncs in another place/);
     assert.equal((await readMoves(remote, key)).get("before").place, "folder");
     blobs.clear();
     await publishMove(remote, key, "after", "folder");
@@ -81,7 +81,7 @@ export async function checkPlaces(plugin, simple) {
     await assert.rejects(restored.run(), /offline/);
     assert.equal((await readMoves(remote, key)).get("after").place, "folder");
     assert.equal(restored.placeProblem.device, "peer");
-    await assert.rejects(peer.run(), /Another device moved/);
+    await assert.rejects(peer.run(), /Another device now syncs in another place/);
     restored.remote = remote;
     await restored.run();
   }

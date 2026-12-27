@@ -117,12 +117,12 @@ The in-app market can install more plugins. Themes and language packs use their 
 
 ## Self-hosting
 
-Notible keeps your notes on your computers. To sync them without Google Drive, run **Notible Server** yourself: on a home server, a Proxmox VM or LXC, a NAS or a rented Linux machine. Devices upload encrypted snapshots, and the workspace key never leaves them.
+Notible keeps your notes on your computers. To sync them without Google Drive, run **Notible Server** yourself: on a home server, a Proxmox VM or LXC, a NAS or a rented Linux machine. Devices send encrypted copies, and the server never gets the encryption key.
 
 - Image: `ghcr.io/prejas3/notible-server` for amd64 and arm64, signed with cosign and shipped with an SBOM.
 - Source, releases and guides: [prejas3/notible-server](https://github.com/prejas3/notible-server). The server has its own version numbers. Notible 1.3 works with Notible Server 1.0 and later v1 servers.
 - Guides: [installation](https://github.com/prejas3/notible-server/blob/main/docs/install.md), [Docker](https://github.com/prejas3/notible-server/blob/main/docs/docker.md), [Proxmox](https://github.com/prejas3/notible-server/blob/main/docs/proxmox.md), [private or public access with TLS](https://github.com/prejas3/notible-server/blob/main/docs/self-host/README.md), [backups](https://github.com/prejas3/notible-server/blob/main/docs/backups.md), and [moving an existing Notible to your own server](https://github.com/prejas3/notible-server/blob/main/docs/self-host/moving.md).
-- In Notible, open **Settings → Sync → Use own server** with the Sync plugin 0.5.0 or later. **Choose sync folder** syncs through a NAS share or a Syncthing folder without any server.
+- In Notible, open **Settings → Sync** with the Sync plugin and choose **Own server**. **Shared folder** syncs through a NAS share or a Syncthing folder without any server.
 
 The server's source also lives in this repository under [`services/notible-server/`](services/notible-server/).
 

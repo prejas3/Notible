@@ -1,31 +1,36 @@
 # Notible Sync Simple
 
-## Choose a destination
+## Choose a place
 
-Google Drive remains the default. On Windows with folder support, open
-**Settings → Sync → Choose sync folder** and select the same parent folder
-on each computer. It can be a NAS share, USB disk or a folder replicated
-by Syncthing or Nextcloud. Notible creates a **Notible Sync Simple** subfolder.
-**Anyone with folder access can read and modify the workspace.** Simple
-stores its encryption key alongside the encrypted snapshots. Let the first
-sync finish replicating before connecting another device.
+Your devices meet in one place: Google Drive or a shared folder. Open
+**Settings → Sync** and choose it. Each device uses one place at a time.
 
-The database stays local. If a drive goes offline, reconnect it and choose
-**Synchronise now**. Network notifications and exclusive creation depend
-on the filesystem. Sync also polls and ignores provider conflict copies.
-The exchange supports 64 MiB per file, 20,000 files and 1 GiB total.
-**Use Google Drive** switches back and leaves the folder contents in place.
+**Shared folder** (Windows): select the same parent folder on each computer. It
+can be a NAS share, a USB disk or a folder replicated by Syncthing or
+Nextcloud. Notible creates a **Notible Sync Simple** subfolder. **Anyone with access to the
+folder can read and change your notes.** Simple stores its encryption key beside
+the encrypted files. Let the first sync finish before you connect another
+computer.
+
+The database stays local. If the folder goes offline, bring it back and choose
+**Try now**. Network notifications and exclusive creation depend on the
+filesystem. Sync also polls and ignores provider conflict copies. A folder
+holds up to 64 MB per file, 20,000 files and 1 GB in all.
+
+**Change place…** (under **Details**) moves this device: it syncs once more in the
+old place, says what wouldn't come along, and only then switches. The old files stay
+where they are. Your other devices are told that this one moved.
 
 ## Google Drive
 
 **Convenience instead of privacy.** This plugin syncs your workspace without
-pairing devices: the encryption key sits on your Drive next to the snapshots,
+connecting devices to each other: the encryption key sits on your Drive next to the snapshots,
 so **anyone who signs in to that Google account can read and overwrite the
 workspace**. You install it, sign in on the second machine and it works;
 there is nothing to copy.
 
 If you want the key never to leave your devices, use **Notible Sync**
-(`plugins/notible-sync`), the same plugin with pairing.
+(`plugins/notible-sync`), the same plugin with a key of your own.
 
 > **The price, stated plainly.** This mode **does not protect your notes from
 > anyone with access to that Google account.** Such a person, Google
@@ -86,11 +91,11 @@ not as a guess that "the object is missing, so it was deleted".
 
 ## First run
 
-1. On the first device: Settings → Plugins → Notible Sync Simple →
-   **Sign in with Google**.
+1. On the first device: **Settings → Sync**, choose **Google Drive**, sign in and
+   connect.
 2. On the second device: the same, with the same account. There is nothing to
    copy.
-3. **Synchronise now** on both sides.
+3. **Sync now** on both sides.
 
 The order of the first clicks does not matter. Nothing is merged and nothing
 disappears: if you have an "Acme" project on both machines, you end up with
@@ -112,8 +117,8 @@ plugins apart, so once this is on, **every** installed plugin can read your
 pasted images and send them anywhere. Keep it on only while you sync, and
 only with plugins you trust.
 
-Without it everything else works as usual: notes travel, and the status says
-"images not sent" once.
+Without it everything else works as usual: notes travel, and the page lists the
+notes whose images are waiting, and why.
 
 What it does not do: an image deleted on one machine **does not disappear**
 from Drive or from the other machine. A file tombstone would be another path
@@ -125,7 +130,7 @@ to unrecoverable data loss, while an orphaned image only costs space.
 - **It does not merge duplicates.** That is a separate feature, not written yet.
 - **It is not real time.** By default it syncs automatically: at start-up,
   about a minute after a change and every N minutes (this can be turned off).
-  The panel shows when each device last sent changes.
+  The page shows when each device last sent changes.
 - **Editing on two devices at once.** A note edited on two devices between
   syncs usually keeps both changes: different paragraphs, titles and
   properties merge, and tables merge cell by cell. A conflict copy
@@ -165,12 +170,12 @@ at `drive.file`.
 response on `127.0.0.1`, the flow meant for desktop apps.
 
 **After restoring any database backup**, Sync pauses to prevent an older
-snapshot from replacing newer data. You can show and copy the saved key in
-Sync settings. Choose **Connect as a new device** to start setup again with
+snapshot from replacing newer data. The key is beside the
+notes in the shared place. Choose **Connect as a new device** to start setup again with
 fresh sync history. Deleted notes may return as conflict copies.
 
-**Local pairing data**. On Windows with protected pairing, Notible saves the
-key, device name, destination and Google refresh token in a local encrypted
+**Local connection data**. On Windows, Notible saves the
+key, device name, place and Google refresh token in a local encrypted
 record. The plugin verifies the new copy before removing the old one.
 Older Core versions use WebView storage, which other plugins can read and
 which can lose recent changes in a crash. Sign out to revoke Google access.

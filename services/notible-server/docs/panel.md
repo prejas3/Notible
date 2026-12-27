@@ -2,7 +2,7 @@
 
 Open **https://localhost:7444/** on the server. Use the actual management hostname and port if you changed them. The sync listener defaults to 7443 and does not serve the panel. The previous /backups address opens the Backups page. The panel is English only. It follows the system colour scheme until you choose Paper or Night. Only the theme preference is stored in browser local storage.
 
-The panel runs from the installed server. It loads no remote scripts, fonts or styles. It never asks for a workspace key and has no reader for notes or attachments. Usernames, vault IDs, addresses, device names and retained history are private metadata. Protect screenshots and log exports accordingly.
+The panel runs from the installed server. It loads no remote scripts, fonts or styles. It never asks for your encryption key and has no reader for notes or attachments. Usernames, vault IDs, addresses, device names and retained history are private metadata. Protect screenshots and log exports accordingly.
 
 ## Finish setup on Status
 
@@ -10,7 +10,7 @@ After creating the owner, sign in and open **Status**. The checklist shows the s
 
 Choose a plan in **Exposure**. Start with [pinned LAN access](self-host/lan.md) and add [Tailscale Serve](self-host/tailscale.md) for private remote access. The selection records your plan without changing listeners or firewall rules. Follow the linked guide on the host and check access from a client.
 
-Use **Pairing** to connect your [first device](self-host/moving.md). Review the destination in **Storage**, then use **Backups → Back up now**. Select **Test restore** on a saved backup to exercise recovery without replacing live data. **Verify** alone does not complete this step. See [backup operations](backups.md).
+Use **Add a device** to connect your [first device](self-host/moving.md). Review the destination in **Storage**, then use **Backups → Back up now**. Select **Test restore** on a saved backup to exercise recovery without replacing live data. **Verify** alone does not complete this step. See [backup operations](backups.md).
 
 Return to **Status** to check progress. Completed steps disappear. Disk warnings, certificate expiry and the result of a manual update check can still require attention after setup.
 
@@ -38,8 +38,8 @@ The browser session uses a Secure, HttpOnly, SameSite=Strict cookie. Sessions ex
 
 - **Status** reports the running version, uptime, recent device count, logical live bytes, volume space, backup state, certificate and storage warnings. Last seen is authenticated activity. Last snapshot is the current device file's write time, which can reflect a restore. Use Refresh after a CLI operation.
 - **Users** creates members and displays their initial recovery sheet once. Deliver it privately. Set a combined live quota in bytes, with zero meaning unlimited. Disabling a member revokes access. Re-enabling does not revive credentials. A member reset invalidates sessions and TOTP and issues a new sheet.
-- **Devices** groups devices by user. App versions come from authenticated Notible user agents observed since startup. Unknown means the client did not report one or has not contacted this process. The IP is the recorded pairing address. Rename, revoke one device or sign out all devices of a user. Pair again after revocation.
-- **Pairing** generates a single-use code for the selected account and vault. Enter it before the countdown expires. Verify the server fingerprint independently. Transfer the E2E key separately between trusted devices.
+- **Devices** groups devices by user. App versions come from authenticated Notible user agents observed since startup. Unknown means the client did not report one or has not contacted this process. The IP is the address the device connected from. Rename or remove one device, or remove all devices of a user. A removed device keeps its notes and can connect again with a new link or code.
+- **Add a device** shows the steps for a link from a device that already syncs, and creates a single-use code for the selected account and vault. Type the code in Notible before the countdown expires. Compare the server's fingerprint on both screens. Every device after the first also needs the encryption key, which only your devices have.
 - **Tokens** issues server:read, server:admin or vault-specific read-ciphertext tokens. Choose 30, 90 or 365 days, or no expiry. Save the token immediately. After dismissal only its identifier, scope and expiry remain available. Revoke unused tokens. See [scope details](accounts.md#script-tokens).
 - **Storage** shows paths, vault usage, retention and up to 500 recent retained device snapshots. Pause the affected device before restoring a revision. The server publishes the selected ciphertext as a new revision. For storage moves select a host-approved target. Environment and secret overrides remain locked.
 - **Backups** runs, verifies, tests and restores server versions. Confirm a whole-server restore only after protecting an independent copy. It replaces accounts and workspaces, takes a safety copy and invalidates credentials. Verify the result before reclaiming retired files. See [recovery procedures](backups.md).

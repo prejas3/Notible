@@ -4,7 +4,7 @@ See the [browser owner panel](panel.md) for setup, security, access guides and a
 
 ## Ownership and first use
 
-Each account starts with a private vault. The owner manages accounts, policies and device authorization. A member can create additional vaults, pair devices into their vaults and revoke their own devices. A paired credential identifies one device record in one vault. Pair separately for another vault. A vault never contains a server-readable workspace key. **Keep the workspace recovery key separately from the account recovery sheet.**
+Each account starts with a private vault. The owner manages accounts, policies and device authorization. A member can create additional vaults, pair devices into their vaults and revoke their own devices. A paired credential identifies one device record in one vault. Pair separately for another vault. A vault never contains a server-readable encryption key. **Keep the workspace recovery key separately from the account recovery sheet.**
 
 Choose one bootstrap method.
 
@@ -48,9 +48,9 @@ TOTP uses [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238.html), SHA-1, six di
 ## Pair a device
 
 1. Obtain the vault ID using `GET me` or `user list`. Create a code using `POST pair` on the admin listener or `device pair VAULT` locally. The code has eight grouped base32 characters, expires in ten minutes and can be used once.
-2. Give the new device the sync URL, verified TLS fingerprint and pairing code through a private channel. A trusted device can append the workspace key locally in the fragment of a pairing link. The server issues only the code. Never submit the key, a complete pairing URL or its fragment.
+2. Give the new device the sync URL, verified TLS fingerprint and pairing code through a private channel. A trusted device can append the encryption key locally in the fragment of a pairing link. The server issues only the code. Never submit the key, a complete pairing URL or its fragment.
 3. On the sync listener send `POST /v1/pair` with `{"code":"ABCD-EFGH","name":"Device 2"}`. Only these fields are accepted. Use a generic name. The result contains `device`, `vault`, credential `id`, `token`, `scope` and `expires`. Store the token in the device credential store. Name the device snapshot using `device`, not the credential ID.
-   A paired device can make a code for its own vault with `POST /v1/devices/me/pair` (Notible's **Add a device**). It builds the pairing link itself, with the workspace key in the fragment, so the key never reaches the server. Five codes per minute per device. Revoking that device does not revoke devices it added. Review the device list.
+   A paired device can make a code for its own vault with `POST /v1/devices/me/pair` (Notible's **Add a device**). It builds the pairing link itself, with the encryption key in the fragment, so the key never reaches the server. Five codes per minute per device. Revoking that device does not revoke devices it added. Review the device list.
 4. Send the token as `Authorization: Bearer …` on sync calls. Device tokens start with `nts_d_` and carry 32 random bytes encoded as base64url. Each use refreshes a 180-day sliding expiry. `POST /v1/devices/me/rotate` returns a replacement. The prior token remains valid for five minutes for retries. Revocation overrides this window.
 
 ## Script tokens
@@ -96,6 +96,6 @@ Token creation defaults to 30 days. History lists retained revisions. Restore ap
 ## Recovery decisions
 
 - **Lost password or authenticator.** Sign in with an unused recovery code and set a new password. Alternatively use the local reset command with a new password file. The owner is the default target. Re-enroll TOTP, save the replacement sheet and review issued tokens. Password changes alone do not revoke device or API credentials.
-- **Lost device.** Revoke its ID now. Re-pair a replacement using a new code and the workspace key from a trusted device or offline recovery sheet. Revocation cannot erase the lost device's local data or replace a compromised workspace key.
-- **All devices lost.** The server can return encrypted data to a newly paired device. It cannot return the key. Account recovery codes cannot decrypt notes. Without the workspace key the data is unrecoverable.
+- **Lost device.** Revoke its ID now. Connect a replacement with a new code and the encryption key from a trusted device or offline recovery sheet. Revocation cannot erase the lost device's local data or replace a compromised encryption key.
+- **All devices lost.** The server can return encrypted data to a newly paired device. It cannot return the key. Account recovery codes cannot decrypt notes. Without the encryption key the data is unrecoverable.
 - **Server lost.** Existing devices keep their local workspaces. Rebuild and re-pair them, or recover the server data and any separate at-rest key. Verify new certificate pins out of band.

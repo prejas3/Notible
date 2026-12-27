@@ -146,12 +146,12 @@ assert.ok(!new TextDecoder().decode(sealed).includes("dev-1"), "the device id mu
 // The whole peer-authentication story rests on these two.
 await assert.rejects(
   unseal(crypto.getRandomValues(new Uint8Array(32)), sealed),
-  /not written by a paired device/,
+  /not written by one of your devices/,
   "a snapshot sealed under another key must be refused",
 );
 const tampered = Uint8Array.from(sealed);
 tampered[tampered.length - 1] ^= 1;
-await assert.rejects(unseal(key, tampered), /not written by a paired device/, "a flipped bit must be refused");
+await assert.rejects(unseal(key, tampered), /not written by one of your devices/, "a flipped bit must be refused");
 
 // Migration must never silently replace the key or write to an unrelated vault.
 for (const committed of [false, true]) {
@@ -167,7 +167,7 @@ assert.throws(() => migrationKey(encodeKey(key), typed, ""), /differs/);
 assert.throws(() => migrationKey(null, "", typed.slice(1)), /52/);
 const occupied = { list: async () => [{ id: "snapshot" }], download: async () => sealed };
 await verifyDestination(occupied, encodeKey(key));
-await assert.rejects(verifyDestination(occupied, encodeKey(raw)), /does not match/);
+await assert.rejects(verifyDestination(occupied, encodeKey(raw)), /does not open the data/);
 await assert.rejects(verifyDestination(occupied), /key is missing/);
 // Joining must fail before changing the local selection, even after a
 // successful first download. Exercise only the existing read-only preflight.
@@ -184,7 +184,7 @@ await assert.rejects(verifyDestination(occupied), /key is missing/);
   };
   await assert.rejects(verifyDestination(remote, encodeKey(key), local), /connection interrupted/);
   assert.deepEqual([...local], before);
-  await assert.rejects(verifyDestination(remote, encodeKey(raw), local), /does not match/);
+  await assert.rejects(verifyDestination(remote, encodeKey(raw), local), /does not open the data/);
   assert.deepEqual([...local], before);
 }
 const empty = { list: async () => [], mediaFolderId: async () => "media/" };
@@ -215,11 +215,11 @@ const empty = { list: async () => [], mediaFolderId: async () => "media/" };
   assert.equal(puts, 2);
   const winners = results.filter(r => r.status === "fulfilled");
   assert.equal(winners.length, 1);
-  assert.match(results.find(r => r.status === "rejected").reason.message, /already contains data/);
-  await assert.rejects(join("b", encodeKey(raw)), /does not match/);
+  assert.match(results.find(r => r.status === "rejected").reason.message, /already data/);
+  await assert.rejects(join("b", encodeKey(raw)), /does not open the data/);
   assert.equal(await join("b", winners[0].value), winners[0].value);
 }
-await assert.rejects(verifyDestination({ ...empty, list: async prefix => prefix ? [{ id: "media" }] : [] }), /already contains data/);
+await assert.rejects(verifyDestination({ ...empty, list: async prefix => prefix ? [{ id: "media" }] : [] }), /already data/);
 
 // --- dangerous keys are stripped
 // Asserting on Object.prototype here would pass with a plain JSON.parse too,

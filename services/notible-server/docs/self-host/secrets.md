@@ -31,7 +31,7 @@ docker compose exec -T notible-server notible-server token list
 docker compose exec -T notible-server notible-server token revoke TOKEN_ID
 ```
 
-Use [management MCP](../mcp.md) only for administration. Device tokens come from the panel's Pairing page and a code redeemed by the client. Never invent them or give a client an owner token. Workspace keys travel device to device. Generate Tailscale auth keys, DNS API tokens, tunnel credentials and Access service tokens in their providers' consoles, scoped to a single purpose. Store them in restricted files, rotate on suspected exposure and revoke old grants.
+Use [management MCP](../mcp.md) only for administration. Device tokens come from the panel's **Add a device** page and a code redeemed by the client. Never invent them or give a client an owner token. The encryption key travels from device to device. Generate Tailscale auth keys, DNS API tokens, tunnel credentials and Access service tokens in their providers' consoles, scoped to a single purpose. Store them in restricted files, rotate on suspected exposure and revoke old grants.
 
 ## TLS for a client CA and one client
 

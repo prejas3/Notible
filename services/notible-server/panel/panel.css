@@ -673,3 +673,11 @@ button.nb-button.nb-button-primary:hover {
   user-select: all;
   color: var(--text);
 }
+main ol {
+  margin: 0 0 14px;
+  padding-inline-start: 22px;
+  line-height: 1.6;
+}
+main ol li + li {
+  margin-top: 4px;
+}

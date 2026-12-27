@@ -10,7 +10,7 @@ Keep owner credentials and recovery codes in separate protected stores. The name
 
 ## TLS and first pairing
 
-Read the listening fingerprint and single-use setup code from the server console (`docker compose logs notible-server`) in private. Compare the browser certificate SHA-256 fingerprint **before** entering anything at `https://192.168.1.10:7444`. Create the owner with a unique [password](secrets.md). In Notible choose Own server, check `https://192.168.1.10:7443`, compare the same fingerprint and pair. Preserve /data/tls across restarts.
+Read the listening fingerprint and single-use setup code from the server console (`docker compose logs notible-server`) in private. Compare the browser certificate SHA-256 fingerprint **before** entering anything at `https://192.168.1.10:7444`. Create the owner with a unique [password](secrets.md). In Notible open Settings → Sync, choose **No, this is the first**, then **Own server**, type `https://192.168.1.10:7443` and a code from the panel's **Add a device** page, and compare the same fingerprint. Preserve /data/tls across restarts.
 
 For a command-line check copy only the public leaf after comparing with the console, using a fresh temporary directory.
 
