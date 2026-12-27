@@ -2302,14 +2302,16 @@ class Google {
     const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`;
     const body = new Blob([head, bytes, `\r\n--${boundary}--`]);
     const path = existingId
-      ? `/upload/drive/v3/files/${existingId}?uploadType=multipart&fields=id`
-      : "/upload/drive/v3/files?uploadType=multipart&fields=id";
+      ? `/upload/drive/v3/files/${existingId}?uploadType=multipart&fields=id,modifiedTime`
+      : "/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime";
     const response = await this.api(path, {
       method: existingId ? "PATCH" : "POST",
       headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
       body,
     });
-    return (await response.json()).id;
+    const saved = await response.json();
+    this.uploaded = { id: saved.id, version: saved.modifiedTime };
+    return saved.id;
   }
 
   async delete(fileId) {
@@ -2614,6 +2616,7 @@ export class ServerRemote {
       const response = await this.call("PUT", `blobs/${id}`, data, revision ? `"${revision}"` : "*");
       if (response.status === 200) {
         this.revisions.set(id, JSON.parse(new TextDecoder().decode(fromBase64(response.data))).revision);
+        this.uploaded = { id, version: this.revisions.get(id) };
         return id;
       }
       // Media is named by its content's UUID: already there is done.
@@ -2622,7 +2625,8 @@ export class ServerRemote {
       // response): read its revision again and replace it once.
       if (response.status === 412 && attempt === 0) {
         this.revisions.delete(id);
-        await this.list(prefix);
+        const file = (await this.list(prefix)).find((item) => item.id === id);
+        if (file) await this.recheck?.(file);
         continue;
       }
       throw this.fail(response, "upload");
@@ -2879,6 +2883,56 @@ async function resendImages(sync, key, names, remote, folder) {
 }
 // </sync-unread>
 
+// <sync-own>
+// NO-474: is our own file still the one we sent? A backup put back at the
+// place replaces it with an older one; another installation with the same
+// device id (a Notible folder copied before 1.3.1) replaces it with its own.
+// The same text in both plugins; plugins/shared/sync-own.check.mjs runs it in each.
+
+/**
+ * Two installations share this device id. Core gives this one a new id, and
+ * the usual "Connect as a new device" pause takes over. Nothing is sent.
+ */
+async function pauseCopied(sync) {
+  await sync.context.data.sync.pairing?.copied?.();
+  sync.copied = true;
+  throw Object.assign(new Error(t("Sync pauses when you copy a profile, change workspaces or restore a backup, even the latest one. Your notes are safe here. Connect as a new device to avoid overwriting newer edits.")), { copied: true });
+}
+
+// Only two known marks can differ: files from Sync 0.5.2 and Simple 0.5.16, and an older Core, have none.
+const foreignMark = (snapshot, mark) => isString(mark) && isString(snapshot?.installation) && snapshot.installation !== mark;
+
+/** True: `file` is what we sent last. False: send again. Pauses if another installation wrote it. */
+async function isOurLast(sync, key, file, mark) {
+  if (!file) return false;
+  const { sent } = sync;
+  if (sent?.version && sent.id === file.id && sent.version === file.modifiedTime) return true;
+  let found = null;
+  try { found = await openSnapshot(sync.remote, key, file); }
+  catch (error) { if (error.unread !== "closed") throw error; } // damaged or under an old key: replace it
+  if (foreignMark(found, mark)) await pauseCopied(sync);
+  if (!sent || !found || found.writtenAt !== sent.writtenAt || found.deviceId !== sent.deviceId) return false;
+  sync.sent = { ...sent, id: file.id, version: file.modifiedTime };
+  return true;
+}
+
+/** Replaces our own file, after one more look at who wrote it last. */
+async function sendOwn(sync, key, name, snapshot, checked) {
+  const { remote } = sync;
+  const look = (file) => isOurLast(sync, key, file, snapshot.installation);
+  const now = (await remote.list()).find((file) => file.name === name);
+  if (now && (!now.modifiedTime || now.modifiedTime !== checked?.modifiedTime)) await look(now);
+  const sealed = await seal(key, snapshot);
+  remote.recheck = look; // the server refuses a write over a version we haven't seen
+  remote.uploaded = null;
+  let id;
+  try { id = await remote.upload(name, sealed, now?.id); } finally { remote.recheck = null; }
+  // A folder doesn't tell the version of what we wrote: the next run reads it once.
+  const written = remote.uploaded;
+  sync.sent = { id, version: written && written.id === id ? written.version : undefined, writtenAt: snapshot.writtenAt, deviceId: snapshot.deviceId };
+}
+// </sync-own>
+
 // <sync-last>
 // NO-486: one more sync before Disconnect or a change of place. The same text
 // in both plugins; plugins/shared/sync-last.check.mjs runs it in each.
@@ -3018,7 +3072,7 @@ async function switchTarget(sync, next, initialKey) {
     for (const key of ["peers", "lastSync", "lastPush", "sentAt"]) storage.delete(key);
     sync.pendingNotices?.clear();
     sync.seen = new Map();
-    sync.seenTypes = sync.pushedDigest = undefined;
+    sync.seenTypes = sync.pushedDigest = sync.sent = undefined;
     if (storage.commit) {
       if (!next && previous?.kind === "server") {
         await storage.commit(null);
@@ -3721,6 +3775,34 @@ export async function reconnect(context, recovery) {
   return pairingStorage(context.storage, api);
 }
 
+/** The settings screen: the panel, or the pause while this workspace needs a new connection. */
+function syncScreen(plugin, context, container, recovery) {
+  let panel;
+  const show = () => {
+    panel?.dispose();
+    panel = plugin._sync ? mountPanel(plugin._sync, container) : restoredPanel(plugin, context, container, plugin._recovery ?? recovery);
+  };
+  plugin._showScreen = show;
+  show();
+  return { dispose() { if (plugin._showScreen === show) plugin._showScreen = null; panel.dispose(); } };
+}
+
+/** NO-474: a copied workspace found while running stops Sync like one found at the start. */
+async function stopCopied(plugin, sync, context, settings) {
+  if (plugin._sync !== sync) return;
+  const message = sync.status.text;
+  const recovery = await pairingStorage(context.storage, context.data.sync.pairing).catch(() => null);
+  if (plugin._sync !== sync) return;
+  const others = plugin._disposables.filter((item) => item !== settings);
+  plugin._disposables = [];
+  plugin.onunload();
+  for (const item of others) item.dispose?.();
+  plugin._disposables = [settings];
+  plugin._recovery = recovery?.workspaceChanged ? recovery : { workspaceChanged: true, key: sync.context.storage.get("key") };
+  plugin._showScreen?.();
+  context.ui.notice(message, { timeoutMs: 15000 });
+}
+
 function restoredPanel(plugin, context, container, recovery) {
   const root = element("section", { className: "nsync-safety nsync-restore" }, [element("style", { textContent: styles })]);
   root.append(element("p", { role: "alert", textContent: t("Sync pauses when you copy a profile, change workspaces or restore a backup, even the latest one. Your notes are safe here. Connect as a new device to avoid overwriting newer edits.") }));
@@ -4094,7 +4176,7 @@ export class Sync {
       this.setStatus("error", pairingFailure().message);
       return null;
     }
-    if (this.applying || this.switching) return null;
+    if (this.applying || this.switching || this.copied) return null;
     this.applying = true;
     // SYNC-MERGE-A (Hive #5): forgetLineage waits on this; it settles in the finally below and never rejects.
     this.running = new Promise((resolve) => { this.release = resolve; });
@@ -4116,6 +4198,8 @@ export class Sync {
       const mine = this.remote.ownName?.() ?? `device-${local.deviceId}.json`;
 
       await checkMoves(this, key, local.deviceId);
+      const ownFile = files.find((file) => file.name === mine);
+      const unchanged = await isOurLast(this, key, ownFile, local.installation);
       let pulled = 0;
       let skipped = 0;
       let incomplete = false;
@@ -4178,6 +4262,9 @@ export class Sync {
           const raw = await openSnapshot(this.remote, key, file, unread.patient(file));
           opened += 1;
           const validated = { ...validateSnapshot(raw, types), ...readLineage(raw) };
+          // NO-474: two copies of one folder, each with its own place on the
+          // server. Both see the other; the marks decide which one pauses.
+          if (validated.deviceId === local.deviceId && foreignMark(raw, local.installation) && local.installation > raw.installation) await pauseCopied(this);
           // NO-383: a file left by an earlier pairing of this same device
           // (a re-pair, a server restore) is never applied to itself, and
           // one device's older file never overrides its newer one.
@@ -4241,7 +4328,7 @@ export class Sync {
             peers[validated.deviceId].version = file.modifiedTime;
           }
         } catch (error) {
-          if (placeFailed(error)) throw error;
+          if (error.copied || placeFailed(error)) throw error;
           if (error.unread) { if (!unread.add(file, error)) continue; }
           else refused = true;
           if (this.target?.moving && !io.pendingDeletions?.size) throw error;
@@ -4285,13 +4372,11 @@ export class Sync {
         ...lineage,
       };
       const digest = await digestOf({ deviceName, ...payload });
-      const existing = files.find((file) => file.name === mine)?.id;
-      // Same content as this device's last upload (and the file is still
-      // there): nothing to send. Memory only, so every start pushes once.
-      const pushed = !existing || digest !== this.pushedDigest;
+      // Same content as this device's last upload, and that upload is still
+      // what the place holds: nothing to send. Memory only, so every start pushes once.
+      const pushed = !unchanged || digest !== this.pushedDigest;
       if (pushed) {
-        const sealed = await seal(key, { v: SNAPSHOT_VERSION, deviceId: fresh.deviceId, deviceName, writtenAt: Date.now(), ...payload });
-        await this.remote.upload(mine, sealed, existing);
+        await sendOwn(this, key, mine, { v: SNAPSHOT_VERSION, deviceId: fresh.deviceId, installation: fresh.installation, deviceName, writtenAt: Date.now(), ...payload }, ownFile);
         this.pushedDigest = digest;
         this.context.storage.set("lastPush", Date.now());
       }
@@ -4330,6 +4415,7 @@ export class Sync {
       this.applying = false;
       if (this.remote instanceof ServerRemote) this.remote.onWait = null;
       this.release();
+      if (this.copied) this.onCopied?.();
       try { this.notifyMerges(events); } catch (error) { console.warn("[sync] merge notice failed", error); }
     }
   }
@@ -4895,6 +4981,8 @@ export default {
   },
 
   async onload(context) {
+    this._recovery = null;
+    this._context = context; // before the protected pairing storage goes over it
 
     if (context.i18n?.t) t = (key, values) => context.i18n.t(key, values);
     if (context.data.sync?.pairing) {
@@ -4903,9 +4991,7 @@ export default {
         if (storage.workspaceChanged) {
           this._disposables = [context.settings.register({
             id: "sync", title: t("Account & sync"),
-            mount: ({ container }) => this._sync
-              ? mountPanel(this._sync, container)
-              : restoredPanel(this, context, container, storage),
+            mount: ({ container }) => syncScreen(this, context, container, storage),
           })];
           return;
         }
@@ -4915,8 +5001,8 @@ export default {
         context.ui.notice(t("Notible can’t read the saved pairing on this Windows account. Your notes are safe. Retry to keep the pairing."));
         this._disposables = [context.settings.register({
           id: "sync", title: t("Account & sync"),
-          mount: ({ container }) => this._sync
-            ? mountPanel(this._sync, container)
+          mount: ({ container }) => this._sync || this._recovery
+            ? syncScreen(this, context, container)
             : recoveryPanel(this, context, container, key),
         })];
         return;
@@ -4928,6 +5014,7 @@ export default {
   startSync(context, settings) {
     const sync = new Sync(context);
     this._sync = sync;
+    this._recovery = null;
     // SYNC-TRANSPORT (Hive #9): in an agent sandbox with a shared folder,
     // sync through it instead of Google. Refused (false) everywhere else.
     if (!sync.target) context.data.sync.sandboxFolder?.available().then((shared) => {
@@ -4947,11 +5034,14 @@ export default {
     // Renders in this plugin's own detail pane on the Plugins screen (Core
     // draws `settings.register({ mount })` there), so it shows only when the
     // user picks this row — not on the empty Plugins screen for everyone.
-    this._disposables.push(settings ?? context.settings.register({
+    const original = this._context ?? context;
+    const screen = settings ?? context.settings.register({
       id: "sync",
       title: t("Account & sync"),
-      mount: ({ container }) => mountPanel(sync, container),
-    }));
+      mount: ({ container }) => syncScreen(this, original, container),
+    });
+    this._disposables.push(screen);
+    sync.onCopied = () => stopCopied(this, sync, original, screen);
 
     this._disposables.push(context.commands.register({
       id: "now",
@@ -5031,6 +5121,7 @@ export default {
           if (result.reset) {
             context.storage.delete(cursorKey(target));
             sync.seen = new Map();
+            sync.pushedDigest = undefined;
             autoRun();
           } else if (result.items?.length) {
             context.storage.set(cursorKey(target), result.cursor);

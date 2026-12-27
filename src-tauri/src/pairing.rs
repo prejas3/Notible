@@ -116,6 +116,18 @@ fn bind_profile(
     Ok(id)
 }
 
+// NO-474: a profile copied before it was first bound looks like an ordinary
+// upgrade to bind_profile. The plugin sees two installations behind one device
+// at the sync place, and this one continues as a copy.
+fn split_copy(conn: &Connection) -> Result<String, Box<dyn std::error::Error>> {
+    let id = Uuid::new_v4().to_string();
+    let tx = conn.unchecked_transaction()?;
+    db::set_sync_state(&tx, "device_id", &id)?;
+    db::set_sync_state(&tx, "copied_device", &id)?;
+    tx.commit()?;
+    Ok(id)
+}
+
 fn operate(
     app: &AppHandle,
     conn: &Connection,
@@ -132,7 +144,10 @@ fn operate(
     let scope = scope(&profile, owner)?;
     std::fs::create_dir_all(&dir)?;
     let local = Connection::open(dir.join("sync-pairing.db"))?;
-    let device = bind_profile(conn, &local, &profile)?;
+    let mut device = bind_profile(conn, &local, &profile)?;
+    if op == "copied" {
+        device = split_copy(conn)?;
+    }
     let result = access_record(&local, &scope, &device, op, record)?;
     if op == "read"
         && result.is_none()
@@ -226,6 +241,15 @@ fn access_record(
     let value = match op {
         "read" => return Ok(saved.map(|(_, record)| record)),
         "clear" | "uninstall" => "{}".to_owned(), // tombstone masks stale WebView writes
+        "copied" => {
+            // Keep the key for the user, drop the place. The other copy may use
+            // the same server token in this account, so it is not forgotten.
+            let old: serde_json::Value = saved
+                .as_ref()
+                .and_then(|(_, old)| serde_json::from_str(old).ok())
+                .unwrap_or_default();
+            serde_json::json!({"workspaceChanged": true, "key": old["key"]}).to_string()
+        }
         "replace" => record
             .filter(|s| {
                 s.len() <= 65536
@@ -239,7 +263,7 @@ fn access_record(
         "INSERT OR REPLACE INTO pairing VALUES (?1,?2)",
         rusqlite::params![&scope[..], encrypted],
     )?;
-    if let Some((_, old)) = saved {
+    if let Some((_, old)) = saved.filter(|_| op != "copied") {
         let data: serde_json::Value = serde_json::from_str(&old).unwrap_or_default();
         if !changed && op != "uninstall" && data["workspaceChanged"] != true {
             return Ok(None);
@@ -313,6 +337,29 @@ fn protected_pairing_is_local_to_owner_workspace_and_profile() {
     ] {
         assert!(protect(&encrypted, &other, false).is_err());
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn a_copy_found_while_running_pauses_and_keeps_its_key() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE sync_state(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        .unwrap();
+    db::set_sync_state(&db, "device_id", "shared").unwrap();
+    let local = Connection::open_in_memory().unwrap();
+    let scope = b"fixture";
+    let paired = r#"{"key":"k","syncFolder":{"id":"f"}}"#;
+    access_record(&local, scope, "shared", "replace", Some(paired.into())).unwrap();
+    let device = split_copy(&db).unwrap();
+    assert_ne!(device, "shared");
+    assert_eq!(db::get_sync_state(&db, "device_id").unwrap(), Some(device.clone()));
+    access_record(&local, scope, &device, "copied", None).unwrap();
+    let read = || access_record(&local, scope, &device, "read", None).unwrap().unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&read()).unwrap();
+    assert_eq!(saved, serde_json::json!({"workspaceChanged": true, "key": "k"}));
+    let fresh = r#"{"cacheId":"c","key":"k"}"#;
+    access_record(&local, scope, &device, "replace", Some(fresh.into())).unwrap();
+    assert_eq!(read(), fresh);
 }
 
 #[cfg(all(test, windows))]

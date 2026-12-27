@@ -140,6 +140,7 @@ struct McpInfo {
 #[serde(rename_all = "camelCase")]
 struct SyncSnapshot {
     device_id: String,
+    installation: Option<String>,
     cursor: i64,
     objects: Vec<Object>,
     relations: Vec<SyncRelation>,
@@ -2504,6 +2505,7 @@ fn sync_export(state: tauri::State<AppState>) -> Result<SyncSnapshot, String> {
     db::prepare_sync_outbox(&conn, &device_id).map_err(err_to_string)?;
     Ok(SyncSnapshot {
         device_id,
+        installation: db::get_sync_state(&conn, "profile_binding").map_err(err_to_string)?,
         cursor,
         objects: db::list_all_objects_for_sync(&conn).map_err(err_to_string)?,
         relations: db::list_sync_relations(&conn).map_err(err_to_string)?,

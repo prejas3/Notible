@@ -445,3 +445,6 @@ await checkUnread(await import("./main.js"), true);
 
 import { checkLast } from "../shared/sync-last.check.mjs";
 await checkLast(await import("./main.js"), true);
+
+import { checkOwn } from "../shared/sync-own.check.mjs";
+await checkOwn(await import("./main.js"), true);

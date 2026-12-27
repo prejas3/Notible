@@ -529,6 +529,10 @@ profile and workspace. No method accepts a scope or a credential handle.
 - `replace(record: string): Promise<void>` commits one JSON object up to 64 KiB.
 - `clear(): Promise<void>` commits an empty object, so a stale WebView cannot
   restore legacy credentials on the next launch.
+- `copied(): Promise<void>` (feature-detect it) is for a workspace folder that
+  was copied before Core could tell: the sync place shows another
+  `installation` behind this `deviceId`. Core gives this copy a new `deviceId`
+  and `read` answers `{ workspaceChanged: true, key }` from then on.
 
 Windows protects the record with user-scoped DPAPI in a separate local database.
 Errors reject the call. Never fall back to plaintext after a rejection. Verify
@@ -596,6 +600,7 @@ resolving tombstone versus change by `updated_at`.
 ```ts
 interface SyncSnapshot {
   deviceId: string;      // stable for this workspace on this machine
+  installation?: string | null; // marks this installation; not a secret
   cursor: number;
   objects: PluginObject[];
   relations: SyncRelation[];

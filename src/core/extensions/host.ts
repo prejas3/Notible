@@ -1053,6 +1053,7 @@ function pairingFor(id: string): DataApi["sync"]["pairing"] {
     read: () => call<string | null>("read"),
     replace: record => call<void>("replace", record),
     clear: () => call<void>("clear"),
+    copied: () => call<void>("copied"),
   };
 }
 

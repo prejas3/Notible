@@ -14,6 +14,9 @@
 // "sequence" restores the early backup and then the newest paired one.
 // SYNC_LAST=sole|peer|offline checks the last sync before Disconnect (NO-486)
 // and that the snapshot left on the server is enough for the next device.
+// SYNC_ROLLBACK=folder|server puts the place back to an older backup (NO-474).
+// SYNC_COPY=old-folder|old-server copies A as 1.3.0 left it (Sync 0.5.2, no
+// profile binding) and then updates both: B must pause, A must go on.
 // SYNC_CRASH=1 forces a process-tree stop after pairing and Disconnect.
 // SYNC_MIGRATE=1 starts with the 0.5.2 plugin, upgrades it, and exercises
 // forced stops and downgrade. Only the disposable profiles created here run.
@@ -21,7 +24,7 @@
 // at SYNC_SIZE (default 1024x700). Needs a fresh `npm run sandbox:build` and
 // the server's dependencies (services/notible-server `npm ci`).
 const { execFileSync, spawn } = require("node:child_process");
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
+const { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
 const { randomBytes } = require("node:crypto");
 const os = require("node:os");
 const path = require("node:path");
@@ -291,7 +294,8 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       backup = await invoke(a.page, "backup_database");
     }
     const migrate = process.env.SYNC_MIGRATE === "1";
-    if (migrate) {
+    const oldCopy = /^old-(folder|server)$/.exec(process.env.SYNC_COPY ?? "")?.[1];
+    if (migrate || oldCopy) {
       const legacy = path.join(temp, "legacy-sync");
       mkdirSync(path.join(legacy, "locales"), { recursive: true });
       for (const file of ["main.js", "plugin.json", "locales/pl.json"]) {
@@ -407,6 +411,9 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       await b.page.getByRole("button", { name: "Settings", exact: true }).last().click();
       await b.page.locator(".core-settings-nav button", { hasText: /^Sync$/ }).click();
       await b.page.locator(".nsync-restore").waitFor({ timeout: 10000 });
+      await connectCopy(kind);
+    }
+    async function connectCopy(kind, hasKey) {
       const connect = b.page.getByRole("button", { name: "Connect as a new device", exact: true });
       await connect.click();
       await connect.nth(1).click();
@@ -417,8 +424,11 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       if (kind === "folder") {
         sandboxCli("pick", b.name, folderPath);
         await b.page.getByRole("button", { name: "Choose sync folder" }).click();
-        await b.page.locator("#nsync-pairing-key").fill(sharedKey);
-        await b.page.getByRole("button", { name: "Use this key" }).click();
+        // A copy found while running keeps its key; one found at the start has none.
+        if (!hasKey) {
+          await b.page.locator("#nsync-pairing-key").fill(sharedKey);
+          await b.page.getByRole("button", { name: "Use this key" }).click();
+        }
       } else {
         await checkServer(b, origin, cli("device", "pair", vault).code);
         await b.page.locator("#nsync-move-key").fill(sharedKey);
@@ -432,7 +442,101 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       check(await title(a.page, second.id) === second.title && await title(b.page, first.id) === first.title, "copied profile syncs both ways over " + kind);
       process.exitCode = failures.length ? 1 : 0;
     }
+    // NO-474: two computers with one device id, both updated from 1.3.0.
+    async function checkOldCopy(kind) {
+      const { DatabaseSync, backup } = require("node:sqlite");
+      const settings = await a.page.evaluate(() => ({ ...localStorage }));
+      for (const s of [a, b]) sandboxCli("stop", s.name, "--keep", "--pid", String(owned.get(s.name)));
+      const dir = (s, file) => path.join(ROOT, s.name, "data", file);
+      const source = new DatabaseSync(dir(a, "notible.db"));
+      source.exec("DELETE FROM sync_state WHERE key IN ('profile_binding','copied_device')");
+      try { await backup(source, dir(b, "notible.db")); } finally { source.close(); }
+      // 1.3.0 had no protected record; this run's B already opened the new plugin.
+      const records = new DatabaseSync(dir(b, "sync-pairing.db"));
+      records.exec("DROP TABLE IF EXISTS pairing");
+      records.close();
+      if (existsSync(dir(a, "sync-grants"))) cpSync(dir(a, "sync-grants"), dir(b, "sync-grants"), { recursive: true });
+      a = await open(a.name, true);
+      b = await open(b.name, true);
+      // A forced stop can lose what the WebView hadn't written yet, so A gets its own back too.
+      for (const s of [a, b]) await s.page.evaluate((all) => { for (const [k, v] of Object.entries(all)) localStorage.setItem(k, v); }, settings);
+      const id = async (s) => (await invoke(s.page, "sync_export")).deviceId;
+      check(await id(a) === await id(b), "the old copy shares A's device id");
+      await install(a);
+      await install(b);
+      const ran = await syncNow(a);
+      check(ran.state === "ok", "A syncs after the update, no false pause", ran.text);
+      const own = () => kind === "folder" && readFileSync(path.join(exchange, folderSnapshot)).toString("base64");
+      const before = own();
+      await invoke(b.page, "create_object", { type: "note", title: "Only on the copy", content: doc("x"), props: "{}", parentId: null });
+      await panel(b);
+      const now = b.page.getByRole("button", { name: "Synchronise now" });
+      if (!await now.isVisible()) await b.page.getByText("Synchronise", { exact: true }).click({ timeout: 5000 });
+      await now.click();
+      await b.page.locator(".nsync-restore").waitFor({ timeout: 20000 });
+      check(own() === before, "the copy pauses and overwrites nothing");
+      await shoot(b.page, "copied-" + kind);
+      const still = await syncNow(a);
+      check(still.state === "ok" && /nothing new to send/.test(still.text), "A's upload is still in place", still.text);
+      await b.page.reload();
+      await b.page.getByRole("button", CREATE).first().waitFor({ timeout: 30000 });
+      await b.page.getByRole("button", { name: "Settings", exact: true }).last().click();
+      await b.page.locator(".core-settings-nav button", { hasText: /^Sync$/ }).click();
+      await b.page.locator(".nsync-restore").waitFor({ timeout: 10000 });
+      check(true, "the pause survives a restart of the app's page");
+      await connectCopy(kind, true);
+      const { objects } = await invoke(a.page, "sync_export");
+      check(objects.some((o) => o.title === "Only on the copy"), "the copy's own note reaches A");
+      const last = await syncNow(a);
+      check(last.state === "ok", "A never paused", last.text);
+      process.exitCode = failures.length ? 1 : 0;
+    }
+    async function checkRollback(kind) {
+      const sharedKey = await a.page.locator(".nsync-key code").last().textContent();
+      if (kind === "folder") {
+        sandboxCli("pick", b.name, folderPath);
+        await b.page.getByRole("button", { name: "Choose sync folder" }).click();
+        await b.page.locator("#nsync-pairing-key").fill(sharedKey);
+        await b.page.getByRole("button", { name: "Use this key" }).click();
+      } else {
+        await checkServer(b, origin, cli("device", "pair", vault).code);
+        await b.page.locator("#nsync-move-key").fill(sharedKey);
+        await pairNow(b);
+      }
+      const gone = await invoke(a.page, "create_object", { type: "note", title: "Deleted later", content: doc("x"), props: "{}", parentId: null });
+      for (const s of [a, b, a, b]) await syncNow(s);
+      check(await title(b.page, gone.id) === gone.title, "both devices have everything before the backup");
+      const saved = path.join(temp, "older");
+      const swap = async (from, to) => {
+        if (kind === "server") await stopServer();
+        if (kind === "server") { rmSync(to, { recursive: true, force: true }); cpSync(from, to, { recursive: true, preserveTimestamps: true }); }
+        else { mkdirSync(to, { recursive: true }); for (const f of readdirSync(from)) if (/^device-/.test(f)) cpSync(path.join(from, f), path.join(to, f), { preserveTimestamps: true }); }
+        if (kind === "server") await startServer();
+      };
+      const live = kind === "server" ? data : exchange;
+      await swap(live, saved);
+      await invoke(a.page, "update_object", { id: n1.id, content: doc("newer text") });
+      const added = await invoke(a.page, "create_object", { type: "note", title: "Added after the backup", content: doc("x"), props: "{}", parentId: null });
+      await invoke(a.page, "trash_object", { id: gone.id });
+      await invoke(a.page, "delete_object", { id: gone.id });
+      check((await syncNow(a)).state === "ok", "A sends its newer work");
+      const quiet = await syncNow(a);
+      check(/nothing new to send/.test(quiet.text), "an unchanged workspace uploads nothing", quiet.text);
+      await swap(saved, live);
+      const again = await until("A reaches the place again", async () => { const r = await syncNow(a); return r.state === "ok" && r; }, 60000);
+      check(!/nothing new to send/.test(again?.text ?? ""), "A sends its state again without a restart", again?.text);
+      await syncNow(b);
+      check(/newer text/.test(await content(b.page, n1.id)) && await title(b.page, added.id) === added.title, "B gets the newer text and note");
+      await syncNow(a);
+      const has = async (s) => (await invoke(s.page, "sync_export")).objects.some((o) => o.title.startsWith(gone.title) && !o.trashed_at);
+      check(!await has(a) && !await has(b), "the old files bring no deleted note back");
+      const settled = await syncNow(a);
+      check(settled.state === "ok" && /nothing new to send/.test(settled.text), "and it settles", settled.text);
+      process.exitCode = failures.length ? 1 : 0;
+    }
     if (process.env.SYNC_COPY === "folder") return await checkCopy("folder");
+    if (oldCopy === "folder") return await checkOldCopy("folder");
+    if (process.env.SYNC_ROLLBACK === "folder") return await checkRollback("folder");
     if (process.env.SYNC_MOVE === "1") await checkCopy("folder");
     const folderTime = statSync(path.join(exchange, folderSnapshot)).mtimeMs;
 
@@ -554,6 +658,8 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       return;
     }
     if (process.env.SYNC_COPY === "server") return await checkCopy("server");
+    if (oldCopy === "server") return await checkOldCopy("server");
+    if (process.env.SYNC_ROLLBACK === "server") return await checkRollback("server");
 
     if (restore) {
       const early = backup;

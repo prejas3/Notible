@@ -1007,6 +1007,8 @@ export interface SyncApi {
     read(): Promise<string | null>;
     replace(record: string): Promise<void>;
     clear(): Promise<void>;
+    /** Another installation writes under this device id: new id here, and `read` answers `workspaceChanged`. */
+    copied?(): Promise<void>;
   };
   export(): Promise<SyncSnapshot>;
   apply(request: SyncApplyRequest): Promise<SyncApplyResult>;
@@ -1116,6 +1118,8 @@ export interface SyncSnapshot {
   conflicts?: SyncConflictDescriptor[];
   /** Stable for this workspace on this machine. Generated on first export. */
   deviceId: string;
+  /** Marks this installation, not a secret. Differs between copies of one folder that share a `deviceId`. */
+  installation?: string | null;
   /** Where this export sits in local history; pass it back to `apply`. */
   cursor: number;
   objects: PluginObject[];
