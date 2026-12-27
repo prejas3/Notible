@@ -19,6 +19,8 @@ const path = require("node:path");
 const { chromium } = require("playwright-core");
 const { document099, legacyMarkdown } = require("./compat-099-fixture.cjs");
 const { openObject } = require("../../demo/lib.cjs");
+const ui = require("../sync-ui.cjs");
+const { syncNow } = ui;
 
 const repo = path.resolve(__dirname, "../../..");
 const paired = process.env.SYNC_PAIRED === "1";
@@ -72,24 +74,6 @@ async function install({ name, page }, source = pluginDir) {
 
 const invoke = (page, command, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [command, args]);
 
-/** Settings → Sync, then "Synchronise now"; returns the status. */
-async function syncNow({ page }) {
-  const now = page.getByRole("button", { name: "Synchronise now" });
-  if (paired && !await now.isVisible()) await page.getByText("Synchronise", { exact: true }).click({ timeout: 5000 });
-  if (!await now.isVisible()) {
-    await page.getByRole("button", { name: "Settings", exact: true }).last().click();
-    await page.locator(".core-settings-nav button", { hasText: /^Sync$/ }).click();
-  }
-  await now.waitFor({ timeout: 15000 });
-  await now.click();
-  const status = page.locator(".nsync-now p.status, .nsync-status .status");
-  await page.waitForFunction(() => {
-    const el = document.querySelector(".nsync-now p.status, .nsync-status .status");
-    return el && ["ok", "error"].includes(el.dataset.state);
-  }, null, { timeout: 30000 });
-  return { state: await status.getAttribute("data-state"), text: await status.innerText() };
-}
-
 const body = async (page, id) => JSON.stringify((await invoke(page, "get_object", { id }))?.content ?? "");
 
 async function shoot(page, file) {
@@ -115,19 +99,19 @@ async function shoot(page, file) {
     if (process.env.SYNC_TLS === "1") await require("./sync-pinned.cjs")(b.page, invoke);
 
     if (pick) {
-      for (const { page, name } of [a, b]) {
-        sandboxCli("pick", name, sharedPath);
-        await page.getByRole("button", { name: "Settings", exact: true }).last().click();
-        await page.locator(".core-settings-nav button", { hasText: /^Sync$/ }).click();
-        await page.getByRole("button", { name: "Choose sync folder" }).click({ timeout: 10000 });
-        await page.getByRole("button", { name: "Use Google Drive" }).waitFor({ timeout: 5000 });
-      }
-    }
-    if (paired) {
-      await a.page.getByRole("button", { name: "Create a new key" }).click();
-      const key = await a.page.locator(".nsync-key code").textContent();
-      await b.page.locator("#nsync-pairing-key").fill(key);
-      await b.page.getByRole("button", { name: "Use this key" }).click();
+      const folder = (s) => () => sandboxCli("pick", s.name, sharedPath);
+      const connect = async (s, options) => {
+        await ui.setup(s, { role: null, place: "folder", folder: folder(s), ...options });
+        // Sync Simple asks before starting alone: the other computer may use another folder.
+        if (!paired && s === a) {
+          check(await ui.problem(s) === "empty", "an empty folder is named before anything is sent");
+          await ui.act(s.page, "goFirst");
+          await ui.settled(s);
+        }
+        check(await ui.connected(s), s.name + " is connected", await ui.text(s));
+      };
+      await connect(a, paired && { role: "first" });
+      await connect(b, paired && { role: "other", workspaceKey: await ui.key(a) });
     }
     const record = { pluginId: "example.probe", key: "shared:test" };
     await invoke(a.page, "plugin_data_request", { ...record, op: "set", expectedVersion: 0, value: "from A" });
@@ -234,9 +218,12 @@ async function shoot(page, file) {
     check(/A's edit/.test(await body(b.page, note.id)) || /A's edit/.test(JSON.stringify(await invoke(b.page, "list_objects", {}).catch(() => []))), "A's edit is on B (in the note or a copy)");
 
     if (pick) {
-      await a.page.getByRole("button", { name: "Use Google Drive" }).click();
-      await a.page.getByRole("button", { name: "Sign in with Google" }).waitFor({ timeout: 5000 });
-      check(existsSync(path.join(exchange, snapshot)), "switching back to Drive leaves the folder intact");
+      await ui.changePlace(a);
+      await ui.act(a.page, "cancelSetup");
+      check((await syncNow(a)).state === "ok", "giving up a change of place leaves the folder connected");
+      await ui.disconnect(a);
+      await ui.left(a);
+      check(existsSync(path.join(exchange, snapshot)), "disconnecting leaves the folder intact");
     }
 
     if (SHOTS) {
@@ -251,8 +238,9 @@ async function shoot(page, file) {
         await b.page.locator(".core-plugin-notice-action").first().waitFor({ timeout: 10000 }).catch(() => {});
         await shoot(b.page, `${theme}-notice-and-panel`);
         await b.page.locator(".core-plugin-notice").first().waitFor({ state: "detached", timeout: 20000 }).catch(() => {});
-        await b.page.getByText("Merge notices", { exact: true }).click();
-        const toggle = b.page.locator(".nsync-switch").last();
+        await ui.panel(b);
+        await ui.tab(b, "me");
+        const toggle = b.page.locator("#spage-notices");
         await toggle.waitFor({ timeout: 5000 }).catch(() => {});
         await toggle.scrollIntoViewIfNeeded().catch(() => {});
         await shoot(b.page, `${theme}-merge-switch`);
