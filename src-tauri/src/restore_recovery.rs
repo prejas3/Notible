@@ -2,11 +2,12 @@
 //!
 //! `db::restore_db_copy` moves `notible.db` to `.previous`, then the prepared
 //! `.staging` file into its place. This runs before the database is opened,
-//! because opening a missing file creates an empty workspace.
+//! because opening a missing or empty file creates an empty workspace.
 //! CCS/1 RULE: never delete a file that might be the only whole copy.
 use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,6 +18,9 @@ pub enum Outcome {
     Undone,
     /// Only the restored copy was usable, so the restore was completed.
     Finished,
+    /// The workspace file was damaged. A whole copy from a restore took its
+    /// place, and the damaged file stays beside it.
+    Replaced,
     /// An earlier workspace of unknown standing now sits among the backups.
     Kept,
 }
@@ -40,7 +44,7 @@ pub fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     for _ in 0..10 {
         match std::fs::rename(from, to) {
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32) => {
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                std::thread::sleep(Duration::from_millis(50));
             }
             other => return other,
         }
@@ -48,16 +52,80 @@ pub fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to)
 }
 
-/// A complete Notible workspace. An empty file is also a valid SQLite
-/// database, hence the check for the notes table.
+/// What a database file turned out to be.
+enum State {
+    Whole(Connection),
+    /// Empty, cut short, broken, or without the notes table.
+    Damaged,
+    /// Another program holds it, or the disk didn't answer: nothing is known.
+    Unknown(String),
+}
+
+/// How long a file may stay locked before we give up on it.
+const PATIENCE: Duration = Duration::from_millis(if cfg!(test) { 1500 } else { 5000 });
+
+fn read(path: &Path) -> rusqlite::Result<State> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.busy_timeout(PATIENCE / 5)?;
+    let ok: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+    let notes: bool =
+        conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='objects')", [], |r| r.get(0))?;
+    Ok(if ok == "ok" && notes { State::Whole(conn) } else { State::Damaged })
+}
+
+/// CCS/1 RULE: only an answer about the content makes a file damaged. A lock
+/// or a disk error says nothing about the notes in it.
+fn says_damaged(error: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::*;
+    let rusqlite::Error::SqliteFailure(e, _) = error else { return true };
+    e.extended_code == rusqlite::ffi::SQLITE_IOERR_SHORT_READ
+        || !matches!(
+            e.code,
+            DatabaseBusy | DatabaseLocked | CannotOpen | SystemIoFailure | PermissionDenied | ReadOnly
+                | OutOfMemory | DiskFull | FileLockingProtocolFailed | OperationInterrupted
+        )
+}
+
+fn inspect(path: &Path) -> State {
+    // SQLite takes a file without one full page (512 bytes at least) for a new,
+    // empty database and throws away the journal beside it. Don't open it.
+    if std::fs::metadata(path).is_ok_and(|m| m.len() < 512) {
+        return State::Damaged;
+    }
+    let give_up = Instant::now() + PATIENCE;
+    loop {
+        match read(path) {
+            Ok(state) => return state,
+            Err(e) if says_damaged(&e) => return State::Damaged,
+            Err(e) if Instant::now() >= give_up => return State::Unknown(e.to_string()),
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+}
+
 fn open_whole(path: &Path) -> Option<Connection> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE).ok()?;
-    let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
-    let ok: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).ok()?;
-    let notes: bool = conn
-        .query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='objects')", [], |r| r.get(0))
-        .ok()?;
-    (ok == "ok" && notes).then_some(conn)
+    match inspect(path) {
+        State::Whole(conn) => Some(conn),
+        _ => None,
+    }
+}
+
+/// Moves a damaged workspace out of the way, with SQLite's files beside it: a
+/// journal left there would be applied to the workspace that comes back.
+fn set_aside(live: &Path) -> Result<(), String> {
+    let with = |path: &Path, suffix: &str| {
+        let mut name = path.to_path_buf().into_os_string();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    let kept = with(live, &format!(".damaged-{}", uuid::Uuid::new_v4()));
+    for suffix in ["", "-journal", "-wal", "-shm"] {
+        let from = with(live, suffix);
+        if from.try_exists().map_err(|e| e.to_string())? {
+            rename(&from, &with(&kept, suffix)).map_err(|e| format!("set the damaged workspace aside: {e}"))?;
+        }
+    }
+    Ok(())
 }
 
 struct Leftover {
@@ -88,26 +156,44 @@ pub fn recover(live: &Path, backups: &Path) -> Result<Outcome, String> {
     let staging = leftovers(live, "staging")?;
     let previous = leftovers(live, "previous")?;
     let mut outcome = Outcome::Clean;
+    if staging.is_empty() && previous.is_empty() {
+        return Ok(outcome);
+    }
 
-    if !live.exists() {
-        if staging.is_empty() && previous.is_empty() {
-            return Ok(outcome);
+    let damaged = if live.try_exists().map_err(|e| e.to_string())? {
+        match inspect(live) {
+            State::Whole(_) => None,
+            State::Damaged => Some(true),
+            State::Unknown(e) => return Err(format!("the workspace is in use or can't be read now: {} ({e})", live.display())),
         }
+    } else {
+        Some(false)
+    };
+    let mut finished = false;
+    if let Some(damaged) = damaged {
         if let Some(old) = previous.iter().find(|p| open_whole(&p.path).is_some()) {
+            set_aside(live)?;
             rename(&old.path, live).map_err(|e| format!("bring the previous workspace back: {e}"))?;
             outcome = Outcome::Undone;
         } else if let Some((new, conn)) = staging.iter().find_map(|s| Some((s, open_whole(&s.path)?))) {
             // The stop may have come before the new identity was written.
             crate::db::mark_restored(&conn, &new.nonce)?;
             drop(conn);
+            set_aside(live)?;
             rename(&new.path, live).map_err(|e| format!("finish the restore: {e}"))?;
             outcome = Outcome::Finished;
+            finished = true;
+        } else if damaged {
+            return Err(format!("the workspace could not be read: {}", live.display()));
         } else if let Some(old) = previous.first() {
             return Err(format!("the workspace could not be read: {}", old.path.display()));
         } else {
             // A first restore into an empty profile stopped while copying. The
             // backup it came from is untouched.
             return Ok(outcome);
+        }
+        if damaged {
+            outcome = Outcome::Replaced;
         }
     }
 
@@ -124,8 +210,8 @@ pub fn recover(live: &Path, backups: &Path) -> Result<Outcome, String> {
         // CCS/1 RULE: only the restore that put `live` in place may drop its
         // `.previous`. Notible up to 1.3.0 opened an empty workspace after the
         // same crash, and then `.previous` holds the user's only notes.
-        // After `Finished` it could not be read, perhaps only for the moment.
-        if outcome != Outcome::Finished && restored.as_deref() == Some(old.nonce.as_str()) {
+        // After a finished restore it could not be read, perhaps only for the moment.
+        if !finished && restored.as_deref() == Some(old.nonce.as_str()) {
             let _ = std::fs::remove_file(&old.path);
             continue;
         }
@@ -309,13 +395,161 @@ mod tests {
         assert_eq!(titles(Path::new(&kept.path)), ["mine"]);
     }
 
+    fn damaged(d: &Dir) -> Vec<PathBuf> {
+        fs::read_dir(&d.0).unwrap().map(|e| e.unwrap().path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("notible.db.damaged-")).collect()
+    }
+
+    /// Every file in the folder and the backups, with its content.
+    fn everything(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut all = std::collections::BTreeMap::new();
+        for path in fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+            if path.is_dir() { all.extend(everything(&path)); } else { all.insert(path.clone(), fs::read(&path).unwrap()); }
+        }
+        all
+    }
+
+    // NO-498: every damaged live file beside every mix of leftovers.
     #[test]
-    fn a_damaged_workspace_keeps_every_leftover() {
-        let d = Dir::new();
-        fs::write(d.live(), b"broken").unwrap();
-        workspace(&d.previous(), "mine");
-        workspace(&d.staging(), "backup");
-        assert_eq!((d.run(), d.left()), (Ok(Outcome::Clean), 2));
+    fn a_damaged_workspace_never_opens_empty_beside_a_whole_copy() {
+        let sample = Dir::new();
+        workspace(&sample.live(), "lost");
+        let whole = fs::read(sample.live()).unwrap();
+        let bare = sample.0.join("bare.db");
+        Connection::open(&bare).unwrap().execute_batch("CREATE TABLE other(x); INSERT INTO other VALUES(1);").unwrap();
+        let lives = [
+            ("zero-byte", Vec::new()),
+            ("cut in the header", whole[..60].to_vec()),
+            ("cut after a page", whole[..4096].to_vec()),
+            ("cut in half", whole[..whole.len() / 2 + 7].to_vec()),
+            ("not a database", vec![b'x'; 5000]),
+            ("no notes table", fs::read(&bare).unwrap()),
+        ];
+        let copies = ["mine", "backup"].map(|title| {
+            let path = sample.0.join(title);
+            workspace(&path, title);
+            fs::read(path).unwrap()
+        });
+        // None = absent, Some(false) = damaged, Some(true) = whole.
+        let options = [None, Some(false), Some(true)];
+        for (name, bytes) in &lives {
+            for previous in options {
+                for staging in options {
+                    let case = format!("{name}, previous {previous:?}, staging {staging:?}");
+                    let d = Dir::new();
+                    fs::write(d.live(), bytes).unwrap();
+                    for (path, state, title) in [(d.previous(), previous, "mine"), (d.staging(), staging, "backup")] {
+                        match state {
+                            Some(true) => fs::write(&path, &copies[usize::from(title == "backup")]).unwrap(),
+                            Some(false) => fs::write(&path, &whole[..whole.len() / 2]).unwrap(),
+                            None => {}
+                        }
+                    }
+                    let before = everything(&d.0);
+                    let result = d.run();
+                    let expected = if previous == Some(true) { Some("mine") } else if staging == Some(true) { Some("backup") } else { None };
+                    match expected {
+                        Some(title) => {
+                            assert_eq!(result, Ok(Outcome::Replaced), "{case}");
+                            assert_eq!(titles(&d.live()), [title], "{case}");
+                            let kept = damaged(&d);
+                            assert_eq!(kept.len(), 1, "{case}");
+                            assert!(fs::read(&kept[0]).unwrap() == *bytes, "{case}: the damaged file is kept as it was");
+                            assert_eq!(state(&d.live(), "restored").is_some(), title == "backup", "{case}");
+                            assert_eq!((d.left(), d.run()), (0, Ok(Outcome::Clean)), "{case}");
+                            if previous == Some(false) {
+                                assert!(d.backups().join(format!("{}{N}.db", db::BEFORE_RESTORE)).exists(), "{case}");
+                            }
+                        }
+                        None if previous.is_none() && staging.is_none() => {
+                            assert_eq!(result, Ok(Outcome::Clean), "{case}");
+                            assert_eq!(everything(&d.0), before, "{case}");
+                        }
+                        None => {
+                            assert!(result.is_err(), "{case}: refuses to start");
+                            assert_eq!(everything(&d.0), before, "{case}: and touches nothing");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_workspace_is_not_a_damaged_one() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let hold = |path: &Path, by_sqlite: bool| -> Box<dyn std::any::Any + Send> {
+            if by_sqlite {
+                let conn = Connection::open(path).unwrap();
+                conn.execute_batch("BEGIN EXCLUSIVE").unwrap();
+                Box::new(conn)
+            } else {
+                Box::new(fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap())
+            }
+        };
+        let options = [None, Some(false), Some(true)];
+        std::thread::scope(|all| {
+            for by_sqlite in [true, false] {
+                for previous in options {
+                    for staging in options {
+                        for briefly in [true, false] {
+                            all.spawn(move || {
+                                let case = format!("sqlite {by_sqlite}, previous {previous:?}, staging {staging:?}, briefly {briefly}");
+                                let d = Dir::new();
+                                workspace(&d.live(), "newest");
+                                for (path, state, title) in [(d.previous(), previous, "mine"), (d.staging(), staging, "backup")] {
+                                    match state {
+                                        Some(true) => workspace(&path, title),
+                                        Some(false) => fs::write(&path, b"broken").unwrap(),
+                                        None => {}
+                                    }
+                                }
+                                let left = d.left();
+                                let before = everything(&d.0);
+                                let lock = hold(&d.live(), by_sqlite);
+                                if briefly {
+                                    let release = std::thread::spawn(move || {
+                                        std::thread::sleep(Duration::from_millis(300));
+                                        drop(lock);
+                                    });
+                                    let result = d.run();
+                                    release.join().unwrap();
+                                    assert!(result.is_ok(), "{case}");
+                                    if previous.is_some() {
+                                        assert_eq!(fs::read_dir(d.backups()).unwrap().count(), 1, "{case}: the other copy is kept");
+                                    }
+                                } else {
+                                    let result = d.run();
+                                    drop(lock);
+                                    assert_eq!(result.is_err(), left > 0, "{case}");
+                                    assert_eq!(everything(&d.0), before, "{case}: nothing moved");
+                                }
+                                assert_eq!(titles(&d.live()), ["newest"], "{case}");
+                                assert!(damaged(&d).is_empty(), "{case}");
+                            });
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    // A journal of the file that is gone or damaged must not be applied to the one that comes back.
+    #[test]
+    fn a_stale_journal_does_not_touch_the_workspace_that_comes_back() {
+        for (live, outcome, kept) in [(None, Outcome::Undone, 1), (Some(b""), Outcome::Replaced, 2)] {
+            let d = Dir::new();
+            workspace(&d.previous(), "mine");
+            if let Some(bytes) = live {
+                fs::write(d.live(), bytes).unwrap();
+            }
+            let journal = PathBuf::from(format!("{}-journal", d.live().display()));
+            fs::write(&journal, b"stale").unwrap();
+            assert_eq!(d.run(), Ok(outcome));
+            assert!(!journal.exists());
+            assert_eq!((titles(&d.live()), damaged(&d).len()), (vec!["mine".to_string()], kept));
+        }
     }
 
     #[test]

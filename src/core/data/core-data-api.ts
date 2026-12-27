@@ -190,7 +190,7 @@ export function setBackupRetention(value: number): Promise<void> {
   return invoke("set_backup_retention", { value });
 }
 
-export type RestoreNotice = "clean" | "undone" | "finished" | "kept";
+export type RestoreNotice = "clean" | "undone" | "finished" | "replaced" | "kept";
 
 /** What this start did about a restore that was interrupted; answers once. */
 export function takeRestoreNotice(): Promise<RestoreNotice> {

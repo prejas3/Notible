@@ -4006,11 +4006,13 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     <main className={`core-shell core-${density}${focusModeOn ? " core-focus-mode" : ""}${sidebarOpen ? " is-sidebar-open" : ""}`} data-core-only="true" data-notible-density={density}>
       {restoreNotice !== "clean" && <div className="core-modal-backdrop" role="presentation">
         <div className="core-modal core-remove-plugin-dialog" role="alertdialog" aria-modal="true" aria-labelledby="core-restore-notice-title" aria-describedby="core-restore-notice-text" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setRestoreNotice("clean"); } }}>
-          <h3 id="core-restore-notice-title">{restoreNotice === "kept" ? t("An earlier workspace was found") : t("Restoring a backup was interrupted")}</h3>
+          <h3 id="core-restore-notice-title">{restoreNotice === "kept" ? t("An earlier workspace was found") : restoreNotice === "replaced" ? t("The workspace file was damaged") : t("Restoring a backup was interrupted")}</h3>
           <p id="core-restore-notice-text">{restoreNotice === "undone"
             ? t("Notible stopped before the restore was finished. You have your workspace from before it, and nothing was replaced. You can restore the backup again in Settings → Backups and recovery.")
             : restoreNotice === "finished"
               ? t("Notible stopped before the restore was finished, and has completed it now. You have the workspace from the backup.")
+              : restoreNotice === "replaced"
+              ? t("Your workspace file was damaged, so Notible opened a whole copy that a restore had left. The damaged file is still in the Notible data folder; its name starts with “notible.db.damaged”. If notes are missing, restore a newer backup in Settings → Backups and recovery.")
               : t("It was left behind by a restore that may not have finished. If notes are missing, restore the backup whose name starts with “notible-before-restore” in Settings → Backups and recovery.")}</p>
           <div className="core-modal-actions"><button type="button" className="core-button core-button-primary" autoFocus onClick={() => setRestoreNotice("clean")}>{t("OK")}</button></div>
         </div>

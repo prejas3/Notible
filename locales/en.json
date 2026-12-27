@@ -1392,6 +1392,7 @@
       "The update channel is only active in the installed desktop build.": "The update channel is only active in the installed desktop build.",
       "The update could not be installed. Try again from Settings → About and updates.": "The update could not be installed. Try again from Settings → About and updates.",
       "The way into this workspace's projects, and work that is overdue or due soon.": "The way into this workspace's projects, and work that is overdue or due soon.",
+      "The workspace file was damaged": "The workspace file was damaged",
       "The workspace key can’t be read. Removing Sync may erase your only copy. Cancel and try again later if you need it.": "The workspace key can’t be read. Removing Sync may erase your only copy. Cancel and try again later if you need it.",
       "Theme": "Theme",
       "Theme and density": "Theme and density",
@@ -1592,6 +1593,7 @@
       "You can restore them from Settings → Backups and recovery.": "You can restore them from Settings → Backups and recovery.",
       "Your notes are stored": "Your notes are stored",
       "Your notes will stay unchanged.": "Your notes will stay unchanged.",
+      "Your workspace file was damaged, so Notible opened a whole copy that a restore had left. The damaged file is still in the Notible data folder; its name starts with “notible.db.damaged”. If notes are missing, restore a newer backup in Settings → Backups and recovery.": "Your workspace file was damaged, so Notible opened a whole copy that a restore had left. The damaged file is still in the Notible data folder; its name starts with “notible.db.damaged”. If notes are missing, restore a newer backup in Settings → Backups and recovery.",
       "Zoom": "Zoom",
       "Zoom in": "Zoom in",
       "Zoom out": "Zoom out"
