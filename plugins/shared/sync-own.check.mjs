@@ -11,7 +11,7 @@ function place(kind, plugin) {
   let clock = 0;
   const get = (name, gone) => { if (!files.has(name)) throw new Error(gone); return files.get(name).bytes; };
   const where = {
-    kind, files, uploads: 0, before: null,
+    kind, files, uploads: 0, before: null, order: (all) => all,
     put(name, bytes) { files.set(name, { bytes, at: `v${++clock}` }); },
     // What a restored disk or server gives back: old content with its old version.
     backup: () => new Map([...files].map(([name, file]) => [name, { ...file }])),
@@ -25,10 +25,10 @@ function place(kind, plugin) {
     },
     remote(server) {
       if (kind === "folder") return new plugin.SharedFolder({
-        list: async () => [...files].map(([name, file]) => ({ name, modified: file.at })),
+        list: async () => where.order([...files]).map(([name, file]) => ({ name, modified: file.at })),
         read: async (name) => Buffer.from(get(name, "The system cannot find the file specified. (os error 2)")).toString("base64"),
         write: async (name, data) => { await where.write(name, new Uint8Array(Buffer.from(data, "base64"))); return true; },
-        remove: async (name) => { files.delete(name); },
+        remove: async (name) => { await where.beforeDelete?.(); files.delete(name); },
       });
       if (kind === "server") return new plugin.ServerRemote({
         async request(_, method, path, data, match) {
@@ -52,9 +52,9 @@ function place(kind, plugin) {
       }, { id: "s", device: server });
       const remote = {
         kind: "google-drive", signedIn: () => true, folderId: async () => "", mediaFolderId: async () => "media.",
-        list: async (prefix = "") => [...files].filter(([name]) => prefix ? name.startsWith(prefix) : !name.startsWith("media.")).map(([name, file]) => ({ id: name, name: name.slice(prefix.length), modifiedTime: file.at })),
+        list: async (prefix = "") => where.order([...files]).filter(([name]) => prefix ? name.startsWith(prefix) : !name.startsWith("media.")).map(([name, file]) => ({ id: name, name: name.slice(prefix.length), modifiedTime: file.at })),
         download: async (id) => get(id, "Drive returned 404: not found"),
-        delete: async (id) => { files.delete(id); },
+        delete: async (id) => { await where.beforeDelete?.(); files.delete(id); },
         upload: async (name, bytes, id, prefix = "") => {
           const target = id ?? prefix + name;
           await where.write(target, bytes);
@@ -75,17 +75,16 @@ export async function checkOwn(plugin, simple, released = plugin) {
   const key = crypto.getRandomValues(new Uint8Array(32));
   let time = Date.now() - 1_000_000;
 
-  const device = (id, where, { mark, server = id, rows = new Map(), gone = new Map(), code = plugin, splitFrom } = {}) => {
-    const kept = new Map([["key", encodeKey(key)], ...(splitFrom ? [["splitFrom", splitFrom]] : [])]);
-    const store = new Map();
-    const d = { rows, gone, kept, split: 0, file: mark && where.kind !== "server" ? `device-${id}-${mark}.json` : `device-${server}.json` };
-    d.sync = new code.Sync({
+  const device = (id, where, { mark, server = id, rows = new Map(), gone = new Map(), store = new Map(), code = plugin } = {}) => {
+    const kept = new Map([["key", encodeKey(key)]]);
+    const d = { rows, gone, kept, store, split: 0, file: mark && where.kind !== "server" ? `device-${id}-${mark}.json` : `device-${server}.json` };
+    const context = {
       storage: { get: (k) => kept.get(k), set: (k, v) => { kept.set(k, structuredClone(v)); }, delete: (k) => { kept.delete(k); } },
       store: {
-        get: async (k) => store.get(k), set: async (k, v) => { store.set(k, v); }, delete: async (k) => { store.delete(k); },
+        get: async (k) => store.get(k) ?? null, getMany: async (all) => all.map((k) => store.get(k) ?? null),
+        setMany: async (entries) => { for (const [k, v] of entries) store.set(k, v); }, deleteMany: async (all) => { for (const k of all) store.delete(k); },
         keys: async (prefix = "") => [...store.keys()].filter((k) => k.startsWith(prefix)),
-        list: async (prefix = "") => [...store].filter(([k]) => k.startsWith(prefix)).map(([k, value]) => ({ key: k, value })),
-        batch: async (ops) => { for (const op of ops) op.op === "delete" || op.value === undefined ? store.delete(op.key) : store.set(op.key, op.value); },
+        deletePrefix: async (prefix) => { for (const k of [...store.keys()]) if (k.startsWith(prefix)) store.delete(k); return 0; },
       },
       i18n: { t: (k) => k }, ui: { notice() {}, confirm: async () => true },
       data: {
@@ -106,8 +105,9 @@ export async function checkOwn(plugin, simple, released = plugin) {
           media: { missing: async () => [], read: async () => "", write: async () => {} },
         },
       },
-    });
-    d.sync.remote = where.remote(server);
+    };
+    d.restart = () => { d.sync = new code.Sync(context); d.sync.remote = where.remote(server); };
+    d.restart();
     d.run = () => d.sync.run();
     d.edit = (noteId, title) => rows.set(noteId, note(noteId, title, time += 1000));
     d.remove = (noteId) => { rows.delete(noteId); gone.set(noteId, time += 1000); };
@@ -169,7 +169,8 @@ export async function checkOwn(plugin, simple, released = plugin) {
     const devices = (where) => [...where.files.keys()].filter((name) => name.startsWith("device-"));
     const inPlace = async (where) => (await Promise.all(devices(where).map(async (name) => (await unseal(key, where.files.get(name).bytes)).objects.map((row) => row.title)))).flat();
     const titles = (d) => [...d.rows.values()].map((row) => row.title).sort();
-    const copy = (d) => ({ rows: new Map(d.rows), gone: new Map(d.gone), splitFrom: d.kept.get("splitFrom") });
+    // A copied profile takes the plugin's merge history (plugin-store.db) along.
+    const copy = (d) => ({ rows: new Map(d.rows), gone: new Map(d.gone), store: structuredClone(d.store) });
 
     // A folder copied under 1.3.0, then both computers updated.
     for (const marks of [["m-1", "m-2"], ["m-2", "m-1"]]) {
@@ -200,7 +201,6 @@ export async function checkOwn(plugin, simple, released = plugin) {
       const fresh = device("desk-2", where, { mark: loser === one ? marks[0] : marks[1], ...copy(loser) });
       for (const d of [fresh, winner, fresh]) await d.run();
       for (const d of [fresh, winner]) assert.deepEqual([...d.rows.keys()].sort(), ["mine", "more", "n1", "yours"]);
-      assert.deepEqual(devices(where).sort(), [fresh.file, winner.file].sort(), "what it wrote under the old id is gone");
       const before = where.uploads;
       for (const d of [fresh, winner]) await d.run();
       assert.equal(where.uploads, before);
@@ -243,12 +243,27 @@ export async function checkOwn(plugin, simple, released = plugin) {
       const before = where.uploads;
       for (const d of [fresh, winner, c, o]) await d.run();
       assert.equal(where.uploads, before, `${kind}: and it settles`);
+
+      // The files under the old names stay, and bring nothing back at the next start.
+      assert(where.files.has("device-desk.json") && where.files.has(loser.file));
+      winner.edit("n1", "changed since"); winner.remove("a");
+      for (const d of [winner, c, o, fresh]) await d.run();
+      const late = device("late", where, { mark: "m-l" });
+      const lateOld = device("late-old", where, { code: released });
+      const all = [late, lateOld, fresh, winner, c, o];
+      for (const order of [(files) => files, (files) => files.reverse()]) {
+        where.order = order;
+        for (const d of all) d.restart();
+        for (let i = 0; i < 2; i++) for (const d of all) await d.run();
+        for (const d of all) { assert.deepEqual(titles(d), ["changed since", "from two"], `${kind}: ${d.file}`); assert.equal(d.sync.status.state, "ok"); }
+      }
     }
 
     if (kind !== "server") {
-      // The unmarked file goes once ours is there, so nobody joins on old notes.
-      {
+      // The unmarked file stays, and nobody who joins gets an old note from it, whichever is listed first.
+      for (const order of [(files) => files, (files) => files.reverse()]) {
         const where = setup(kind);
+        where.order = order;
         const old = device("desk", where, { code: released });
         old.edit("n1", "old text"); old.edit("n2", "to delete");
         await old.run();
@@ -258,12 +273,34 @@ export async function checkOwn(plugin, simple, released = plugin) {
         const o = device("older", where, { code: released });
         await o.run();
         await a.run();
-        assert.deepEqual(devices(where).sort(), [a.file, o.file].sort());
+        assert.deepEqual(devices(where).sort(), [a.file, old.file, o.file].sort());
         for (const d of [o, a, o]) await d.run();
         const late = device("late", where, { mark: "m-l" });
         const lateOld = device("late-old", where, { code: released });
         for (const d of [late, lateOld, a, o]) { await d.run(); assert.equal(d.sync.status.state, "ok"); }
         for (const d of [a, o, late, lateOld]) assert.deepEqual(titles(d), ["new text"]);
+        for (const d of [a, o, late, lateOld]) d.restart();
+        for (const d of [a, o, late, lateOld]) { await d.run(); assert.deepEqual(titles(d), ["new text"]); }
+        for (const d of [o, late]) assert.deepEqual(Object.keys(d.kept.get("peers")).filter((id) => id.startsWith("desk")), ["desk"], "one device, not two");
+      }
+      // NO-500: a copy on the released version sends while the updated one cleans up.
+      for (const what of ["whole", "unreadable"]) for (const order of [(files) => files, (files) => files.reverse()]) {
+        const where = setup(kind);
+        where.order = order;
+        const twin = device("desk", where, { code: released });
+        twin.edit("n1", "one");
+        await twin.run();
+        const a = device("desk", where, { mark: "m-a", ...copy(twin) });
+        a.edit("a", "from a");
+        if (what === "unreadable") where.put(twin.file, new Uint8Array(60));
+        const send = async () => { where.beforeDelete = null; twin.edit("n2", "two"); await new Promise((done) => setTimeout(done, 2)); await twin.run(); };
+        where.beforeDelete = send;
+        await a.run();
+        if (where.beforeDelete) await send(); // nothing was deleted
+        assert(where.files.has(twin.file) && (await inPlace(where)).includes("two"), `${kind}, ${what}: the newer upload is still in the place`);
+        const joined = device("joined", where, { mark: "m-j" });
+        await joined.run();
+        assert.deepEqual(titles(joined), ["from a", "one", "two"], `${kind}: who joins gets both`);
       }
       // A full clone has the same mark. Restored, it is another device, and neither removes the other's file.
       {
@@ -278,7 +315,7 @@ export async function checkOwn(plugin, simple, released = plugin) {
         for (const d of [clone, a]) await d.run();
         assert.equal(where.uploads, before);
       }
-      // It stays while it holds a note we lack, and while a copy on the released version still writes it.
+      // A copy on the released version still writes the unmarked file.
       {
         const where = setup(kind);
         const twin = device("desk", where, { code: released });

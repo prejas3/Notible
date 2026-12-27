@@ -110,6 +110,27 @@ fn open_whole(path: &Path) -> Option<Connection> {
     }
 }
 
+/// The first whole one. `Err` when one before it can't be read now: it may be
+/// the better copy, so nothing after it is chosen (NO-500).
+fn first_whole(files: &[Leftover]) -> Result<Option<(&Leftover, Connection)>, String> {
+    for file in files {
+        match inspect(&file.path) {
+            State::Whole(conn) => return Ok(Some((file, conn))),
+            State::Damaged => {}
+            State::Unknown(e) => return Err(format!("the workspace is in use or can't be read now: {} ({e})", file.path.display())),
+        }
+    }
+    Ok(None)
+}
+
+/// Whether nothing ran since this restore stopped between its two renames.
+/// Notible 1.3.1 and later write the nonce into `.staging` before the first
+/// rename and clear the pair up at the next start. Older versions wrote no
+/// nonce and could run on with the pair beside them.
+fn stopped_midway(live: &Path, nonce: &str) -> bool {
+    open_whole(&paths(live, nonce).0).is_some_and(|conn| crate::db::restored_by(&conn).as_deref() == Some(nonce))
+}
+
 /// Moves a damaged workspace out of the way, with SQLite's files beside it: a
 /// journal left there would be applied to the workspace that comes back.
 fn set_aside(live: &Path) -> Result<(), String> {
@@ -171,11 +192,18 @@ pub fn recover(live: &Path, backups: &Path) -> Result<Outcome, String> {
     };
     let mut finished = false;
     if let Some(damaged) = damaged {
-        if let Some(old) = previous.iter().find(|p| open_whole(&p.path).is_some()) {
+        if let Some((old, conn)) = first_whole(&previous)? {
+            // CCS/1 RULE: with its old sync identity this workspace overwrites
+            // what this device sent since. Unless it is surely the newest one,
+            // it starts like a restored backup: Sync pauses and keeps the key.
+            if damaged || !stopped_midway(live, &old.nonce) {
+                crate::db::mark_restored(&conn, &old.nonce)?;
+            }
+            drop(conn);
             set_aside(live)?;
             rename(&old.path, live).map_err(|e| format!("bring the previous workspace back: {e}"))?;
             outcome = Outcome::Undone;
-        } else if let Some((new, conn)) = staging.iter().find_map(|s| Some((s, open_whole(&s.path)?))) {
+        } else if let Some((new, conn)) = first_whole(&staging)? {
             // The stop may have come before the new identity was written.
             crate::db::mark_restored(&conn, &new.nonce)?;
             drop(conn);
@@ -304,15 +332,103 @@ mod tests {
         assert_eq!(titles(&d.live()), ["mine"]);
     }
 
+    // NO-500: a workspace that comes back keeps its sync identity only when no
+    // Notible ran since. Otherwise it may be older than what was sent.
     #[test]
-    fn only_previous_comes_back_with_its_identity() {
-        let d = Dir::new();
-        workspace(&d.previous(), "mine");
-        assert_eq!(d.run(), Ok(Outcome::Undone));
-        assert_eq!(titles(&d.live()), ["mine"]);
-        assert_eq!(state(&d.live(), "device_id").as_deref(), Some("original"));
-        assert_eq!(state(&d.live(), "restored"), None);
-        assert_eq!((d.left(), d.run()), (0, Ok(Outcome::Clean)));
+    fn previous_comes_back_paused_unless_the_restore_just_stopped() {
+        type Setup = fn(&Dir);
+        let marked: Setup = |d| {
+            workspace(&d.staging(), "backup");
+            db::mark_restored(&Connection::open(d.staging()).unwrap(), N).unwrap();
+        };
+        let cases: [(&str, bool, Setup); 6] = [
+            ("stopped between the renames", true, marked),
+            ("no staging", false, |_| {}),
+            ("staging of 1.3.0", false, |d| workspace(&d.staging(), "backup")),
+            ("staging of another restore", false, |d| {
+                workspace(&d.staging(), "backup");
+                db::mark_restored(&Connection::open(d.staging()).unwrap(), "another").unwrap();
+            }),
+            ("damaged staging", false, |d| fs::write(d.staging(), b"half").unwrap()),
+            ("a damaged workspace was in use since", false, |d| {
+                workspace(&d.staging(), "backup");
+                db::mark_restored(&Connection::open(d.staging()).unwrap(), N).unwrap();
+                fs::write(d.live(), b"").unwrap();
+            }),
+        ];
+        for (case, fresh, setup) in cases {
+            let d = Dir::new();
+            workspace(&d.previous(), "mine");
+            setup(&d);
+            let outcome = if d.live().exists() { Outcome::Replaced } else { Outcome::Undone };
+            assert_eq!(d.run(), Ok(outcome), "{case}");
+            assert_eq!(titles(&d.live()), ["mine"], "{case}");
+            assert_eq!(state(&d.live(), "device_id").as_deref() == Some("original"), fresh, "{case}");
+            assert_eq!(state(&d.live(), "restored").is_none(), fresh, "{case}");
+            assert_eq!((d.left(), d.run()), (0, Ok(Outcome::Clean)), "{case}");
+        }
+    }
+
+    // NO-500: a copy that can't be read now is never passed over.
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_copy_is_waited_for_and_never_passed_over() {
+        let other = "99999999-2222-4333-8444-555555555555";
+        let locked = |path: &Path| {
+            let conn = Connection::open(path).unwrap();
+            conn.execute_batch("BEGIN EXCLUSIVE").unwrap();
+            conn
+        };
+        std::thread::scope(|all| {
+            for live_damaged in [false, true] {
+                for case in ["only staging", "previous before staging", "newer previous before older", "damaged previous, staging"] {
+                    for briefly in [true, false] {
+                        all.spawn(move || {
+                            let name = format!("{case}, live damaged {live_damaged}, briefly {briefly}");
+                            let d = Dir::new();
+                            if live_damaged {
+                                fs::write(d.live(), b"").unwrap();
+                            }
+                            let (held, title) = match case {
+                                "only staging" => { workspace(&d.staging(), "backup"); (d.staging(), "backup") }
+                                "previous before staging" => {
+                                    workspace(&d.staging(), "backup");
+                                    workspace(&d.previous(), "mine");
+                                    (d.previous(), "mine")
+                                }
+                                "newer previous before older" => {
+                                    workspace(&paths(&d.live(), other).1, "older");
+                                    std::thread::sleep(Duration::from_millis(50));
+                                    workspace(&d.previous(), "mine");
+                                    (d.previous(), "mine")
+                                }
+                                _ => {
+                                    fs::write(d.previous(), b"broken").unwrap();
+                                    workspace(&d.staging(), "backup");
+                                    (d.staging(), "backup")
+                                }
+                            };
+                            let lock = locked(&held);
+                            if briefly {
+                                let release = std::thread::spawn(move || {
+                                    std::thread::sleep(Duration::from_millis(300));
+                                    drop(lock);
+                                });
+                                assert!(d.run().is_ok(), "{name}");
+                                release.join().unwrap();
+                            } else {
+                                let before = d.left();
+                                assert!(d.run().is_err(), "{name}: refuses to start");
+                                drop(lock);
+                                assert_eq!((d.left(), d.live().exists()), (before, live_damaged), "{name}: and moves nothing");
+                                assert!(d.run().is_ok(), "{name}");
+                            }
+                            assert_eq!(titles(&d.live()), [title], "{name}");
+                        });
+                    }
+                }
+            }
+        });
     }
 
     #[test]
@@ -455,7 +571,7 @@ mod tests {
                             let kept = damaged(&d);
                             assert_eq!(kept.len(), 1, "{case}");
                             assert!(fs::read(&kept[0]).unwrap() == *bytes, "{case}: the damaged file is kept as it was");
-                            assert_eq!(state(&d.live(), "restored").is_some(), title == "backup", "{case}");
+                            assert!(state(&d.live(), "restored").is_some(), "{case}: Sync pauses");
                             assert_eq!((d.left(), d.run()), (0, Ok(Outcome::Clean)), "{case}");
                             if previous == Some(false) {
                                 assert!(d.backups().join(format!("{}{N}.db", db::BEFORE_RESTORE)).exists(), "{case}");

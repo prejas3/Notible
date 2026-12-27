@@ -2632,10 +2632,7 @@ async function resendImages(sync, key, names, remote, folder) {
  * the usual "Connect as a new device" pause takes over. Nothing is sent.
  */
 async function pauseCopied(sync) {
-  // The file sent under the shared id, for retireOld once this copy is connected.
-  const [mine] = ownNames({}, await sync.context.data.sync.export());
   await sync.context.data.sync.pairing?.copied?.();
-  sync.context.storage.set("splitFrom", mine);
   sync.copied = true;
   throw Object.assign(new Error(t("Sync pauses when you copy a profile, change workspaces or restore a backup, even the latest one. Your notes are safe here. Connect as a new device to avoid overwriting newer edits.")), { copied: true });
 }
@@ -2675,6 +2672,8 @@ async function sendOwn(sync, key, name, snapshot, checked) {
 // NO-499: a folder and Drive can't refuse a write, so two copies of one Notible
 // folder must never write the same file: the name carries the installation's
 // mark. The server names files itself and refuses a write over an unseen one.
+// NO-500: the files left under earlier names stay. Nothing here can delete only
+// the version it read, and a copy on an older Sync may be writing that file.
 const shortMark = (mark) => (isString(mark) ? mark.slice(0, 16) : "");
 
 /** Our file in this place, then the one that versions without marks wrote. */
@@ -2690,55 +2689,15 @@ function ownNames(remote, { deviceId, installation }) {
  */
 function peerIdOf(peers, { deviceId, installation, writtenAt }, file) {
   const known = peers[deviceId];
-  if (!known?.mark || known.file === file.id || known.mark === installation) return deviceId;
+  if (!known || known.file === file.id || known.mark === (installation || undefined)) return deviceId;
   const other = `${deviceId}.${shortMark(installation) || "old"}`;
-  // Without a mark and older: what that device left behind when it was updated.
-  return installation || peers[other] || writtenAt > (known.writtenAt ?? 0) ? other : deviceId;
+  if (peers[other] || (known.mark && installation)) return other;
+  // One of the two has no mark. The older one of that kind is what the device
+  // left behind when it was updated; a newer one is a copy on an older Sync.
+  const [plain, marked] = known.mark ? [writtenAt, known.writtenAt] : [known.writtenAt, writtenAt];
+  return plain > (marked ?? 0) ? other : deviceId;
 }
 
-/** Whether everything in `old` is here already, or was deleted here since. */
-function covers(local, old) {
-  const list = (value) => (Array.isArray(value) ? value : []);
-  const objects = new Map(local.objects.map((row) => [row.id, row.updated_at]));
-  const gone = new Map(list(local.tombstones).map((row) => [row.object_id, row.deleted_at]));
-  const link = (row) => JSON.stringify([row.from_id, row.to_id, row.kind]);
-  const links = new Set([...list(local.relations), ...list(local.relationTombstones)].map(link));
-  const cell = (row) => JSON.stringify([row.plugin_id, row.key]);
-  const data = new Map(list(local.pluginData).map((row) => [cell(row), row.updated_at]));
-  return list(old.objects).every((row) => objects.get(row.id) >= row.updated_at || gone.get(row.id) >= row.updated_at)
-    && list(old.tombstones).every((row) => gone.has(row.object_id) || objects.get(row.object_id) > row.deleted_at)
-    && list(old.relations).every((row) => links.has(link(row)) || gone.has(row.from_id) || gone.has(row.to_id))
-    && list(old.pluginData).every((row) => data.get(cell(row)) >= row.updated_at);
-}
-
-/**
- * After our own file is in place: remove the file we wrote before it had a
- * mark, and the one this copy wrote under the shared id before it paused, so a
- * joining device reads no old notes from them. The mark alone doesn't make a
- * file ours: a full clone has the same one. Kept when they hold anything we lack.
- * An unmarked one that our key can't open goes too, as it was overwritten before.
- */
-async function retireOld(sync, key, files, local, [mine, plain]) {
-  if (!plain) return; // a server, or a Core without marks
-  const { remote, context: { storage } } = sync;
-  const split = storage.get("splitFrom");
-  const kept = (sync.keptOld ??= new Map());
-  for (const file of files) {
-    const unmarked = file.name === plain;
-    if (file.name === mine || !(unmarked || file.name === split)) continue;
-    if (file.modifiedTime && kept.get(file.id) === file.modifiedTime) continue;
-    let found = null;
-    try { found = await openSnapshot(remote, key, file); }
-    catch (error) { if (error.unread !== "closed") continue; } // gone, or can't be read now
-    const retired = storage.get("retiredAt") ?? 0;
-    // Written again after we removed it: a copy that still runs an old version.
-    const alive = unmarked && retired && !(found?.writtenAt <= retired);
-    if (alive || (found ? !covers(local, found) : !unmarked)) { kept.set(file.id, file.modifiedTime); continue; }
-    if (unmarked && found) storage.set("retiredAt", Math.max(retired, found.writtenAt ?? 0));
-    // Everything is sent by now, so a failure here waits for the next run.
-    await remote.delete(file.id).catch(() => {});
-  }
-}
 // </sync-own>
 
 // <sync-last>
@@ -2866,7 +2825,7 @@ function targetControls(sync, container, render) {
         storage.delete("bases:" + id);
         storage.delete("tableBases:" + id);
       }
-      for (const key of ["peers", "lastSync", "lastPush", "sentAt", "retiredAt"]) storage.delete(key);
+      for (const key of ["peers", "lastSync", "lastPush", "sentAt"]) storage.delete(key);
       sync.pendingNotices?.clear();
       sync.seenTypes = sync.pushedDigest = sync.sent = undefined;
 
@@ -3527,7 +3486,6 @@ export class Sync {
         this.pushedDigest = digest;
         this.context.storage.set("lastPush", Date.now());
       }
-      if (!held?.size) await retireOld(this, key, files, fresh, names);
       if (held?.size) throw new Error([t("A local note was held back. Try synchronising again."), ...notes].join(" "));
 
       if (this.returnMove) await publishMove(this.remote, key, local.deviceId, null, Math.max(Date.now(), this.returnMove.time + 1));

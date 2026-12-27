@@ -1,5 +1,7 @@
 // Scenario (NO-498): notible.db is damaged and a restore left a whole copy
 // beside it. The app must open that copy, say so, and keep the damaged file.
+// Then (NO-500) the only copy is a locked `.staging`: the app must refuse to
+// start rather than open empty, and open the copy once it is free.
 //
 //   NODE_PATH="$TEMP/notible-pw/node_modules" node scripts/cdp/scenarios/restore-damaged.cjs
 //
@@ -79,6 +81,27 @@ async function close({ browser, page }) {
     await app.page.waitForTimeout(1000);
     check(!await app.page.getByRole("alertdialog").count(), "the next start says nothing");
     check((await notes(app.page)).includes("Must not get lost"), "and still has the note");
+    await close(app);
+
+    const live = path.join(data, "notible.db");
+    const staging = path.join(data, ".notible.db.restore-456.staging");
+    renameSync(live, staging);
+    const { DatabaseSync } = require("node:sqlite");
+    const lock = new DatabaseSync(staging);
+    lock.exec("BEGIN EXCLUSIVE");
+    // The window can show up before the app gives up on the file and exits.
+    const started = await open("--reuse").then((opened) => opened, () => null);
+    const running = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let i = 0; i < 50 && pid && running(); i++) await sleep(200);
+    const refused = !pid || !running();
+    lock.exec("ROLLBACK");
+    lock.close();
+    check(refused && !started, "the app refuses to start while its only copy is locked");
+    check(!existsSync(live) && existsSync(staging), "nothing was created or removed");
+    if (pid) cli("stop", name, "--keep", "--pid", String(pid));
+    pid = null;
+    app = await open("--reuse");
+    check((await notes(app.page)).includes("Must not get lost"), "once it is free, the note is back");
     await close(app);
   } catch (error) {
     check(false, "scenario ran to the end", error.stack);

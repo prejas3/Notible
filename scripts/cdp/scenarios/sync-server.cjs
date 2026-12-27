@@ -15,6 +15,7 @@
 // SYNC_LAST=sole|peer|offline checks the last sync before Disconnect (NO-486)
 // and that the snapshot left on the server is enough for the next device.
 // SYNC_ROLLBACK=folder|server puts the place back to an older backup (NO-474).
+// SYNC_RECOVERED=1 brings an older workspace back at startup: Sync pauses (NO-500).
 // SYNC_COPY=old-folder|old-server copies A as 1.3.0 left it (Sync 0.5.2, no
 // profile binding) and then updates both: B must pause, A must go on.
 // SYNC_CRASH=1 forces a process-tree stop after pairing and Disconnect.
@@ -458,6 +459,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       for (const s of [a, b]) sandboxCli("stop", s.name, "--keep", "--pid", String(owned.get(s.name)));
       await sleep(4000); // WebView2 helpers outlive a forced stop, and a restart that meets them hangs
       const dir = (s, file) => path.join(ROOT, s.name, "data", file);
+      const released = kind === "folder" && readFileSync(path.join(exchange, folderSnapshot)).toString("base64");
       const source = new DatabaseSync(dir(a, "notible.db"));
       source.exec("DELETE FROM sync_state WHERE key IN ('profile_binding','copied_device')");
       try { await backup(source, dir(b, "notible.db")); } finally { source.close(); }
@@ -476,9 +478,11 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       await install(b);
       const ran = await syncNow(a);
       check(ran.state === "ok", "A syncs after the update, no false pause", ran.text);
-      const shared = () => readdirSync(exchange).filter((f) => /^device-/.test(f));
+      const unmarked = () => readFileSync(path.join(exchange, folderSnapshot)).toString("base64");
+      const shared = () => readdirSync(exchange).filter((f) => /^device-/.test(f) && f !== folderSnapshot);
       const [ownFile] = kind === "folder" ? shared() : [];
-      if (kind === "folder") check(shared().length === 1 && ownFile !== folderSnapshot, "A's marked file replaces the one 0.5.2 wrote", shared().join(", "));
+      let paused = true;
+      if (kind === "folder") check(shared().length === 1 && unmarked() === released, "A has a marked file, and the one 0.5.2 wrote stays as it was", shared().join(", "));
       const own = () => kind === "folder" && readFileSync(path.join(exchange, ownFile)).toString("base64");
       let before = own();
       await invoke(b.page, "create_object", { type: "note", title: "Only on the copy", content: doc("x"), props: "{}", parentId: null });
@@ -488,7 +492,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       await now.click();
       if (kind === "folder") {
         // Each copy has its own file; the marks decide which one pauses, and a run of the other changes nothing.
-        const paused = await b.page.locator(".nsync-restore").waitFor({ timeout: 8000 }).then(() => true, () => false);
+        paused = await b.page.locator(".nsync-restore").waitFor({ timeout: 8000 }).then(() => true, () => false);
         if (!paused) {
           check(shared().length === 2 && own() === before, "both copies' files are in the place");
           await a.page.getByRole("button", { name: "Synchronise now" }).click();
@@ -511,9 +515,48 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       await connectCopy(kind, true);
       const { objects } = await invoke(a.page, "sync_export");
       check(objects.some((o) => o.title === "Only on the copy"), "the copy's own note reaches A");
-      if (kind === "folder") check(shared().length === 2, "one file for each device is left", shared().join(", "));
+      // NO-500: files under earlier names stay, the paused copy's too if it had sent one.
+      if (kind === "folder") check(shared().length === (paused ? 2 : 3) && unmarked() === released, "each device has its file and no other was removed", shared().join(", "));
       const last = await syncNow(a);
       check(last.state === "ok", "A never paused", last.text);
+      process.exitCode = failures.length ? 1 : 0;
+    }
+    async function checkRecovered() {
+      const { DatabaseSync, backup } = require("node:sqlite");
+      const sharedKey = await a.page.locator(".nsync-key code").last().textContent();
+      sandboxCli("pick", b.name, folderPath);
+      await b.page.getByRole("button", { name: "Choose sync folder" }).click();
+      await useKey(b, sharedKey);
+      const make = (title) => invoke(b.page, "create_object", { type: "note", title, content: doc("x"), props: "{}", parentId: null });
+      const [edited, deleted] = [await make("Before"), await make("Deleted since")];
+      for (const s of [b, a, b]) await syncNow(s);
+      const live = path.join(ROOT, b.name, "data", "notible.db");
+      const old = path.join(temp, "older.db");
+      const source = new DatabaseSync(live, { readOnly: true });
+      try { await backup(source, old); } finally { source.close(); }
+      await invoke(b.page, "update_object", { id: edited.id, title: "Newer", content: null, props: null });
+      await invoke(b.page, "delete_object", { id: deleted.id });
+      for (const s of [b, a, b]) await syncNow(s);
+      check(await title(a.page, edited.id) === "Newer" && !await invoke(a.page, "get_object", { id: deleted.id }), "A has the newer state");
+      const own = (await invoke(b.page, "sync_export")).deviceId;
+      const [file] = readdirSync(exchange).filter((f) => f.startsWith("device-" + own));
+      const sent = readFileSync(path.join(exchange, file)).toString("base64");
+      sandboxCli("stop", b.name, "--keep", "--pid", String(owned.get(b.name)));
+      await sleep(4000);
+      cpSync(old, path.join(path.dirname(live), ".notible.db.restore-123.previous"));
+      writeFileSync(live, "");
+      b = await open(b.name, true);
+      const notice = b.page.getByRole("alertdialog");
+      await notice.getByRole("button").click();
+      check(await title(b.page, edited.id) === "Before", "the older workspace came back");
+      await b.page.getByRole("button", { name: "Settings", exact: true }).last().click();
+      await b.page.locator(".core-settings-nav button", { hasText: /^Sync$/ }).click();
+      await b.page.locator(".nsync-restore").waitFor({ timeout: 10000 });
+      check(await b.page.getByRole("button", { name: "Show key" }).isVisible(), "Sync is paused and the key is kept");
+      await shoot(b.page, "recovered");
+      await connectCopy("folder", true);
+      check(readFileSync(path.join(exchange, file)).toString("base64") === sent, "what B sent before is not overwritten");
+      for (const s of [a, b]) check(await title(s.page, edited.id) === "Newer" && !await invoke(s.page, "get_object", { id: deleted.id }), "the newer note stays and the deleted one doesn't come back");
       process.exitCode = failures.length ? 1 : 0;
     }
     async function checkRollback(kind) {
@@ -559,6 +602,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       process.exitCode = failures.length ? 1 : 0;
     }
     if (process.env.SYNC_COPY === "folder") return await checkCopy("folder");
+    if (process.env.SYNC_RECOVERED) return await checkRecovered();
     if (oldCopy === "folder") return await checkOldCopy("folder");
     if (process.env.SYNC_ROLLBACK === "folder") return await checkRollback("folder");
     if (process.env.SYNC_MOVE === "1") await checkCopy("folder");

@@ -197,7 +197,9 @@ pub fn restore_db_copy(
         Ok(())
     })();
 
-    if result.is_err() {
+    // With the old workspace still aside, restore_recovery needs `.staging` to
+    // see that nothing ran since.
+    if result.is_err() && !rollback_path.exists() {
         let _ = fs::remove_file(&staging_path);
     }
     result

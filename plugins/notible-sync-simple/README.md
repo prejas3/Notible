@@ -51,9 +51,10 @@ or CRDTs.
 
 In a folder or on Drive the name also carries a mark of the installation,
 `device-<id>-<mark>.json`, so two copies of one Notible folder never write the
-same file. After an update the plugin removes the old `device-<id>.json`, but
-only when everything in it is on this device too, or when this device's key
-can't open it.
+same file. The old `device-<id>.json` stays after an update, as does the file
+of a copy that was connected as a new device: another copy may still write it.
+Other devices read past what is older in it. Once every device is updated and
+has synced, you can delete it by hand.
 
 ### Copied Notible folders
 
