@@ -512,12 +512,20 @@ picker and returns null on cancellation or a local `{id, path}` grant.
 Display the path and pass only the opaque ID to subsequent calls. Core
 selects a dedicated child directory for paired or Simple sync.
 
-- `list(id)` returns flat names and SHA-256 revisions. Ignore and warn
+- `list(id)` returns flat names and opaque revisions. Snapshots and the
+  Simple key use SHA-256. From 1.3.1, immutable media files use
+  `size:<bytes>` within each name, so listing does not read their contents.
+  Ignore and warn
   about entries marked `modified: "conflicted-copy"`.
-- `read(id, name)` and `write(id, name, data, absent?)` exchange base64.
-  A create-only collision returns false. Media and the Simple key are
-  always create-only. `remove(id, name)` cannot remove the key.
-- `watch(id)` waits up to 15 seconds for a change. Keep polling too.
+- `read(id, name)` and `write(id, name, data, absent?, repairSize?)` exchange base64.
+  A create-only collision returns false. The Simple key and move notices
+  are always create-only. Pictures are create-only except when repairing a
+  truncated picture on 1.3.1 or later. Supply its observed byte length as
+  `repairSize` only after verification fails. Core checks that length under
+  the folder lock and accepts only a longer replacement.
+  `remove(id, name)` cannot remove the key.
+- `watch(id)` waits up to 15 seconds for a change. On Windows it also
+  checks directory metadata for changes between waits. Keep polling too.
   `forget(id)` removes local access and retains the remote files.
 
 Desktop Core with protected pairing exposes optional `context.data.sync.pairing`
@@ -579,7 +587,7 @@ Rejections start with a stable code: `certificate-changed`,
 `remove`) is for agent sandboxes only: a local folder that two sandboxes
 share in place of a cloud drive, so sync can be tested end to end. A real
 build has no code behind it and every call is refused, so don't build on it.
-`list` gives each file a `modified` revision (a content digest), and
+`list` gives each file a `modified` revision as for granted folders, and
 `write(name, data, { ifAbsent: true })` creates a file only if it is not there
 yet, returning false when another writer got there first.
 See `docs/AGENT_SANDBOX.md`.

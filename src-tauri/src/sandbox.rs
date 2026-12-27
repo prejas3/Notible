@@ -292,7 +292,36 @@ impl SharedDir {
     }
 
     #[cfg(windows)]
-    pub(crate) fn wait_for_change(self) -> bool {
+    fn changed_since_watch(&self, grant: &str) -> std::io::Result<bool> {
+        use std::collections::{BTreeMap, HashMap};
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        use std::sync::{LazyLock, Mutex};
+        // Keep only a fingerprint per active grant. Directory enumeration on
+        // Windows already supplies length and write time, including over SMB.
+        static LAST: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+        let mut files = BTreeMap::new();
+        for entry in std::fs::read_dir(&self.path)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !self.accepts(&name) { continue; }
+            let meta = entry.metadata()?;
+            if meta.is_file() && !nofollow::is_link(&meta) {
+                files.insert(name, (meta.len(), meta.modified()?));
+                if files.len() > SHARED_MAX_FILES {
+                    return Err(std::io::Error::other("too many shared files"));
+                }
+            }
+        }
+        let mut hash = DefaultHasher::new();
+        files.hash(&mut hash);
+        let now = hash.finish();
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.len() >= 64 && !last.contains_key(grant) { last.clear(); }
+        Ok(last.insert(grant.to_owned(), now).is_some_and(|old| old != now))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn wait_for_change(self, grant: &str, timeout_ms: u32) -> bool {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::{
             Foundation::{INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
@@ -306,9 +335,12 @@ impl SharedDir {
         unsafe {
             let handle = FindFirstChangeNotificationW(path.as_ptr(), 0,
                 FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
+            // Arm first so changes during enumeration are also covered.
+            // This catches uploads during the plugin's debounce/retry delay.
+            let gap = self.changed_since_watch(grant).unwrap_or(false);
             drop(self); // never keep the directory pins across a wait
-            if handle == INVALID_HANDLE_VALUE { return false; }
-            let changed = WaitForSingleObject(handle, 15000) == WAIT_OBJECT_0;
+            if handle == INVALID_HANDLE_VALUE { return gap; }
+            let changed = gap || WaitForSingleObject(handle, timeout_ms) == WAIT_OBJECT_0;
             FindCloseChangeNotification(handle);
             changed
         }
@@ -395,10 +427,17 @@ impl SharedDir {
                 // files missing on the other side.
                 return Err("more than 20000 files in the shared folder".into());
             }
-            // ponytail: hashes every file on every list; fine within the 1 GiB
-            // budget, cache by (size, mtime, file id) if sandboxes ever grow.
-            let digest = sha2::Sha256::digest(self.read(&name)?);
-            let modified = digest.iter().map(|b| format!("{b:02x}")).collect();
+            // Pictures and move notices have unique names. A listing must
+            // not download the image library just to learn which files exist.
+            let modified = if name.starts_with("media.") && name.ends_with(".bin") {
+                if meta.len() > SHARED_MAX_BYTES {
+                    return Err(format!("{name} is larger than the shared folder allows (max 64 MB)"));
+                }
+                format!("size:{}", meta.len())
+            } else {
+                let digest = sha2::Sha256::digest(self.read(&name)?);
+                digest.iter().map(|b| format!("{b:02x}")).collect()
+            };
             files.push(SharedFile { name, modified });
         }
         Ok(files)
@@ -409,12 +448,28 @@ impl SharedDir {
     /// list skips them). With `if_absent`, an existing file is left alone and
     /// false comes back; the lock makes "check, then rename" atomic.
     pub(crate) fn write(&self, name: &str, bytes: &[u8], if_absent: bool) -> Result<bool, String> {
+        self.write_checked(name, bytes, if_absent, None)
+    }
+
+    pub(crate) fn write_checked(&self, name: &str, bytes: &[u8], if_absent: bool, repair_size: Option<u64>) -> Result<bool, String> {
         let path = self.file(name)?;
         if bytes.len() as u64 > SHARED_MAX_BYTES {
             return Err("file too large for the shared folder (max 64 MB)".into());
         }
         let lock = nofollow::open_lock(&self.path.join(SHARED_LOCK)).map_err(|e| e.to_string())?;
         lock.lock().map_err(|e| e.to_string())?; // released when `lock` drops
+        if let Some(size) = repair_size {
+            // Only replace the short picture the caller actually inspected.
+            // A concurrent repair by another Notible device wins.
+            if !name.starts_with("media.") || !name.ends_with(".bin") || name.ends_with(".move.bin")
+                || bytes.len() as u64 <= size || if_absent {
+                return Ok(false);
+            }
+            let file = nofollow::open_file(&path).map_err(|e| e.to_string())?;
+            if file.metadata().map_err(|e| e.to_string())?.len() != size {
+                return Ok(false);
+            }
+        }
         if if_absent && std::fs::symlink_metadata(&path).is_ok() {
             return Ok(false);
         }
@@ -568,6 +623,72 @@ mod shared_folder_tests {
     }
     fn gate(env: &HashMap<&'static str, String>) -> Result<(PathBuf, PathBuf), String> {
         shared_config(|key| env.get(key).cloned())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "local timing probe, writes 300 MB"]
+    fn time_picture_listing() {
+        let temp = Root::new("listing");
+        let dir = SharedDir::granted(&temp.0.canonicalize().unwrap(), false, true).unwrap();
+        let bytes = vec![37u8; 300_000];
+        for i in 0..1000 {
+            std::fs::write(dir.path.join(format!("media.00000000-0000-4000-8000-{i:012}.png.bin")), &bytes).unwrap();
+        }
+        dir.write("device-test.json", b"snapshot", false).unwrap();
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            assert_eq!(dir.list().unwrap().len(), 1001);
+            eprintln!("1000 pictures + 1 snapshot: {:?}", start.elapsed());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pictures_are_listed_without_opening_and_only_short_copies_can_be_repaired() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = Root::new("pictures");
+        for simple in [false, true] {
+            let dir = SharedDir::granted(&temp.0.canonicalize().unwrap(), simple, true).unwrap();
+            let picture = "media.00000000-0000-4000-8000-000000000001.png.bin";
+            dir.write(picture, b"short", true).unwrap();
+            let exclusive = std::fs::OpenOptions::new().read(true).share_mode(0)
+                .open(dir.path.join(picture)).unwrap();
+            assert!(dir.read(picture).is_err());
+            assert_eq!(dir.list().unwrap()[0].modified, "size:5");
+            drop(exclusive);
+            assert!(dir.write_checked(picture, b"complete", false, Some(5)).unwrap());
+            assert!(!dir.write_checked(picture, b"stale repair", false, Some(5)).unwrap());
+            assert_eq!(dir.read(picture).unwrap(), b"complete");
+            assert_eq!(dir.list().unwrap()[0].modified, "size:8");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn uploads_between_waits_and_after_reconnect_are_detected() {
+        let temp = Root::new("watch");
+        let root = temp.0.canonicalize().unwrap();
+        for simple in [false, true] {
+            let id = uuid::Uuid::new_v4().to_string();
+            let open = || SharedDir::granted(&root, simple, false).unwrap();
+            let watch = || open().wait_for_change(&id, 10);
+            let path = SharedDir::granted(&root, simple, true).unwrap().path.clone();
+            assert!(!watch());
+            for i in 1..=6 {
+                // Every upload is entirely inside the gap, with no live handle.
+                open().write("device-peer.json", &vec![1; i], false).unwrap();
+                assert!(watch(), "missed upload {i}");
+                assert!(!watch(), "an unchanged directory woke the watcher");
+            }
+            let away = root.join("offline");
+            std::fs::rename(&path, &away).unwrap();
+            assert!(SharedDir::granted(&root, simple, false).is_err());
+            std::fs::write(away.join("device-peer.json"), b"new arrival").unwrap();
+            std::fs::rename(&away, &path).unwrap();
+            assert!(watch());
+            assert!(!watch());
+        }
     }
 
     #[cfg(windows)]

@@ -976,7 +976,7 @@ export interface SyncApi {
     pick(simple: boolean): Promise<{ id: string; path: string } | null>;
     list(id: string): Promise<{ name: string; modified: string }[]>;
     read(id: string, name: string): Promise<string>;
-    write(id: string, name: string, data: string, absent?: boolean): Promise<boolean>;
+    write(id: string, name: string, data: string, absent?: boolean, repairSize?: number): Promise<boolean>;
     remove(id: string, name: string): Promise<void>;
     forget(id: string): Promise<void>;
   };

@@ -47,6 +47,7 @@ pub async fn sync_folder(
     name: Option<String>,
     data: Option<String>,
     absent: Option<bool>,
+    repair_size: Option<u64>,
 ) -> Result<Value, String> {
     let file = grant(&app, &id)?;
     if op == "forget" {
@@ -61,7 +62,7 @@ pub async fn sync_folder(
     let name = name.unwrap_or_default();
     match op.as_str() {
         #[cfg(windows)]
-        "watch" => tauri::async_runtime::spawn_blocking(move || json!(dir.wait_for_change()))
+        "watch" => tauri::async_runtime::spawn_blocking(move || json!(dir.wait_for_change(&id, 15_000)))
             .await
             .map_err(|e| e.to_string()),
         "list" => Ok(json!(dir.list()?)),
@@ -70,12 +71,13 @@ pub async fn sync_folder(
             let encoded = data
                 .filter(|d| d.len() <= 89_478_488)
                 .ok_or("Missing or oversized snapshot")?;
-            Ok(json!(dir.write(
+            Ok(json!(dir.write_checked(
                 &name,
                 &STANDARD.decode(encoded).map_err(|e| e.to_string())?,
                 absent.unwrap_or(false)
                     || name == "workspace-key.txt"
-                    || name.starts_with("media.")
+                    || (name.starts_with("media.") && repair_size.is_none()),
+                repair_size,
             )?))
         }
         "delete" if name != "workspace-key.txt" => dir.delete(&name).map(|_| Value::Null),

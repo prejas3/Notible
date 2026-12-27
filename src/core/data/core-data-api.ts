@@ -398,7 +398,7 @@ export const coreDataApi: DataApi & { media: DataApi["media"] & { readOwned: (pl
       pick: (simple) => invoke("sync_pick", { simple }),
       list: (id) => invoke("sync_folder", { id, op: "list" }),
       read: (id, name) => invoke("sync_folder", { id, op: "read", name }),
-      write: (id, name, data, absent) => invoke("sync_folder", { id, op: "write", name, data, absent }),
+      write: (id, name, data, absent, repairSize) => invoke("sync_folder", { id, op: "write", name, data, absent, repairSize }),
       remove: (id, name) => invoke("sync_folder", { id, op: "delete", name }),
       forget: (id) => invoke("sync_folder", { id, op: "forget" }),
     },

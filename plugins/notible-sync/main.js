@@ -2891,6 +2891,29 @@ export async function checkPlaceKey(remote, key, own) {
   throw keyProblem("wrong-key");
 }
 
+// Folder pictures are immutable. Remember lengths across restarts so we can
+// check a shortened copy without downloading every picture on every sync.
+async function checkFolderPicture(sync, key, name, file, sizes) {
+  const { data } = sync.context;
+  const remote = sync.remote;
+  const size = Number(file.modifiedTime.slice(5));
+  // Even the nonce and authentication tag alone take 28 bytes.
+  if (size < (sizes[name] ?? 28)) {
+    const bytes = await remote.download(file.id);
+    if (bytes.length !== size) return false; // still arriving
+    try { await unseal(key, bytes); }
+    catch (error) {
+      const replacement = await seal(key, await data.sync.media.read(name));
+      if (replacement.length <= size) throw error;
+      const written = await remote.folder.write(file.id, toBase64(replacement), { repairSize: size });
+      if (written) sizes[name] = replacement.length;
+      return written;
+    }
+  }
+  sizes[name] = size;
+  return false;
+}
+
 /** After a change of key, images sent under the old one can't be opened by anybody: send them again, once. */
 async function resendImages(sync, key, names, remote, folder) {
   const { storage, data } = sync.context;
@@ -3080,7 +3103,7 @@ function transport(context, target) {
   return new SharedFolder({
     list: async () => { if (!api) throw new Error(t("Sync folder unavailable.")); return api.list(id); },
     read: (name) => api.read(id, name),
-    write: (name, data, options) => api.write(id, name, data, options?.ifAbsent),
+    write: (name, data, options) => api.write(id, name, data, options?.ifAbsent, options?.repairSize),
     remove: (name) => api.remove(id, name),
   });
 }
@@ -4158,8 +4181,23 @@ export class Sync {
       return { pulled: 0, pushed: 0 };
     }
     const folder = await this.remote.mediaFolderId();
-    const remote = new Map((this.mediaListing ?? await this.remote.list(folder)).map((file) => [file.name, file.id]));
-    try { await resendImages(this, key, wanted.filter((name) => !missing.includes(name)), remote, folder); }
+    const listing = this.mediaListing ?? await this.remote.list(folder);
+    const remote = new Map(listing.map((file) => [file.name, file.id]));
+    const local = wanted.filter((name) => !missing.includes(name));
+    const sizes = this.remote instanceof SharedFolder ? this.context.storage.get("pictureSizes") ?? {} : null;
+    let pushed = 0, changed = false;
+    if (sizes) {
+      const here = new Set(local);
+      for (const file of listing) {
+        const name = file.name.slice(0, -4);
+        if (!here.has(name) || !/^size:\d+$/.test(file.modifiedTime) || file.modifiedTime === "size:" + sizes[name]) continue;
+        try {
+          if (await checkFolderPicture(this, key, name, file, sizes)) pushed++;
+          changed = true;
+        } catch (error) { report(name, error?.message || String(error)); }
+      }
+    }
+    try { await resendImages(this, key, local, remote, folder); }
     catch (error) { notes.push(`media: ${error?.message || String(error)}`); }
 
     let pulled = 0;
@@ -4173,15 +4211,16 @@ export class Sync {
       try {
         // `seal` JSON-encodes its payload, so what comes back out is the
         // base64 string that went in.
-        const base64 = await unseal(key, await this.remote.download(id));
+        const bytes = await this.remote.download(id);
+        const base64 = await unseal(key, bytes);
         await this.context.data.sync.media.write(name, base64);
+        if (sizes) { sizes[name] = bytes.length; changed = true; }
         pulled += 1;
       } catch (error) {
         report(name, error?.message || String(error));
       }
     }
 
-    let pushed = 0;
     const present = wanted.filter((name) => !missing.includes(name) && !remote.has(`${name}.bin`));
     const progress = () => {
       if (!present.length || !this.remote.onWait) return;
@@ -4193,7 +4232,9 @@ export class Sync {
       this.remote.checkActive?.();
       try {
         const base64 = await this.context.data.sync.media.read(name);
-        await this.remote.upload(`${name}.bin`, await seal(key, base64), undefined, folder);
+        const bytes = await seal(key, base64);
+        await this.remote.upload(`${name}.bin`, bytes, undefined, folder);
+        if (sizes) { sizes[name] = bytes.length; changed = true; }
         pushed += 1;
         progress();
       } catch (error) {
@@ -4202,6 +4243,7 @@ export class Sync {
         if (reason.includes("Reading pasted images is switched off")) break;
       }
     }
+    if (changed) this.context.storage.set("pictureSizes", sizes);
     return { pulled, pushed };
   }
 
@@ -5146,10 +5188,18 @@ export default {
         if (!active()) return;
         const changed = await context.data.sync.folder.watch(target.id).catch(() => false);
         if (!active()) return;
-        this._watchTimer = setTimeout(() => {
-          if (active() && changed && !sync.applying) autoRun();
-          if (active()) void wait();
-        }, changed ? 1500 : 3000);
+        const resume = () => {
+          if (!active()) return;
+          // Don't consume a notification while the previous run is still
+          // applying. Core compares directory metadata when we rearm.
+          if (changed && sync.applying) {
+            this._watchTimer = setTimeout(resume, 1500);
+            return;
+          }
+          if (changed) autoRun();
+          void wait();
+        };
+        this._watchTimer = setTimeout(resume, changed ? 1500 : 3000);
       };
       void wait();
     };

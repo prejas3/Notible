@@ -74,6 +74,46 @@ export async function checkUnread(plugin, simple) {
   };
   const fails = (run) => assert.rejects(run, (error) => Boolean(error.keyProblem));
 
+  // The granted folder returns lengths for pictures. Count actual reads on
+  // both sides so a no-op run cannot silently fetch the entire media library.
+  {
+    const key = newKey();
+    const source = device("desktop", place("folder"), key);
+    source.rows.set("note", withPicture("note"));
+    const files = new Map();
+    const picture = `media.${PICTURE}.bin`;
+    let remoteReads = 0, localReads = 0, writes = 0;
+    const folder = {
+      list: async () => [...files].map(([name, bytes]) => ({ name, modified: "size:" + bytes.length })),
+      read: async name => {
+        if (name === picture) remoteReads++;
+        return Buffer.from(files.get(name)).toString("base64");
+      },
+      write: async (name, data, options) => {
+        if (name === picture && files.has(name)) assert.equal(options?.repairSize, files.get(name).length);
+        files.set(name, new Uint8Array(Buffer.from(data, "base64")));
+        writes++;
+        return true;
+      },
+    };
+    source.sync.remote = new plugin.SharedFolder(folder);
+    source.sync.context.data.sync.media.read = async () => { localReads++; return "cGljdHVyZQ=="; };
+    await source.run();
+    const before = writes;
+    await source.run();
+    assert.deepEqual([remoteReads, localReads, writes], [0, 1, before]);
+    files.set(picture, files.get(picture).slice(0, -1));
+    source.sync.remote = new plugin.SharedFolder(folder);
+    await source.run();
+    assert.equal(await unseal(key, files.get(picture)), "cGljdHVyZQ==");
+    assert.deepEqual([remoteReads, localReads], [1, 2]);
+    files.delete(picture);
+    await source.run();
+    assert.equal(await unseal(key, files.get(picture)), "cGljdHVyZQ==");
+    await source.run();
+    assert.deepEqual([remoteReads, localReads, writes], [1, 3, before + 2]);
+  }
+
   for (const kind of ["folder", "google-drive"]) {
     const key = newKey();
     const setup = async (names = ["desk", "lap"]) => {
