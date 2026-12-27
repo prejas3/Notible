@@ -7,9 +7,10 @@ something. It stores nothing and knows nothing about keys, servers or files.
 - `sync-page.js`: the source. `sync-page.pl.json`: its Polish.
 - `sync-page.states.mjs`: a made-up state for every screen; the best examples.
 - `node plugins/shared/sync-page.check.mjs`: the check.
-- `node scripts/sync-page-inline.mjs`: copies the source between
-  `// <sync-page>` and `// </sync-page>` in both `main.js` files and brings
-  `locales/pl.json` in step. Put the markers in first.
+- `sync-panel.js`: the wiring (NO-460), the same in both plugins: the engine's
+  state in, the page's state out, and what each action does.
+- `node scripts/sync-page-inline.mjs`: copies both between their markers in both
+  `main.js` files and brings `locales/pl.json` in step.
 
 ```js
 const page = syncPage.mount(container, {
@@ -44,7 +45,8 @@ All times are milliseconds (`Date.now()`). Leave out what you don't know.
 | `setup` | while not connected, see below |
 | `blocked` | `true` when nothing may sync until the user decides (`restored`, `copied`, `unreadable`, `not-saved`). Hides everything but the problem. `connection` may be given if known |
 | `problem` | `null` or `{ code, … }`, see below |
-| `syncing`, `lastSync`, `pending` | running now; last success; number of changes waiting to be sent |
+| `syncing`, `lastSync`, `pending` | running now; last success; number of changes waiting to be sent, or `true` when nobody counted them |
+| `lastResult` | what the last sync did, in the plugin's words; shown in the place's details |
 | `transfer` | the first transfer: `{ sent, total, waitUntil }`, images. `null` when done |
 | `devices` | the others: `[{ id, name, kind, lastSeen, movedTo }]`. `movedTo` (a place) says under the name that it now syncs somewhere else |
 | `waiting` | what didn't sync though the rest did: `[{ id, name, reason, plugin, pluginId, device }]`. `id` makes the name a link (`openItem`) |
@@ -64,9 +66,10 @@ All times are milliseconds (`Date.now()`). Leave out what you don't know.
 | Action | When, and what it should do |
 |---|---|
 | `checkServer(form)` | Next on the server step. Look at the server, use up nothing; answer with `setup.server` or `setup.problem` |
-| `connect(form)` | the user agreed. Ends with `connection`, or `setup.problem`. `form.replaceKey` is `true` only after "Use the server's key and merge" |
+| `connect(form)` | the user agreed. Ends with `connection`, or `setup.problem`. `form.replaceKey` is `true` only after "Use the server's key and merge". With `movingFrom`: sync once more first; if that fails, `setup.problem` is `last-sync` and `form.anyway` goes on without it |
 | `findServers()` | search the network, answer in `setup.found` |
-| `signIn()`, `signOut()` | Google, in setup and when connected. In setup `signOut` is "Use another account": clear `setup.google` and `setup.problem` |
+| `signIn()`, `stopSignIn()` | Google. `stopSignIn`: the user no longer waits for the browser; let `signIn` finish |
+| `signOut({ anyway })` | Google, in setup and when connected. Connected: one more sync first, like `disconnect`, with `action: "signOut"`. In setup `signOut` is "Use another account": clear `setup.google` and `setup.problem` |
 | `chooseFolder()` | the folder picker, in setup and for `folder-missing`. A new folder clears `setup.problem` |
 | `dismissProblem()` | the user is correcting something: clear `problem` / `setup.problem` |
 | `cancelSetup()` | leave the change of place, back to the old connection |
@@ -99,13 +102,14 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 | `certificate` | | the certificate isn't the remembered one: a Wi-Fi login page or a renewed one (NO-472). Never suggests Disconnect |
 | `removed` | | the server says this device was removed: 401 with "This device was removed from the server" |
 | `expired` | | any other 401 from the server: 180 days without a sync, or a server put back to a time before this device joined |
-| `restored` | | any restored backup (NO-459), and a server put back to an older state |
+| `restored` | | any restored backup (NO-459), and a server put back to an older state. Core can't always tell a copied folder from it, so the text names both |
 | `copied` | | a copied Notible folder or profile (NO-473) |
-| `unreadable` | | the saved connection can't be read |
+| `unreadable` | `tried` | the saved connection can't be read |
 | `not-saved` | | the connection couldn't be saved |
 | `unfinished` | `detail` | the first transfer stopped half-way |
 | `note-open` | `title` | an open note holds up the first transfer |
-| `google-signed-out` | | Google refuses the saved sign-in. Not for being offline |
+| `google-signed-out` | `own` | Google refuses the saved sign-in, or with `own` the user signed out here. Not for being offline |
+| `google-not-signed-in` | | the sign-in in the browser was closed, declined or too slow |
 | `folder-missing` | `path` | the folder isn't there |
 | `folder-busy` | | a temporary Windows sharing violation (32) |
 | `folder-denied` | `access`: `read` or `none`, `path` | the folder is there, but only for reading, or it refuses this computer, see below |
@@ -116,12 +120,13 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 | `too-many` | `retryAt` | the server asks to slow down |
 | `app-old`, `server-old` | `app`, `server` | versions that don't fit |
 | `clock` | `device` | a wrong clock stops everything (NO-475); without `device` it is this computer |
-| `last-sync` | `action`: `disconnect` or `move`, `items`: `[{ id, name }]` | the sync before Disconnect or a change of place failed or took too long, see below |
+| `last-sync` | `action`: `disconnect`, `move` or `signOut`, `items`: `[{ id, name }]` | the sync before Disconnect or a change of place failed or took too long, see below |
 | `still-listed` | `device` | after Disconnect the server still lists the device (NO-442) |
 | `bad-code` | | used, expired or unknown code or link |
 | `bad-link` | | the link can't be read |
 | `wrong-key` | | the key doesn't open the data |
-| `key-missing` | | the place has data, and no key was given |
+| `key-missing` | | the place has data, and no key was given. Simple: the key file isn't there yet |
+| `key-file` | | Simple: the key file there opens nobody's notes; sync goes on with this device's key |
 | `other-key` | | this device has another key than the link |
 | `not-empty` | | "the first device", but the place has data |
 | `empty` | `path` or `account` | the opposite of `not-empty`: another device should be there, but the place has no Notible data, see below |
@@ -192,10 +197,10 @@ The page names the ways in from `services/notible-server/docs/self-host`. A clie
 
 One file over the limit is a device's notes and tables: an image is at most 20 MB. The way out is another place, so `last-sync` lets the user go on when the old folder is at its limit.
 
-Reasons for `waiting`: `conflict`, `open` (in the editor), `plugin` (not installed or off; give `plugin`, NO-469), `image-missing`, `image-type`, `image-refused` (NO-471), `image-access`, `clock` (give `device`), `space` (that plugin's data is full), `rejected`.
+Reasons for `waiting`: `conflict`, `open` (in the editor), `plugin` (not installed or off; give `plugin`, NO-469), `image-missing`, `image-type`, `image-refused` (NO-471), `image-access`, `clock` (give `device`), `space` (that plugin's data is full), `rejected`, `refused` (a device's changes couldn't be saved here; give `detail`), `images` (the images couldn't be checked; give `detail`), `copy` (a conflict copy couldn't be verified).
 
 ## For the wiring
 
 - NO-432: `[data-slot="leading-version"]` in the last setup step marks where that choice goes. Hidden and empty.
-- Add the check to `test:sync-plugin`, and let both self-checks compare `inlinedPage(main)` with `pageBlock()`, as they do for sync-merge.
+- The check runs in `test:sync-plugin` and compares the inlined copies in both plugins.
 - The app shows the "Sync" heading; the page has none of its own.

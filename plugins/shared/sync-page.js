@@ -23,6 +23,8 @@ export const syncPage = (() => {
 .spage-acts { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; }
 .spage-acts .spage-gap { flex: 1; }
 .spage-foot { padding-top: 12px; border-top: 1px solid var(--notible-border-subtle); }
+/* Core's hover layer is opaque in some themes and hides a primary button's label. */
+.spage button.nb-button-primary:hover { box-shadow: none; filter: brightness(1.08); }
 .spage button.nb-button[aria-disabled="true"] { opacity: .55; cursor: progress; }
 .spage button.spage-link { display: inline-flex; gap: 6px; align-items: center; justify-self: start; min-height: 28px; border: 0; padding: 2px 0; background: transparent; color: var(--notible-accent); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; text-align: left; }
 .spage button.spage-link:hover { text-decoration: underline; }
@@ -298,6 +300,8 @@ button.spage-row:hover { background: var(--notible-hover); }
       const [amount, unit] = seconds < 3600 ? [seconds / 60, "minute"] : seconds < 86_400 ? [seconds / 3600, "hour"] : [seconds / 86_400, "day"];
       return new Intl.RelativeTimeFormat(locale(), { numeric: "always" }).format(-Math.floor(amount), unit);
     };
+    /** `true`: something is waiting, but nobody counted it. */
+    const pendingText = () => (state.pending === true ? t("Some changes are waiting to be sent.") : plural(PENDING, state.pending));
     const until = (ms) => Math.max(0, Math.ceil((ms - now()) / 1000));
     const counted = (items) => [
       plural(NOTES, items.notes ?? 0),
@@ -346,7 +350,7 @@ button.spage-row:hover { background: var(--notible-hover); }
         tone: "warn",
         title: placeOf() === "server" ? t("Can't reach your server") : placeOf() === "drive" ? t("Can't reach Google Drive") : t("Can't reach the shared place"),
         text: !state.connection ? (placeOf() === "server" ? t("Check that this computer is online and the server is running, then try again.") : t("Check that this computer is online, then try again."))
-          : p.since ? t("No answer since {time}. Check that this computer is online. We keep trying by ourselves.", { time: clock(p.since) }) : t("Check that this computer is online. We keep trying by ourselves."),
+          : [p.since ? t("No answer since {time}.", { time: clock(p.since) }) : null, t("Check that this computer is online."), state.settings?.auto === false ? t("Automatic sync is off, so press Try now when it is.") : t("We keep trying by ourselves.")].filter(Boolean).join(" "),
         extra: placeOf() === "server" ? t("Connecting from outside your home? Check that Tailscale or your VPN is on.") : null,
         safe: state.connection ? t("Your changes stay on this device and are sent when the connection is back.") : t("Nothing has changed."),
         buttons: [[t("Try now"), "retry"]],
@@ -354,7 +358,7 @@ button.spage-row:hover { background: var(--notible-hover); }
       certificate: () => ({
         title: t("Something else answered instead of your server"),
         text: t("On a hotel, café or office network, open the network's login page in a browser first. Sync then continues by itself."),
-        extra: t("Did you renew the server's certificate? Then connect again and compare the fingerprint. If neither fits, someone may be listening in: don't connect."),
+        extra: t("Did you renew the server's certificate? Choose “I renewed the certificate” and compare the fingerprint. If neither fits, someone may be listening in: don't connect."),
         safe: t("Nothing was sent. Your notes and encryption key are on this device."),
         buttons: [[t("Try now"), "retry"], [t("I renewed the certificate"), "connectAgain"]],
       }),
@@ -373,9 +377,9 @@ button.spage-row:hover { background: var(--notible-hover); }
       }),
       restored: () => ({
         tone: "warn",
-        title: t("Sync is paused after a backup was restored"),
-        text: t("The restored notes could replace newer changes on your other devices, so nothing is sent. Connected as a new device, this one gets the newer changes back. Deleted notes may return as copies."),
-        extra: placeOf() === "server" ? t("You can remove the old device in the server panel later.") : null,
+        title: t("Sync is paused: Notible was restored or copied"),
+        text: t("A backup was restored here, or this Notible folder comes from another computer. Its notes could replace newer changes on your other devices, so nothing is sent. Connected as a new device, this one gets the newer changes. Deleted notes may return as copies."),
+        extra: simple() ? null : t("With your own server, you can remove the old device in the server panel later."),
         safe: simple() ? t("Your notes are on this device.") : t("Your notes and encryption key are on this device."),
         buttons: [[t("Connect as a new device"), "connectAsNew"]], key: true,
       }),
@@ -386,9 +390,10 @@ button.spage-row:hover { background: var(--notible-hover); }
         safe: t("Nothing was sent. The notes are on this device."),
         buttons: [[t("Connect as a new device"), "connectAsNew"]], key: true,
       }),
-      unreadable: () => ({
+      unreadable: (p) => ({
         title: t("We can't read the saved connection"),
         text: t("This happens when another program is using the file for a moment, or after a Windows password reset. Try again first: that keeps the connection."),
+        extra: p.tried ? t("Tried at {time}: it still can't be read.", { time: clock(p.tried) }) : null,
         safe: t("Your notes are on this device."),
         buttons: [[t("Try again"), "retry"], [t("Start over…"), "openReset"]], key: true,
       }),
@@ -401,7 +406,7 @@ button.spage-row:hover { background: var(--notible-hover); }
       unfinished: (p) => ({
         tone: "warn",
         title: t("The first transfer isn't finished"),
-        text: p.detail || t("It continues where it stopped. Add other devices when it is done."),
+        text: t("It continues where it stopped. Add other devices when it is done."),
         safe: t("Your notes are on this device."),
         buttons: [[t("Continue"), "syncNow"]],
       }),
@@ -412,11 +417,25 @@ button.spage-row:hover { background: var(--notible-hover); }
         safe: t("Your notes are on this device."),
         buttons: [[t("Continue"), "syncNow"]],
       }),
-      "google-signed-out": () => ({
-        title: t("Google signed this device out"),
-        text: t("Google no longer accepts the saved sign-in. Sign in again and sync continues."),
+      "google-signed-out": (p) => ({
+        tone: p.own ? "warn" : "bad",
+        title: p.own ? t("You are signed out of Google") : t("Google signed this device out"),
+        text: p.own ? t("Nothing is sent or downloaded until you sign in again.") : t("Google no longer accepts the saved sign-in. Sign in again and sync continues."),
         safe: simple() ? t("Your notes are on this device.") : t("Your notes and encryption key are on this device."),
         buttons: [[t("Sign in with Google"), "signIn"]],
+      }),
+      // Declined, closed or too slow in the browser. Nothing is wrong with the connection.
+      "google-not-signed-in": () => ({
+        tone: "warn", title: t("You weren't signed in to Google"),
+        text: t("The sign-in was closed, declined or took more than three minutes. Try again when you're ready."),
+        safe: state.connection ? t("Your notes are on this device.") : t("Nothing has changed."),
+        buttons: [[t("Sign in with Google"), "signIn"]],
+      }),
+      // Sync Simple: the key file beside the notes is somebody else's or damaged.
+      "key-file": () => ({
+        tone: "warn", title: t("The key file {where} doesn't open your notes", { where: where() }),
+        text: t("Sync goes on with the key this computer has. Don't connect another computer yet: first check that all of them use the same place and have synced."),
+        safe: t("Your notes are on this device."), buttons: [[t("Try now"), "retry"]],
       }),
       "folder-busy": () => ({
         tone: "warn", title: t("Another program is using a sync file"),
@@ -504,7 +523,11 @@ button.spage-row:hover { background: var(--notible-hover); }
         text: placeOf() === "server" ? t("Check the key for typos. The connection code has been used, so you also need a new one.") : t("Check the key for typos. Copy it from a device that already syncs."),
         safe: t("Nothing has changed, here or {where}.", { where: where() }), buttons: [],
       }),
-      "key-missing": () => ({
+      "key-missing": () => (simple() ? {
+        tone: "warn", title: t("The encryption key hasn't arrived yet"),
+        text: t("There are already notes {where}, but not the key file that opens them. Wait until everything has been copied there, or sync on the other computer first.", { where: where() }),
+        safe: t("Nothing has changed."), buttons: [[t("Try now"), "retry"]],
+      } : {
         title: t("The encryption key is missing"),
         text: t("There are already notes {where}. Paste the full link, or type the encryption key from a connected device.", { where: where() }),
         safe: t("Nothing has changed."), buttons: [],
@@ -556,17 +579,22 @@ button.spage-row:hover { background: var(--notible-hover); }
       // ---- before and after Disconnect or a change of place
       "last-sync": (p) => {
         const move = p.action === "move";
+        const out = p.action === "signOut";
         const known = p.items?.length > 0;
+        const act = move ? "changePlace" : out ? "signOut" : "disconnect";
+        const during = !state.connection; // the form is filled in: keep it
+        const goOn = move ? t("Change the place anyway") : out ? t("Sign out anyway") : t("Disconnect anyway");
         return {
           tone: "warn",
           title: p.sent ? t("The last sync didn't finish") : t("We couldn't send your last changes"),
           text: move && p.sent ? t("These items are still waiting in the old place. They can come along when the device that has them moves too.") : move
             ? known ? t("These changes stay on this device and go to the new place, but devices that still use the old one don't get them.") : t("Changes made here since the last sync stay on this device and go to the new place, but devices that still use the old one don't get them.")
+            : out ? t("What wasn't sent stays on this device until you sign in again. Your other devices don't get it before that.")
             : known ? t("These changes stay only on this device. If you reinstall or lose it, they are gone.") : t("Changes made here since the last sync stay only on this device. If you reinstall or lose it, they are gone."),
           extra: known ? itemNames(p.items) : null,
           safe: t("Nothing has changed yet."),
-          buttons: [[t("Try again"), move ? "changePlace" : "disconnect"], [move ? t("Change the place anyway") : t("Disconnect anyway"), move ? "changePlace" : "disconnect", "anyway", "danger"], [t("Cancel"), "dismissProblem"]],
-          key: move ? false : state.key?.saved === true ? true : "show",
+          buttons: [[t("Try again"), during ? "next" : act], during ? [goOn, "connectAnyway", null, "danger"] : [goOn, act, "anyway", "danger"], [t("Cancel"), "dismissProblem"]],
+          key: move || out ? false : state.key?.saved === true ? true : "show",
         };
       },
       "still-listed": (p) => ({
@@ -576,12 +604,14 @@ button.spage-row:hover { background: var(--notible-hover); }
         safe: t("This device no longer sends or receives anything. Your notes are here."),
         buttons: [[t("OK"), "dismissProblem"]],
       }),
-      unknown: (p) => ({
-        title: t("Something went wrong"), text: p.detail || t("Try again. If it keeps happening, report it from Settings → About."),
+      unknown: () => ({
+        title: t("Something went wrong"), text: t("Try again. If it keeps happening, report it from Settings → About and copy the line below."),
         safe: t("Your notes are on this device."), buttons: [[t("Try again"), "retry"]],
       }),
     };
 
+    /** The browser may have been closed; without this the button stays busy for three minutes. */
+    const stopSignIn = () => (busy.has("signIn") && actions.stopSignIn ? button(t("Stop waiting"), "stopSignIn") : null);
     const keyValue = () => (simple() ? null : state.key?.value ?? null);
     const keyBox = (id) => (memory.showKey === id ? h("div", { class: "spage-key", "data-secret": true }, keyValue()) : null);
     const keyButtons = (id) => [button(memory.showKey === id ? t("Hide key") : t("Show key"), "toggleKey", { arg: id }), copyButton("key", t("Copy key"))];
@@ -599,12 +629,14 @@ button.spage-row:hover { background: var(--notible-hover); }
         view.text ? h("p", null, view.text) : null,
         view.list ? list(...view.list) : null,
         p.retryAt && until(p.retryAt) > 0 && p.code !== "too-many" ? h("p", null, t("Next try in {seconds} s.", { seconds: until(p.retryAt) })) : null,
-        state.pending ? h("p", null, plural(PENDING, state.pending)) : null,
+        state.pending ? h("p", null, pendingText()) : null,
         view.extra ? h("p", null, view.extra) : null,
-        known && p.code !== "unknown" && p.code !== "unfinished" && p.detail ? h("small", null, p.detail) : null,
+        busy.has("signIn") && buttons.some(([, act]) => act === "signIn") ? h("p", { role: "status" }, t("Finish signing in in your browser, then come back here.")) : null,
+        p.detail ? h("small", null, p.detail) : null,
         key ? keyBox("problem") : null,
         buttons.length || key ? h("div", { class: "spage-acts" },
           buttons.map(([label, act, arg, kind], i) => button(label, act, { arg, kind: kind ?? (i ? "" : "primary") })),
+          buttons.some(([, act]) => act === "signIn") ? stopSignIn() : null,
           key ? keyButtons("problem") : null) : null);
     }
 
@@ -726,7 +758,7 @@ button.spage-row:hover { background: var(--notible-hover); }
       if (place === "drive") {
         parts.push(google.signedIn
           ? [list(["ok", google.account ? t("Signed in: {account}", { account: google.account }) : t("Signed in to Google.")]), linkButton(t("Use another account"), "signOut", { name: "drive" })]
-          : h("div", { class: "spage-acts" }, button(t("Sign in with Google"), "signIn", { kind: "primary" })),
+          : h("div", { class: "spage-acts" }, button(t("Sign in with Google"), "signIn", { kind: "primary" }), stopSignIn()),
         h("p", { role: "status" }, busy.has("signIn")
           ? t("Finish signing in in your browser, then come back here.")
           : t("Your browser opens for this. The notes go to a visible “Notible Sync” folder on your Drive.")));
@@ -819,11 +851,11 @@ button.spage-row:hover { background: var(--notible-hover); }
       if (asked.problem) parts.push(problemCard(asked.problem, true));
       if (at === "start") {
         parts.push(h("section", { class: "spage-part", "data-k": "start" },
-          h("h3", { tabindex: "-1" }, t("Do you already sync Notible on another device?")),
+          h("h3", { tabindex: "-1" }, asked.movingFrom ? t("Do your other devices already use the new place?") : t("Do you already sync Notible on another device?")),
           h("div", { class: "spage-two" },
             h("button", { type: "button", class: "spage-tile", "data-act": "pickRole", "data-arg": "other" }, icon("link"), h("b", null, t("Yes, connect this device")), h("small", null, places().includes("server") ? t("With a link, a code, Google Drive or a shared folder") : t("Through Google Drive or a shared folder"))),
             h("button", { type: "button", class: "spage-tile", "data-act": "pickRole", "data-arg": "first" }, icon(deviceIcon(state.device?.kind)), h("b", null, t("No, this is the first")), h("small", null, t("You choose a place and create an encryption key")))),
-          h("p", null, t("The same notes on all your devices, encrypted before they leave this one.")),
+          h("p", null, asked.movingFrom === "server" ? t("Same server, new address? Choose Yes. Your encryption key stays the same.") : t("The same notes on all your devices, encrypted before they leave this one.")),
           asked.canCancel ? h("div", { class: "spage-acts" }, button(t("Cancel"), "cancelSetup")) : null));
         return parts;
       }
@@ -835,7 +867,7 @@ button.spage-row:hover { background: var(--notible-hover); }
       };
       const known = at !== "place" && memory.place && !(usesLink() && !isLink(memory.link));
       parts.push(h("div", { class: "spage-map", "data-small": true, "data-k": "map-setup" },
-        h("div", { class: "spage-tile" }, icon(deviceIcon(state.device?.kind)), h("b", null, deviceName()), h("small", null, t("this device"))),
+        h("div", { class: "spage-tile" }, icon(deviceIcon(state.device?.kind)), h("b", null, deviceName()), state.device?.name ? h("small", null, t("this device")) : null),
         h("div", { class: "spage-wire", "data-tone": connecting ? "busy" : "off" }, icon(connecting ? "sync" : "dot")),
         h("div", { class: "spage-tile", "data-empty": !known }, icon(known ? memory.place : "server"), h("b", null, known ? placeName(memory.place) : t("Shared place")), h("small", null, connecting ? t("connecting…") : t("not connected yet")))));
       const content = at === "place" ? [
@@ -866,14 +898,14 @@ button.spage-row:hover { background: var(--notible-hover); }
       if (transfer && !problem) return { tone: "busy", icon: "sync", title: state.connection.role === "first" ? t("Sending your notes") : t("Merging your notes"), text: t("Keep Notible open. If you close it, this continues when you open it again.") };
       if (problem) {
         if (problem.code === "moved") return { tone: "warn", icon: "warn", title: t("Your devices use different places"), text: last };
-        if (["unread", "last-sync"].includes(problem.code) || (problem.code === "folder-denied" && problem.access === "read")) return { tone: "warn", icon: "warn", title: t("Not everything is synced"), text: last };
-        const soft = ["offline", "too-many", "clock"].includes(problem.code);
-        return { tone: soft ? "warn" : "bad", icon: soft ? "pause" : "cross", title: soft && problem.code !== "clock" ? t("Waiting for the connection") : problem.code === "clock" ? t("Not everything is synced") : t("Sync has stopped"), text: last };
+        if (["unread", "last-sync", "unfinished", "note-open"].includes(problem.code) || (problem.code === "folder-denied" && problem.access === "read")) return { tone: "warn", icon: "warn", title: t("Not everything is synced"), text: last };
+        const soft = ["offline", "too-many", "clock", "folder-busy", "google-not-signed-in", "key-file"].includes(problem.code);
+        return { tone: soft ? "warn" : "bad", icon: soft ? "pause" : "cross", title: problem.code === "offline" || problem.code === "too-many" ? t("Waiting for the connection") : soft ? t("Not everything is synced") : t("Sync has stopped"), text: last };
       }
       if (state.syncing) return { tone: "busy", icon: "sync", title: t("Syncing…"), text: last };
       if (!state.lastSync) return { tone: "off", icon: "dot", title: t("Ready to sync"), text: last };
       if (waitingItems().length) return { tone: "warn", icon: "warn", title: plural(WAITING, waitingItems().length), text: last };
-      const pending = state.pending ? plural(PENDING, state.pending) : null;
+      const pending = state.pending ? pendingText() : null;
       return { tone: "ok", icon: "check", title: pending ? t("Sync works") : t("Everything is synced"), text: [last, pending, state.settings?.auto === false ? t("Automatic sync is off.") : null].filter(Boolean).join(" ") };
     }
 
@@ -892,8 +924,11 @@ button.spage-row:hover { background: var(--notible-hover); }
         "image-type": () => [h("b", null, t("This kind of image can't be synced")), t("It stays on this device. Save it as PNG or JPG and add it to the note again.")],
         "image-refused": () => [h("b", null, t("The image couldn't be sent")), t("All other images were sent. We try this one again on every sync.")],
         "image-access": () => [h("b", null, t("Sync isn't allowed to read your images")), t("Allow it in Settings → Plugins → Access.")],
-        clock: (g) => [h("b", null, t("Written with a wrong clock")), g[0].device ? t("Set the date and time on “{device}”, then sync again.", { device: g[0].device }) : t("Set the right date and time on both computers, then sync again.")],
+        clock: (g) => [h("b", null, t("Written with a wrong clock")), g[0].device ? t("Compare the date and time here and on “{device}”. Correct the wrong one, then sync again.", { device: g[0].device }) : t("Set the right date and time on both computers, then sync again.")],
         space: () => [h("b", null, t("No room for this plugin's data here")), t("Free space in that plugin's data, and the rest arrives.")],
+        refused: (g) => [h("b", null, t("These changes couldn't be saved here")), [t("They are still on the device they come from, and we try again on every sync."), " ", g[0].detail ?? ""]],
+        images: (g) => [h("b", null, t("Images couldn't be checked")), [t("Your notes synced without them. We try again on every sync."), " ", g[0].detail ?? ""]],
+        copy: () => [h("b", null, t("A conflict copy couldn't be checked")), t("The original note is still on this device. We try again on every sync.")],
         rejected: () => [h("b", null, t("Not accepted")), t("This item is damaged or newer than this Notible. It stays on the device it came from.")],
       };
       const rows = [...groups].map(([id, group]) => {
@@ -902,11 +937,11 @@ button.spage-row:hover { background: var(--notible-hover); }
           ? [h("b", null, plural(NEEDS, group.length, { plugin })), t("Turn that plugin on or install it here, and they arrive.")]
           : (Object.hasOwn(reasons, id) ? reasons[id] : reasons.rejected)(group);
         const act = id.startsWith("plugin:") || id === "image-access" ? button(t("Open Plugins"), "openPlugins", { arg: group[0].pluginId }) : id === "conflict" && actions.reviewConflicts ? button(t("Review"), "reviewConflicts") : null;
-        return h("div", { class: "spage-row", "data-k": `wait-${id}`, "data-reason": id }, h("div", null, title, h("small", null, itemNames(group)), h("small", null, text)), act);
+        return h("div", { class: "spage-row", "data-k": `wait-${id}`, "data-reason": id }, h("div", null, title, group.some((item) => item.name) ? h("small", null, itemNames(group.filter((item) => item.name || !["refused", "images", "copy"].includes(item.reason)))) : null, h("small", null, text)), act);
       });
       return h("section", { class: "spage-note", "data-tone": "warn", "data-k": "waiting" },
         h("strong", null, icon("warn"), h("span", null, t("What is waiting, and why"))),
-        h("p", { class: "spage-safe" }, icon("check"), h("span", null, t("Nothing was lost. Everything else is synced."))),
+        h("p", { class: "spage-safe" }, icon("check"), h("span", null, state.problem ? t("Nothing was lost. These items are still where they were written.") : t("Nothing was lost. Everything else is synced."))),
         h("div", { class: "spage-rows" }, rows));
     }
 
@@ -944,12 +979,13 @@ button.spage-row:hover { background: var(--notible-hover); }
       const facts = c.place === "server" ? [
         fact(t("Address"), c.address), fact(t("Server"), [c.name, c.version].filter(Boolean).join(" ")),
         fact(t("Certificate"), c.fingerprint ? t("Its own, fingerprint {fingerprint}", { fingerprint: c.fingerprint }) : t("Checked by a trusted authority")),
-      ] : c.place === "drive" ? [fact(t("Account"), c.account), fact(t("Folder"), "Notible Sync")] : [fact(t("Folder"), c.path)];
+      ] : c.place === "drive" ? [fact(t("Account"), c.account), fact(t("Folder"), simple() ? "Notible Sync Simple" : "Notible Sync")] : [fact(t("Folder"), c.path)];
+      if (state.lastResult) facts.push(fact(t("Last sync"), state.lastResult));
       return [
         h("dl", { class: "spage-facts", style: "margin:0" }, facts),
         c.place === "drive" ? h("small", null, t("Images in notes travel only while Sync may read them: Settings → Plugins → Access.")) : null,
         h("div", { class: "spage-acts" }, button(t("Check connection"), "retry"), state.canChangePlace === false ? null : button(t("Change place…"), "openMove"), c.place === "drive" ? button(t("Sign out of Google"), "signOut", { kind: "danger" }) : null),
-        c.place === "drive" ? h("small", null, simple() ? t("Signing out stops sync here. Your notes stay on this device.") : t("Signing out stops sync here. Your notes and encryption key stay on this device.")) : null,
+        c.place === "drive" ? h("small", null, [simple() ? t("Signing out stops sync here. Your notes stay on this device.") : t("Signing out stops sync here. Your notes and encryption key stay on this device."), " ", t("It also ends Notible's access at Google, so your other devices may have to sign in again.")]) : null,
       ];
     }
     const simpleWarning = () => simple() && h("p", { "data-k": "simple-warning" }, state.connection.place === "folder"
@@ -966,7 +1002,7 @@ button.spage-row:hover { background: var(--notible-hover); }
         : h("button", { type: "button", class: "spage-tile", id: `spage-tab-${name}`, "aria-pressed": String(tab === name), "data-act": "tab", "data-arg": name }, inside, h("small", { class: "spage-more" }, name === "me" ? t("Settings") : t("Details"))));
       const parts = [
         h("div", { class: "spage-map", "data-k": "map" },
-          box("me", icon(deviceIcon(state.device?.kind)), h("b", null, deviceName()), h("small", null, t("this device"))),
+          box("me", icon(deviceIcon(state.device?.kind)), h("b", null, deviceName()), state.device?.name ? h("small", null, t("this device")) : null),
           h("div", { class: "spage-wire", "data-tone": s.tone }, icon(s.icon)),
           box("place", icon(c.place), h("b", null, placeName(c.place)), h("small", null, c.place === "server" ? c.name || String(c.address ?? "").replace(/^https:\/\//, "") : c.place === "drive" ? c.account || "Notible Sync" : c.path))),
         h("section", { class: "spage-status", "data-tone": s.tone, "data-k": "status" }, icon(s.icon),
@@ -1186,6 +1222,8 @@ button.spage-row:hover { background: var(--notible-hover); }
       closeDialog,
       disconnect: (how) => { closeDialog(); forget(); call("disconnect", { anyway: how === "anyway" }); },
       startOver: () => { closeDialog(); forget(); call("startOver"); },
+      signOut: (how) => { call("signOut", { anyway: how === "anyway" }); },
+      connectAnyway: () => { call("connect", { ...form(), anyway: true }); },
       changePlace: (how) => { closeDialog(); forget(); call("changePlace", { anyway: how === "anyway" }); },
       connectAgain: () => { forget(); call("connectAgain"); },
       connectNewPlace: () => { forget(); call("connectNewPlace"); },

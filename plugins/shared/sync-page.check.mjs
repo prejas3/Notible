@@ -20,7 +20,8 @@ for (const [what, pattern] of Object.entries({
 
 const keys = keysOf(source);
 assert.deepEqual(keys.filter((key) => !pl[key]), [], "texts without Polish");
-assert.deepEqual(Object.keys(pl).filter((key) => !keys.includes(key)), [], "Polish nobody uses");
+const panelKeys = keysOf(pageBlock("sync-panel"));
+assert.deepEqual(Object.keys(pl).filter((key) => !keys.includes(key) && !panelKeys.includes(key)), [], "Polish nobody uses");
 const slots = (text) => (text.match(/\{\w+\}/g) ?? []).sort().join();
 for (const [key, value] of Object.entries(pl)) {
   assert.ok(key.length <= 300 && value.length <= 300, `over 300 characters: ${key.slice(0, 50)}`);
@@ -39,7 +40,7 @@ const translate = (lang) => (key, values) => {
     return values?.[name] ?? all;
   });
 };
-const ACTIONS = ["retry", "syncNow", "connectAgain", "connectAsNew", "connectNewPlace", "keepOldPlace", "signIn", "signOut", "chooseFolder", "openPlugins", "openBackups", "openItem", "reviewConflicts", "dismissProblem", "cancelSetup", "findServers", "checkServer", "connect", "disconnect", "startOver", "changePlace", "keySaved", "setSetting", "createInvite", "closeInvite"];
+const ACTIONS = ["retry", "syncNow", "connectAgain", "connectAsNew", "connectNewPlace", "keepOldPlace", "signIn", "signOut", "chooseFolder", "openPlugins", "openBackups", "openItem", "reviewConflicts", "dismissProblem", "cancelSetup", "findServers", "checkServer", "connect", "disconnect", "startOver", "changePlace", "keySaved", "setSetting", "createInvite", "closeInvite", "stopSignIn", "ignoreUnread"];
 function open(state, { lang = "en", memory = {}, on = {} } = {}) {
   const place = doc.createElement("div");
   doc.body.replaceChildren(place);
@@ -95,7 +96,7 @@ for (const { id, group, state, memory, dialog } of STATES) for (const lang of ["
     assert.equal(card.dataset.problem, problem.code, where);
     assert.ok(card.querySelector(".spage-safe").textContent, `${where}: doesn't say whether the notes are safe`);
     // Trouble must never lead to Disconnect ("still-listed" comes after it, "last-sync" once it was chosen).
-    if (problem.code !== "still-listed" && problem.action !== "disconnect") assert.doesNotMatch(card.textContent, /disconnect|rozłącz/i, `${where}: advises Disconnect`);
+    if (problem.code !== "still-listed" && problem.action !== "disconnect" && problem.code !== "google-signed-out") assert.doesNotMatch(card.textContent, /disconnect|rozłącz/i, `${where}: advises Disconnect`);
   }
   if (group === "simple") {
     assert.ok(!it.find("[data-secret], #spage-key, [data-act=toggleKey], [data-arg=server]"), `${where}: Sync Simple shows a key or a server`);
@@ -103,14 +104,14 @@ for (const { id, group, state, memory, dialog } of STATES) for (const lang of ["
   if (!["key-open", "save-key", "not-saved", "disconnect-key-unsaved", "start-over-key", "last-sync-disconnect-unknown"].includes(id)) assert.ok(!text.includes(KEY), `${where}: the key is on the screen unasked`);
   if (id !== "add-link-shown") assert.ok(!text.includes(LINK), `${where}: the link is on the screen unasked`);
   if (problem) seen.add(problem.code);
-  for (const item of state.waiting ?? []) { seen.add(`wait:${item.reason}`); if (state.waiting.length < 6) assert.ok(text.includes(item.name), `${where}: ${item.name} isn't named`); }
+  for (const item of state.waiting ?? []) { seen.add(`wait:${item.reason}`); if (state.waiting.length < 6 && item.name) assert.ok(text.includes(item.name), `${where}: ${item.name} isn't named`); }
   it.page.dispose();
   assert.equal(it.place.childNodes.length, 0, `${where}: something is left behind`);
 }
 assert.deepEqual([...missing], [], "texts the locale check can't see");
 const block = source.slice(source.indexOf("const problems = {"), source.indexOf("const keyValue"));
 for (const [, code] of block.matchAll(/^ {6}"?([\w-]+)"?: \((?:p)?\) => (?:\(\{|\{)/gm)) assert.ok(seen.has(code), `no test state for the problem ${code}`);
-for (const reason of ["conflict", "open", "plugin", "image-missing", "image-type", "image-refused", "image-access", "clock", "space", "rejected"]) assert.ok(seen.has(`wait:${reason}`), `no test state for ${reason}`);
+for (const reason of ["conflict", "open", "plugin", "image-missing", "image-type", "image-refused", "image-access", "clock", "space", "rejected", "refused", "images", "copy"]) assert.ok(seen.has(`wait:${reason}`), `no test state for ${reason}`);
 
 // ---------------------------------------------- the warnings about losing data
 const shows = (id, ...parts) => { const s = STATES.find((x) => x.id === id); const it = open(s.state, { memory: structuredClone(s.memory) }); if (s.dialog) it.act(s.dialog); for (const part of parts) assert.match(it.text(), part, `${id}: ${part}`); it.page.dispose(); };
@@ -134,7 +135,16 @@ shows("simple-notes-folder", /read and change your notes/, /stored next to them/
 shows("simple-synced", /Anyone with access to this folder/);
 shows("add-old-server", /Notible Server 1\.0 or later/);
 shows("still-listed", /still lists this device/, /choose Devices and remove “Laptop”/);
-shows("certificate", /login page/, /renewed the certificate/);
+shows("certificate", /login page/, /renewed the certificate/, /Choose “I renewed the certificate”/);
+shows("restored", /backup was restored/, /from another computer/, /may return as copies/, /remove the old device in the server panel/, /nothing is sent/);
+shows("last-sync-sign-out", /until you sign in again/, /Sign out anyway/, /“Renovation plan”/);
+shows("last-sync-waiting", /still waiting in the old place/, /“Budget”/);
+shows("moving-last-sync", /Change the place anyway/, /go to the new place/);
+shows("simple-key-missing", /key file/, /sync on the other computer first/);
+shows("unknown", /HTTP 500/, /copy the line below/);
+shows("offline-manual", /press Try now/, /Some changes are waiting/);
+shows("google-signed-out-own", /signed out of Google/, /other devices may have to sign in again/);
+shows("details", /3 changes in/);
 shows("first-server-outside", /Tailscale, WireGuard or ZeroTier/, /own domain/, /Cloudflare Access/, /Add a service token/);
 for (const id of ["offline", "setup-offline", "setup-offline-first"]) shows(id, /Tailscale or your VPN is on/);
 shows("no-server-code", /Client secret/);
@@ -371,6 +381,25 @@ for (const [id, name] of [["last-sync-disconnect", "disconnect"], ["last-sync-mo
   assert.ok(it.text().includes("<img src=x onerror=1>"));
   it.page.dispose();
 }
+{
+  // A last sync that fails while a new place is being connected keeps the form.
+  const { state, memory } = STATES.find((s) => s.id === "moving-last-sync");
+  const it = open(state, { memory: structuredClone(memory) });
+  it.act("connectAnyway");
+  assert.deepEqual(it.calls.at(-1)[0], "connect");
+  assert.equal(it.calls.at(-1)[1].anyway, true);
+  assert.equal(it.calls.at(-1)[1].place, "folder");
+  it.page.dispose();
+}
+{
+  // The browser was closed: the user needn't wait three minutes for the button.
+  const it = open(STATES.find((s) => s.id === "google-signed-out").state, { on: { signIn: () => new Promise(() => {}) } });
+  it.act("signIn");
+  assert.match(it.text(), /Finish signing in in your browser/);
+  it.act("stopSignIn");
+  assert.equal(it.calls.at(-1)[0], "stopSignIn");
+  it.page.dispose();
+}
 // Every button is a page command or an action the caller has to supply.
 const commands = source.slice(source.indexOf("const commands = {"), source.indexOf("/** A new setup starts"));
 for (const act of pluginActs) assert.ok(ACTIONS.includes(act) || new RegExp(`^ {6}${act}\\b`, "m").test(commands), `nobody handles ${act}`);
@@ -382,10 +411,18 @@ for (const code of seen) assert.ok(readme.includes(`\`${code.replace("wait:", ""
 const inlined = withPage("top();\n// <sync-page>\nold\n// </sync-page>\nend();\n");
 assert.equal(inlined, `top();\n// <sync-page>\n${pageBlock()}// </sync-page>\nend();\n`);
 assert.throws(() => withPage("nothing"), /markers/);
+const { readFileSync: read } = await import("node:fs");
+const { inlinedPage } = await import("../../scripts/sync-page-inline.mjs");
+for (const plugin of ["notible-sync", "notible-sync-simple"]) for (const name of ["sync-page", "sync-panel"])
+  assert.ok(inlinedPage(read(new URL(`../${plugin}/main.js`, import.meta.url), "utf8").replace(/\r\n/g, "\n"), name) === pageBlock(name), `${plugin}: ${name} is out of date, run node scripts/sync-page-inline.mjs`);
 const merged = mergedStrings({ Kept: "Zostaje", Gone: "Znika" }, `t("Kept")\n${inlined}`);
 assert.equal(merged.Kept, "Zostaje");
 assert.equal(merged.Gone, undefined);
 assert.equal(merged["Sync now"], pl["Sync now"]);
+
+const { checkPanel } = await import("./sync-panel.check.mjs");
+await checkPanel(await import("../notible-sync/main.js"), false);
+await checkPanel(await import("../notible-sync-simple/main.js"), true);
 
 console.log(`sync page: ${STATES.length} states in 2 languages, ${keys.length} texts, steps, focus and warnings OK`);
 process.exit(0);
