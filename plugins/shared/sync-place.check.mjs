@@ -35,6 +35,7 @@ export async function checkPlaces(plugin, simple) {
       write: async (_, name, data) => blobs.set(name.slice("media.".length), new Uint8Array(Buffer.from(data, "base64"))),
     };
     await plugin.prepareNotice(device, place === "server" ? { kind: "server" } : { path: "G" })();
+    return device.context.storage;
   };
   for (const place of simple ? ["folder"] : ["folder", "server"]) {
     for (const [first, second] of [["a", "b"], ["b", "a"]]) {
@@ -56,13 +57,23 @@ export async function checkPlaces(plugin, simple) {
   }
   if (!simple) {
     blobs.clear();
-    await leave("before", "same-profile", "server");
+    const saved = await leave("before", "same-profile", "server");
+    // A disk cloned before the move shares the installation mark but
+    // reconnects with a different device ID and never published this notice.
+    const clone = returning("clone", "same-profile");
+    await assert.rejects(clone.run(), /Another device moved/);
     const restored = returning("after", "same-profile");
+    restored.context.storage = new Map(saved);
     const peer = returning("peer", "other-profile");
     await assert.rejects(peer.run(), /Another device moved/);
     await restored.run();
     await peer.run();
     assert.equal((await readMoves(remote, key)).get("before").place, null);
+    // Remembering an earlier move by that ID must not authorize a later one.
+    const later = (await readMoves(remote, key)).get("before").time + 1;
+    await publishMove(remote, key, "before", "folder", later);
+    await assert.rejects(restored.run(), /Another device moved/);
+    assert.equal((await readMoves(remote, key)).get("before").place, "folder");
     blobs.clear();
     await publishMove(remote, key, "after", "folder");
     await publishMove(remote, key, "peer", "server");

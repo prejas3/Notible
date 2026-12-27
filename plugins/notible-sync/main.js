@@ -2677,10 +2677,14 @@ export function emptyPlace(files, id, role, location, installation) {
   return { code: "empty", ...location };
 }
 
-export async function publishMove(remote, key, device, place, time = Date.now(), installation) {
+export async function publishMove(remote, key, device, place, time = Date.now(), storage) {
   const folder = await remote.mediaFolderId();
-  const bytes = await seal(key, { device, place, time, installation });
-  await remote.upload(crypto.randomUUID() + ".move.bin", bytes, undefined, folder);
+  const bytes = await seal(key, { device, place, time });
+  const name = crypto.randomUUID() + ".move.bin";
+  // Plugin storage survives a workspace restore. Record the exact notice
+  // before publishing, even if the upload's acknowledgement is lost.
+  if (place) storage?.set("ownMove:" + name, device);
+  await remote.upload(name, bytes, undefined, folder);
 }
 
 export async function readMoves(remote, key, files, cache = new Map()) {
@@ -2701,12 +2705,12 @@ export async function readMoves(remote, key, files, cache = new Map()) {
     }
     const previous = latest.get(value.device);
     if (!previous || previous.time < value.time || (previous.time === value.time && !value.place))
-      latest.set(value.device, value);
+      latest.set(value.device, { ...value, name: file.name });
   }
   return latest;
 }
 
-async function checkMoves(sync, key, { deviceId, installation }) {
+async function checkMoves(sync, key, { deviceId }) {
   const { remote, context: { storage } } = sync;
   if (!remote.mediaFolderId) return;
   if (sync.moveRemote !== remote || sync.moveKey !== storage.get("key")) {
@@ -2722,9 +2726,9 @@ async function checkMoves(sync, key, { deviceId, installation }) {
   const own = [];
   for (const [device, move] of latest) {
     if (!move.place) continue;
-    // A restore changes the device ID, but keeps this profile's installation.
-    // Legacy notices have only the device ID.
-    if (move.installation ? move.installation === installation : device === deviceId) {
+    // A restore changes the ID. A clone can share the installation mark,
+    // so only a local record of this particular notice can stand in for it.
+    if (device === deviceId || storage.get("ownMove:" + move.name) === device) {
       own.push(move);
       continue;
     }
@@ -2760,7 +2764,7 @@ export function prepareNotice(sync, next, disconnect = false) {
   return async () => {
     try {
       const local = await sync.context.data.sync.export();
-      await publishMove(old, decodeKey(key), local.deviceId, place, Date.now(), local.installation);
+      await publishMove(old, decodeKey(key), local.deviceId, place, Date.now(), sync.context.storage);
     } catch {
       sync.moveFailed = true;
       sync.context.ui.notice(t("Other devices could not be notified. Change the sync location on each device."), { timeoutMs: 15000 });
