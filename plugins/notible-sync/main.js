@@ -1473,7 +1473,21 @@ export function readLineage(snapshot) {
       if (ok.length) receipts.set(id, ok);
     }
   }
-  return { lineageV: 1, lineage, lineageRejected, receipts };
+  const gone = new Map();
+  if (snapshot.gone && typeof snapshot.gone === "object" && !Array.isArray(snapshot.gone)) {
+    for (const id of Object.keys(snapshot.gone).slice(0, LIMIT_GONE_IDS)) {
+      const list = storeable(id) && Array.isArray(snapshot.gone[id]) && goneHashes(snapshot.gone[id]);
+      if (list) gone.set(id, list);
+    }
+  }
+  return { lineageV: 1, lineage, lineageRejected, receipts, gone };
+}
+/** A valid `gone` list, from a snapshot or (as text) from our store; else null. */
+function goneHashes(value) {
+  try {
+    const list = typeof value === "string" ? JSON.parse(value) : value;
+    return Array.isArray(list) && list.length && list.length <= GONE_HASHES && list.every((h) => typeof h === "string" && VH.test(h)) ? list : null;
+  } catch { return null; }
 }
 
 // SYNC-NOTICE fix (Hive #16, F4): a device whose published edit lost in a peer's
@@ -1573,6 +1587,8 @@ async function lineageOff(lin) {
   lin.off = true;
   lin.lin.clear();
   lin.pending.clear();
+  lin.gone.clear();
+  lin.goneNew.clear();
   try { await resetLineage(lin.store); await markReseed(lin.store); } catch { /* the store is what failed */ }
 }
 
@@ -1607,7 +1623,11 @@ async function writeLineage(lin, ids, versions, purge, gc, orphans = []) {
     for (const e of rec.l.slice(1)) if (rec.h.has(e[0]) && keep.size < (rec.h.has(rec.l[0][0]) ? 3 : 2)) keep.add(e[0]);
     for (const vid of rec.h) if (!keep.has(vid)) { rec.h.delete(vid); drop.push(`v:${id}:${vid}`); }
   }
+  for (const id of purge) noteGone(lin, id, (lin.lin.get(id)?.l ?? []).map((e) => e[1]));
   try {
+    // First: once a purge is through, nothing else knows what was here.
+    await inBatches([...lin.goneNew], (batch) => lin.store.setMany(batch.map((id) => [`gone:${id}`, JSON.stringify(lin.gone.get(id))])));
+    lin.goneNew.clear();
     await inBatches([...new Set(ids)].filter((id) => lin.lin.has(id)), (batch) =>
       lin.store.setMany(batch.map((id) => { const r = lin.lin.get(id); return [`lin:${id}`, JSON.stringify({ l: r.l, h: [...r.h], ...(r.r?.length ? { r: r.r } : {}), ...(r.m ? { m: r.m } : {}) })]; })));
     for (const id of purge) {
@@ -1634,8 +1654,12 @@ const parseRecord = (text) => {
 
 /** Load lineage once per plugin start; seed it on first use or after a wipe. */
 export async function openLineage(store, objects) {
-  const lin = { store, lin: new Map(), off: false, pending: new Set() };
+  const lin = { store, lin: new Map(), off: false, pending: new Set(), gone: new Map(), goneNew: new Set() };
   try {
+    // Kept when lineage is reset: it is about items that are not here any more.
+    const gone = await store.keys("gone:");
+    const lists = gone.length ? await store.getMany(gone) : [];
+    gone.forEach((k, i) => { const l = goneHashes(lists[i]); if (l) lin.gone.set(k.slice(5), l); });
     const keys = await store.keys("lin:");
     const values = keys.length ? await store.getMany(keys) : [];
     keys.forEach((k, i) => { const r = parseRecord(values[i]); if (r) lin.lin.set(k.slice(4), r); });
@@ -1680,36 +1704,51 @@ function shortTitle(title) {
   return shown.length > 80 ? `${shown.slice(0, 80).join("")}…` : shown.join("");
 }
 
-// A peer can receive and delete our note without ever publishing a live
-// version of it. Compare content, not lastPush time: a save can happen
-// between exporting the snapshot and completing its upload.
+// NO-508: what a device knew of an item it no longer has: the content hashes
+// from its lineage, kept beside the tombstone and sent as `gone`. A deletion
+// says nothing about the text it was made against; this does. Optional in the
+// format: older versions neither send nor read it.
+const GONE_HASHES = 16;
+const LIMIT_GONE_IDS = 5_000;
+function noteGone(lin, id, hashes) {
+  if (!storeable(id)) return;
+  const had = lin.gone.get(id) ?? [];
+  const next = [...new Set([...hashes, ...had])].slice(0, GONE_HASHES);
+  if (next.length === had.length && next.every((h) => had.includes(h))) return;
+  lin.gone.set(id, next);
+  lin.goneNew.add(id);
+}
+
 const withoutTrash = note => note.trashed_at == null ? objectHash(note) : objectHash({ ...note, trashed_at: null });
 
-async function alreadyShared(io, bases, note) {
-  const hash = objectHash(note);
-  const liveHash = note.trashed_at == null ? hash : withoutTrash(note);
-  const matches = versions => versions[note.id] === hash || versions[note.id] === liveHash;
-  if (matches(bases)) return true;
-  // Keep the bases separate so each successful pull can replace its own.
-  io.sharedBases ??= new Map();
-  for (const peer of io.knownPeers ?? []) {
-    if (!io.sharedBases.has(peer)) io.sharedBases.set(peer, io.peerBases(peer) ?? {});
-  }
-  for (const versions of io.sharedBases.values()) if (matches(versions)) return true;
-  // Before the first exchange (including after a disconnect), even a
-  // snapshot we just uploaded is no evidence that another device saw it.
-  if (!io.knownPeers?.length) return false;
-  // Read the encrypted snapshot at most once per cycle, and only on a
-  // deletion that no peer base resolves. Works with pre-update profiles.
-  io.published ??= io.readPublished().then(rows => new Map(rows.map(row => [row.id, withoutTrash(row)])));
-  return (await io.published).get(note.id) === liveHash;
+/**
+ * NO-508: did the device that deleted `note` have this version of it? Our own
+ * upload is no answer: it shows what we sent, not what anyone took. Nor is a
+ * third device that has it. Without proof the version is kept as a copy.
+ */
+function deleterHad(io, validated, bases, note) {
+  const { id } = note;
+  const versions = [objectHash(note), withoutTrash(note)];
+  const known = validated.gone?.get(id);
+  if (known?.some((h) => versions.includes(h))) return true;
+  if (!versions.includes(bases[id])) return false;
+  // This peer had it. A current version that passes a deletion on has kept a
+  // copy of what its deleter didn't know, so having it is enough.
+  if (known) return true;
+  // An older version passes a deletion on without that. If a device we last
+  // saw with another text has sent something we haven't read, it may be the one.
+  return !(io.knownPeers ?? []).some((peer) => {
+    if (peer === validated.deviceId || !io.peerChanged?.(peer)) return false;
+    const base = io.peerBases(peer)?.[id];
+    return base != null && !versions.includes(base);
+  });
 }
 
 /** Pull one peer: decide per object (§3.3), apply, verify, write lineage, copies. */
 export async function pullPeer(lin, io, peer) {
   const { validated, apply, deferredIds, bases, tables } = peer;
-  // A failed peer must not make an unsent edit look published on retry.
-  // Reserve all affected ids before any part of the apply can fail.
+  // Don't send items a failed apply left undecided. Reserve all affected ids
+  // before any part of the apply can fail.
   const pending = io.pendingDeletions ??= new Set();
   for (const { object_id: id, deleted_at } of apply.tombstones) {
     const note = io.localById.get(id);
@@ -1876,11 +1915,13 @@ export async function pullPeer(lin, io, peer) {
   // in between -- and that row is retried next cycle against the new text.
   const expected = Object.fromEntries(objects.map((o) => [o.id, before.get(o.id)?.updated_at ?? null]));
   const saves = new Map();
+  const deleting = new Map(); // id -> hash of the row this deletion takes away here
   for (const { object_id: id, deleted_at } of apply.tombstones) {
     const note = io.localById.get(id);
     if (!note || note.updated_at > deleted_at) continue;
     expected[id] = note.updated_at;
-    if (note.created_at === note.updated_at || await alreadyShared(io, bases, note)) continue;
+    deleting.set(id, objectHash(note));
+    if (note.created_at === note.updated_at || deleterHad(io, validated, bases, note)) continue;
     const copy = joinCopy(note, "delete", io.localById, parents);
     if (copy) saves.set(id, copy);
   }
@@ -1954,6 +1995,13 @@ export async function pullPeer(lin, io, peer) {
     for (const [e, o] of p.held) versions.push([p.object.id, e, o]);
   }
   if (!lin.off) {
+    // Whoever reads this deletion from us needs to know what we and the
+    // deleting device had (NO-508).
+    for (const { object_id: id } of apply.tombstones) {
+      if (after.has(id) || !(deleting.has(id) || !lin.gone.has(id))) continue;
+      const hashes = [...(deleting.has(id) ? [deleting.get(id)] : []), ...(validated.gone?.get(id) ?? [])];
+      if (hashes.length) noteGone(lin, id, hashes);
+    }
     for (const [id, next, hold, said] of lineageOnly) {
       tell(said);
       const rec = lin.lin.get(id);
@@ -1984,7 +2032,6 @@ export async function pullPeer(lin, io, peer) {
     await writeLineage(lin, ids, versions, purge, false, orphans);
   }
   const next = nextBases(validated.objects, bases, tables, new Set([...deferredIds, ...retryIds]));
-  (io.sharedBases ??= new Map()).set(validated.deviceId, next.bases);
   return {
     applied: result.appliedObjects + rows.length,
     pluginDataRejected: result.pluginDataRejected ?? [],
@@ -1997,8 +2044,18 @@ export async function pullPeer(lin, io, peer) {
   };
 }
 
+/** `gone` for the snapshot: the newest deletions. Forgets those without a tombstone. */
+async function currentGone(lin, tombstones) {
+  const kept = new Set([...tombstones].sort((a, b) => b.deleted_at - a.deleted_at).slice(0, LIMIT_GONE_IDS).map((x) => x.object_id));
+  const drop = [...lin.gone.keys()].filter((id) => !kept.has(id));
+  for (const id of drop) lin.gone.delete(id);
+  try { await inBatches(drop, (batch) => lin.store.deleteMany(batch.map((id) => `gone:${id}`))); } catch { /* costs space only */ }
+  // In a fixed order: the same content must give the same digest.
+  return lin.gone.size ? Object.fromEntries([...lin.gone].sort(([a], [b]) => (a < b ? -1 : 1))) : null;
+}
+
 /** Advance lineage for local edits and return the snapshot fields. */
-export async function pushLineage(lin, objects, deviceName, held) {
+export async function pushLineage(lin, objects, deviceName, held, tombstones = []) {
   if (lin.off) return {};
   const by = deviceLabel(deviceName);
   const ids = [];
@@ -2021,6 +2078,7 @@ export async function pushLineage(lin, objects, deviceName, held) {
   const purge = [...lin.lin.keys()].filter((id) => !live.has(id));
   await writeLineage(lin, ids, versions, purge, true);
   if (lin.off) return {};
+  const gone = await currentGone(lin, tombstones);
   const devices = [""];
   const index = new Map([["", 0]]);
   const at = (name) => {
@@ -2037,7 +2095,7 @@ export async function pushLineage(lin, objects, deviceName, held) {
     // SYNC-NOTICE fix round 2 (Hive #16, R2-5): the same cap readLineage applies, so nothing is cut unseen.
     if (r.length && sent++ < LIMIT_RECEIPT_IDS) receipts[o.id] = r;
   }
-  return { lineageV: 1, devices, lineage, ...(Object.keys(receipts).length ? { receipts } : {}) };
+  return { lineageV: 1, devices, lineage, ...(Object.keys(receipts).length ? { receipts } : {}), ...(gone ? { gone } : {}) };
 }
 
 // ---------------------------------------------------------------- notices
@@ -3687,17 +3745,8 @@ export class Sync {
         localById,
         knownPeers: Object.keys(peers),
         peerBases: id => this.context.storage.get("bases:" + id),
-        readPublished: async () => {
-          const own = ownFile ?? files.find(file => names.includes(file.name));
-          if (!own) return [];
-          const bytes = await this.remote.download(own.id);
-          try {
-            const snapshot = validateSnapshot(await unseal(key, bytes), types);
-            if (snapshot.deviceId === local.deviceId) return snapshot.objects;
-          } catch { /* No readable evidence of a prior send. Repair on upload. */ }
-          this.pushedDigest = undefined;
-          return [];
-        },
+        // Its file is another one than we last read to the end.
+        peerChanged: id => files.some(file => file.id === peers[id]?.file && file.modifiedTime !== peers[id].version),
         apply: (input) => this.context.data.sync.apply({ cursor: local.cursor, ...input }),
         exportById: async (ids) => new Map((await this.context.data.sync.export()).objects.filter((o) => ids.has(o.id)).map((o) => [o.id, o])),
       };
@@ -3809,9 +3858,6 @@ export class Sync {
         const opens = own && await openSnapshot(this.remote, key, own).then(() => true, (error) => { if (error.unread) return false; throw error; });
         if (!opens) throw keyProblem("wrong-key");
       }
-      // Only a failed download of our own snapshot blocks replacing it.
-      // Propagate the original transport error instead of hiding its cause.
-      await io.published;
       const held = io.pendingDeletions;
       this.context.storage.set("peers", peers);
 
@@ -3826,7 +3872,7 @@ export class Sync {
         if (incomplete && !held?.size) throw Object.assign(new Error([t("First transfer incomplete. Review the sync details before adding another device."), ...notes].join(" ")), { unfinished: true });
       }
       const deviceName = this.deviceName();
-      const lineage = await pushLineage(lin, fresh.objects, deviceName, held);
+      const lineage = await pushLineage(lin, fresh.objects, deviceName, held, fresh.tombstones);
       const payload = {
         conflicts: fresh.conflicts ?? [],
         objects: fresh.objects,

@@ -316,6 +316,13 @@ class Device {
   exported() { return [...this.rows.values()].map(clone); }
 }
 const drive = new Map();
+/** The rule up to 0.5.2: what any device published, this one too, counts as seen by the deleting one. */
+function beforeGone(dev, { tombstones }) {
+  const published = Object.fromEntries((drive.get(dev.name)?.snap.objects ?? []).map((o) => [o.id, M.objectHash(o)]));
+  const shared = [published, ...Object.values(dev.bases)];
+  const rows = tombstones.map((t) => dev.rows.get(t.object_id)).filter(Boolean);
+  return new Map(rows.filter((o) => shared.some((s) => s[o.id] === M.objectHash(o))).map((o) => [o.id, [M.objectHash(o)]]));
+}
 async function cycle(dev, view = drive) {
   dev.lin ??= await M.openLineage(dev.store, dev.exported());
   if (dev.legacy) dev.lin.off = true;
@@ -324,7 +331,7 @@ async function cycle(dev, view = drive) {
     deviceName: dev.label ?? dev.name, copyLabel: dev.label ?? dev.name, localById,
     knownPeers: Object.keys(dev.bases),
     peerBases: id => dev.bases[id],
-    readPublished: async () => view.get(dev.name)?.snap.objects ?? [],
+    peerChanged: id => view.has(id) && view.get(id).rev !== dev.seen.get(id),
     apply: async (input) => dev.apply(input),
     exportById: async (ids) => new Map(dev.exported().filter((o) => ids.has(o.id)).map((o) => [o.id, o])),
   };
@@ -333,6 +340,7 @@ async function cycle(dev, view = drive) {
     if (peer === dev.name || dev.seen.get(peer) === file.rev) continue;
     const raw = clone(file.snap);
     const validated = { deviceId: peer, deviceName: peer, objects: raw.objects, conflicts: raw.conflicts, tombstones: raw.tombstones, ...M.readLineage(raw) };
+    if (dev.noGone) validated.gone = beforeGone(dev, validated);
     const res = await M.pullPeer(dev.lin, io, {
       validated,
       apply: { objects: validated.objects, conflicts: validated.conflicts, relations: [], tombstones: validated.tombstones, relationTombstones: [] },
@@ -345,7 +353,8 @@ async function cycle(dev, view = drive) {
     if (!res.retry) dev.seen.set(peer, file.rev);
   }
   const objects = dev.exported().filter(o => !io.pendingDeletions?.has(o.id));
-  const lineage = await M.pushLineage(dev.lin, objects, dev.label ?? dev.name, io.pendingDeletions);
+  const lineage = await M.pushLineage(dev.lin, objects, dev.label ?? dev.name, io.pendingDeletions, [...dev.tomb].map(([object_id, deleted_at]) => ({ object_id, deleted_at })));
+  if (dev.noGone) delete lineage.gone;
   const snap = clone({ objects, conflicts: [...dev.descriptors.values()], tombstones: [...dev.tomb].map(([object_id, deleted_at]) => ({ object_id, deleted_at })), ...lineage });
   const prev = drive.get(dev.name);
   if (prev && JSON.stringify(prev.snap) === JSON.stringify(snap)) return writes;
@@ -434,11 +443,12 @@ for (const name of ["notible-sync", "notible-sync-simple"]) {
     if (["database", "refused"].includes(failure)) assert.ok(B.copies().some(c => c.includes("unsent")));
   }
 }
-// NO-450: before A has ever read B, a tombstone cannot tell A which
-// version B saw. This is indistinguishable from a reversed NO-440 join.
-{
+// NO-450, NO-508: before A has ever read B. The deletion says which versions B
+// had; from an older Sync it doesn't, and the text is kept as a copy.
+for (const legacy of [false, true]) {
   drive.clear();
   const A = new Device("A"), B = new Device("B");
+  B.legacy = legacy;
   A.put(note("n", ["first upload"], 3));
   await cycle(A);
   await cycle(B);
@@ -446,10 +456,10 @@ for (const name of ["notible-sync", "notible-sync-simple"]) {
   B.tomb.set("n", 8);
   await cycle(B);
   await settle([A, B], 5);
-  copyCheck([A, B], 1);
+  copyCheck([A, B], legacy ? 1 : 0);
 }
-// NO-450: reading A resolves a deletion and also establishes a new base
-// for x. C's subsequent deletion must see that base in this same cycle.
+// NO-450, NO-508: reading A brings A's edit of x. C deleted x without it, so
+// that B or A had the edit proves nothing: it stays as one copy.
 {
   const [A, B, C] = await world(["A", "B", "C"], [note("x", ["before"], 2)]);
   B.put(note("y", ["from B"], 3));
@@ -462,7 +472,10 @@ for (const name of ["notible-sync", "notible-sync-simple"]) {
   C.tomb.set("x", 6);
   await together([A, C]);
   await cycle(B);
-  assert.equal(B.rows.size, 0, "C deletes the version B just received from A");
+  assert.ok(!B.rows.has("x"));
+  await settle([A, B, C], 6);
+  copyCheck([A, B, C], 1);
+  assert.ok(B.copies()[0].includes("from A"));
 }
 for (const edited of [false, true]) {
   const [A, B] = await world(["A", "B"], [note("n", ["original"], 2)]);
@@ -489,7 +502,7 @@ for (const edited of [false, true]) {
   }
   await cycle(C);
   await cycle(A, new Map([["C", drive.get("C")]]));
-  assert.equal(A.rows.size, 0, "another peer's base proves sharing even without our own file");
+  assert.equal(A.rows.size, 0, "the deletion itself says that C had these versions");
   await settle([A, B, C], 6);
   copyCheck([A, B, C], 0);
 }
@@ -513,8 +526,9 @@ for (const unsent of [false, true]) {
   copyCheck([A, B], unsent ? 1 : 0);
   if (unsent) assert.ok(A.copies()[0].includes("later draft"));
 }
-{
+for (const legacy of [false, true]) {
   const [A, B] = await world(["A", "B"], [note("rejoin", ["old draft"], 3)]);
+  B.legacy = legacy;
   B.rows.delete("rejoin");
   B.tomb.set("rejoin", 10);
   await cycle(B);
@@ -523,7 +537,101 @@ for (const unsent of [false, true]) {
   const fresh = new Device("A");
   fresh.put(A.rows.get("rejoin"));
   await cycle(fresh);
-  assert.equal(fresh.copies().length, 1, "rejoin preserves uncertain content");
+  assert.equal(fresh.copies().length, legacy ? 1 : 0, "rejoin preserves uncertain content");
+}
+// NO-508: a sent edit against a deletion made without seeing it. `how`: from
+// the Trash (with or without a sync in between) or directly. `seen`: the
+// deleting device had taken the edit.
+for (const type of ["note", "task", "issue", "project", "table", "folder", "example.record"]) {
+  for (const how of ["direct", "trash", "trash-synced"]) for (const seen of [false, true]) for (const first of ["A", "B"]) {
+    const label = `${type}, ${how}, ${seen ? "seen" : "unseen"}, ${first} first`;
+    const [A, B] = await world(["A", "B"], [{ ...note("n", ["shared"], 2), type }]);
+    if (how === "trash-synced") { A.put({ ...A.rows.get("n"), trashed_at: 3 }); await cycle(A); }
+    B.edit("n", { content: doc(["sent edit"]) }, 5);
+    await cycle(B);
+    if (seen) await cycle(A);
+    if (how === "trash" && A.rows.has("n")) A.put({ ...A.rows.get("n"), trashed_at: 6 });
+    A.rows.delete("n");
+    A.tomb.set("n", 20);
+    for (const d of first === "A" ? [A, B] : [B, A]) await cycle(d);
+    await settle([A, B], 6);
+    for (const d of [A, B]) assert.ok(!d.rows.has("n"), label);
+    const copies = A.copies();
+    copyCheck([A, B], seen ? 0 : 1);
+    if (!seen) assert.ok(copies[0].includes("sent edit"), label);
+    assert.equal(await together([A, B]), 0, `${label}: quiet`);
+  }
+}
+// NO-508: a third device that has, or hasn't, the edit; every order; and with
+// one device on a version that neither sends nor reads `gone`.
+const orders = [["A", "B", "C"], ["A", "C", "B"], ["B", "A", "C"], ["B", "C", "A"], ["C", "A", "B"], ["C", "B", "A"]];
+for (const seenByC of [false, true]) for (const seenByA of [false, true]) for (const order of orders) for (const old of [null, "A", "C"]) {
+  const label = JSON.stringify({ seenByC, seenByA, order, old });
+  const devs = await world(["A", "B", "C"], [note("n", ["shared"], 2)]);
+  const by = Object.fromEntries(devs.map((d) => [d.name, d])), { A, B, C } = by;
+  if (old) by[old].noGone = true;
+  B.edit("n", { content: doc(["sent edit"]) }, 5);
+  await cycle(B);
+  if (seenByC) await cycle(C);
+  if (seenByA) await cycle(A);
+  A.rows.delete("n");
+  A.tomb.set("n", 20);
+  await cycle(A);
+  for (const name of order) await cycle(by[name]);
+  await settle(devs, 8);
+  assert.ok(devs.every((d) => !d.rows.has("n")), label);
+  const n = A.copies().length;
+  copyCheck(devs, n);
+  if (!seenByA) assert.equal(n, 1, `kept once: ${label}`);
+  // Only a deleting device on the older version costs a spare copy: B had not
+  // yet read back that it has the edit.
+  else assert.equal(n, old === "A" ? 1 : 0, `no needless copy: ${label}`);
+  assert.equal(await together(devs), 0, `quiet: ${label}`);
+}
+{ // NO-508: with an older version, a note both have settled on needs no copy
+  const [A, B, C] = await world(["A", "B", "C"], [note("n", ["shared"], 2)]);
+  A.noGone = C.noGone = true;
+  B.edit("n", { content: doc(["read back"]) }, 5);
+  await settle([A, B, C], 4);
+  A.rows.delete("n");
+  A.tomb.set("n", 20);
+  await settle([C, A, B], 6);
+  copyCheck([A, B, C], 0);
+}
+{ // NO-508: C, on an older version, has the edit and passes on A's deletion; B reads C first
+  const [C, A, B] = await world(["C", "A", "B"], [note("n", ["shared"], 2)]);
+  C.noGone = true;
+  B.edit("n", { content: doc(["sent edit"]) }, 5);
+  for (const d of [B, C, B]) await cycle(d);
+  A.rows.delete("n");
+  A.tomb.set("n", 20);
+  await cycle(A);
+  await cycle(C);
+  assert.ok(!C.rows.has("n") && !C.copies().length, "the older version drops it");
+  await cycle(B);
+  assert.equal(B.copies().length, 1, "A, not read yet, may have deleted it unseen");
+  await settle([A, B, C], 6);
+  copyCheck([A, B, C], 1);
+}
+{ // NO-508: what a device had survives a restart, a lineage reset, and is forgotten with the tombstone
+  const [A, B] = await world(["A", "B"], [note("n", ["shared"], 2)]);
+  A.edit("n", { content: doc(["mine"]) }, 4);
+  A.rows.delete("n");
+  A.tomb.set("n", 20);
+  await cycle(A);
+  const sent = drive.get("A").snap.gone;
+  assert.ok(sent.n.includes(M.objectHash(note("n", ["shared"]))));
+  await M.resetLineage(A.store);
+  A.lin = null;
+  await cycle(A);
+  assert.deepEqual(drive.get("A").snap.gone, sent);
+  A.tomb.clear();
+  await cycle(A);
+  assert.equal(drive.get("A").snap.gone, undefined);
+  assert.deepEqual(await A.store.keys("gone:"), []);
+  const read = (gone) => M.readLineage({ lineageV: 1, devices: [""], lineage: {}, gone }).gone;
+  assert.deepEqual([...read({ ok: ["abc"], no: [], bad: ["A!"], "bad id": ["abc"], long: Array(17).fill("a"), text: '["abc"]' })], [["ok", ["abc"]]]);
+  assert.equal(read([["abc"]]).size, 0);
 }
 // NO-447: same first-join decision in both directions and with legacy peers.
 for (const type of ["task", "issue", "project", "table", "whiteboard", "folder", "example.record"]) {
@@ -1038,7 +1146,7 @@ const allTexts = (devs) => new Set(devs.flatMap((d) => [...d.rows.values()].flat
     const A = new Device("A"), B = new Device("B");
     A.put(note("n1", ["a"]));
     B.put(note("n1", ["a"]));
-    B.lin = { store: B.store, lin: new Map(), off: true, pending: new Set() };
+    B.lin = { store: B.store, lin: new Map(), off: true, pending: new Set(), gone: new Map(), goneNew: new Set() };
     B.legacy = true;
     await settle([A, B]);
     A.edit("n1", { content: doc(["b"]) }, 10);
@@ -1056,7 +1164,7 @@ const allTexts = (devs) => new Set(devs.flatMap((d) => [...d.rows.values()].flat
   drive.clear();
   const [A, B, C] = ["A", "B", "C"].map((n) => new Device(n));
   for (const d of [A, B, C]) d.put(note("n1", ["a"]));
-  B.lin = { store: B.store, lin: new Map(), off: true, pending: new Set() };
+  B.lin = { store: B.store, lin: new Map(), off: true, pending: new Set(), gone: new Map(), goneNew: new Set() };
   B.legacy = true;
   await settle([A, B, C]);
   C.edit("n1", { content: doc(["b"]) }, 10);
@@ -1507,7 +1615,7 @@ const allTexts = (devs) => new Set(devs.flatMap((d) => [...d.rows.values()].flat
   const many = Object.fromEntries(Array.from({ length: 5001 }, (_, i) => [`m${i}`, [["v1", "h1", 0, 1], ["v0", "h0", 0, 0]]]));
   const manyR = Object.fromEntries(Object.keys(many).map((id) => [id, [["v0", ["moved"], "", false]]]));
   assert.equal(M.readLineage({ lineageV: 1, devices: [""], lineage: many, receipts: manyR }).receipts.size, 5000);
-  const lin3 = { store: memStore(), lin: new Map(), off: false, pending: new Set() };
+  const lin3 = { store: memStore(), lin: new Map(), off: false, pending: new Set(), gone: new Map(), goneNew: new Set() };
   const objs = Object.keys(many).map((id) => note(id, ["x"]));
   for (const o of objs) {
     const vh = M.objectHash(o);

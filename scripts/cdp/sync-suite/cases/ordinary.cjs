@@ -39,18 +39,33 @@ async function ordinary() {
   check((await copies(a)).filter((c) => c.includes("never sent")).length === 1, "an unsent edit against a deletion is one copy", (await copies(a)).join(", "));
 }
 
-/** NO-466: B's edit was sent, but A deletes the note before it has pulled that edit. */
+/** NO-466, NO-508: A deletes what B edited and sent, before or after it has pulled that edit. */
 async function sentEdit() {
   const { a, b } = await world(2);
+  const types = ["note", "task", "issue", "project"], ways = ["directly", "from the Trash"];
+  const makeAll = async () => {
+    const ids = {};
+    for (const type of types) for (const way of ways) for (const seen of ["not seen", "seen"]) ids[`${type}, deleted ${way}, ${seen}`] = (await make(a, type, `${type} ${way} ${seen}`, doc("shared"))).id;
+    return ids;
+  };
   for (const aFirst of [true, false]) {
-    const name = `A syncs ${aFirst ? "first" : "last"}`, id = await add(a, name, "shared");
+    const ids = Object.entries(await makeAll()), unseen = ids.filter(([name]) => /not seen/.test(name)), seen = ids.filter(([name]) => !/not seen/.test(name));
+    const word = (name) => `sent edit: ${name}, A ${aFirst ? "first" : "last"}`;
     await go(a, b, a, b);
-    await edit(b, id, `sent, not seen by A: ${name}`);
-    await go(b);
+    for (const [name, id] of seen) await edit(b, id, word(name));
+    await go(b, a);
+    for (const [name, id] of ids) if (/from the Trash/.test(name)) await trash(a, id);
+    if (aFirst) await go(a);
+    for (const [name, id] of unseen) await edit(b, id, word(name));
+    if (!aFirst) await go(b);
     await sleep(20);
-    await delForGood(a, id);
-    await go(...(aFirst ? [a, b, a, b] : [b, a, b, a]));
-    for (const s of [a, b]) check((await all(s)).some((o) => text(o) === `sent, not seen by A: ${name}`), `${s.label}: the edit A never saw is kept (${name})`);
+    for (const [name, id] of ids) { if (!/from the Trash/.test(name)) await trash(a, id); await del(a, id); }
+    await go(...(aFirst ? [b, a, b, a] : [a, b, a, b]));
+    for (const s of [a, b]) {
+      const texts = (await all(s)).map(text), count = (name) => texts.filter((t) => t === word(name)).length;
+      for (const [name] of unseen) check(count(name) === 1, `${s.label}: one copy of the edit A never saw (${word(name)})`, String(count(name)));
+      check(seen.every(([name]) => !count(name)), `${s.label}: no copies of what A had and deleted`, seen.filter(([name]) => count(name)).map(([name]) => name).join("; "));
+    }
   }
 }
 
@@ -218,7 +233,7 @@ async function pictures() {
 
 module.exports = {
   ordinary: { on: everywhere, covers: "NO-443 NO-444", run: ordinary },
-  "sent-edit-against-deletion": { on: everywhere, covers: "NO-466", known: { why: "a sent edit is lost when another device deletes the note for good before pulling it (found on NO-466)", fails: "the edit A never saw is kept|^lost: .*sent, not seen by A" }, run: sentEdit },
+  "sent-edit-against-deletion": { on: everywhere, covers: "NO-466 NO-508", run: sentEdit },
   "long-absence": { on: everywhere, covers: "NO-465", run: async () => away() },
   "bad-network": { on: ["server"], covers: "NO-465 NO-472", run: storm },
   "automatic-sync": { on: everywhere, covers: "NO-465 NO-503", run: automatic },
