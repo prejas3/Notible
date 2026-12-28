@@ -5371,7 +5371,7 @@ export default {
   manifest: {
     id: "notible.sync.simple",
     name: "Notible Sync Simple",
-    version: "0.5.16",
+    version: "0.5.17",
     apiVersion: "1.26",
     description: "Keep this workspace the same on your own computers through Google Drive, without pairing them. The key is kept on your Drive, so anyone who can sign in to that Google account can read the workspace.",
     author: "Notible",
