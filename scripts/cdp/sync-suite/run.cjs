@@ -112,6 +112,8 @@ process.on("SIGINT", () => { for (const r of running) { r.child.kill(); sweep(r.
   await Promise.all(Array.from({ length: width }, async () => {
     for (let job; (job = queue.shift());) {
       let r = await start(job);
+      // Windows sometimes doesn't open an app window's debugging port. That says nothing about Sync.
+      if (!r.ok && /CDP did not come up on port/.test(r.log)) { console.log(`again ${job.name}: its app window did not start`); r = await start(job); }
       results.push(r);
       console.log(`${r.ok ? "ok   " : r.known ? "KNOWN" : "FAIL "} ${job.name} (${r.seconds} s)${r.known ? `: ${r.known}` : ""}`);
       if (!r.ok && !r.known) for (const line of r.log.split("\n").filter((l) => /^(FAIL|BROKEN) /.test(l)).slice(0, 8)) console.log(`      ${line.replace(/^BROKEN (\S+) \| ([^|]+) \| /, "rule broken: $2: ").slice(0, 300)}`);
