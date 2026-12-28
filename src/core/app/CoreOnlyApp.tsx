@@ -137,6 +137,8 @@ import { CoreSwitch } from "./CoreSwitch.tsx";
 import { McpCleanupPanel, useMcpCleanupHeartbeat } from "./McpCleanupPanel.tsx";
 import { startMcpWriteEvents } from "./mcpStartup.ts";
 import { settleDrafts } from "./settleDrafts.ts";
+import { draftStore, loadDrafts } from "./unsavedDraftStore.ts";
+import { draftKey, draftsOf, putAside, settleDraft, type UnsavedDraft } from "./unsavedDrafts.ts";
 import { documentFromText, readableDocumentText, textFromDocument } from "./coreDocument.ts";
 import { objectToMarkdown, parseMarkdownTransfer, validateMarkdownWorkProps } from "./coreMarkdownTransfer.ts";
 import { GrantedFolderSettings, PluginHotkeySettings } from "./CoreSettingsPanels.tsx";
@@ -211,8 +213,6 @@ type LegacySettingsSection = "files" | "updates";
 type PluginsTab = "all" | "market";
 
 const CONTAINER_KINDS = new Set(["project", "folder", "space"]);
-/** localStorage prefix for a note's text whose save failed after the user left it. */
-const UNSAVED_DRAFT_KEY = "notible.unsavedDraft.";
 
 /** Settings nav names in English: search says where a row lives by them (NO-263). */
 const SETTINGS_SECTION_NAMES: Record<CoreSettingsSection, string> = {
@@ -793,6 +793,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
   const savingRef = useRef(false);
   const pendingSaveRef = useRef(false);
   const lastSaveFailedRef = useRef(false);
+  // Where this opening of the note puts text aside whose save failed (UNSAVED-DRAFT).
+  const draftKeyRef = useRef("");
+  const keepingDraftsRef = useRef(new Set<string>());
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [createMenuBox, setCreateMenuBox] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   const [rowCreateMenuFor, setRowCreateMenuFor] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -2309,10 +2312,13 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     setHistoryFor(object);
   }
 
-  async function saveLeftNote(note: { id: string; title: string; content?: string; updatedAt: number | undefined; base: { title: string; content: string } }) {
+  async function saveLeftNote(note: { id: string; title: string; content?: string; updatedAt: number | undefined; base: { title: string; content: string }; draftKey: string }) {
     const patch = { title: note.title, content: note.content };
+    // An earlier save of this text already failed: what was put aside then is older.
+    if (draftStore.getItem(note.draftKey) !== null) storeDraft(note.draftKey, patch, note.base);
     try {
       const { updated, fresh } = await updateWinningConflicts(note.id, patch, note.updatedAt);
+      if (draftStore.getItem(note.draftKey) !== null) draftStore.removeItem(note.draftKey);
       actionSucceeded(`save:${note.id}`);
       if (fresh && overwroteOtherWriter(fresh, note.base, patch)) void announceOverwrite(note.id, fresh, note.title);
       setObjects((current) => current.map((item) => item.id === updated.id ? updated : item));
@@ -2322,11 +2328,20 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     } catch (value) {
       // The editor has already moved on to the next note, so this text exists
       // nowhere else: keep it, and loadEditor puts it back when the note is opened.
-      try { localStorage.setItem(UNSAVED_DRAFT_KEY + note.id, JSON.stringify({ title: note.title, content: note.content })); } catch { /* storage unavailable */ }
+      if (draftStore.getItem(note.draftKey) === null) storeDraft(note.draftKey, patch, note.base);
       // Plain words, not the raw error (NO-259); the technical text goes to the log.
       console.error("[notible] saving the note you left failed:", value);
       showError(tCore("Notible couldn't save “{title}” just now. Your text is kept and comes back when you open it.", { title: note.title || tCore("Untitled note") }), `save:${note.id}`);
     }
+  }
+
+  function storeDraft(key: string, text: { title: string; content?: string }, base: { title: string; content: string }) {
+    try { putAside(draftStore, key, text, base); } catch (value) { console.error("[notible] couldn't put unsaved text aside:", value); }
+  }
+
+  /** The open note's text as it stands. `dirtyRef` says there is something to keep. */
+  function storeOpenDraft() {
+    if (selectedIdRef.current && dirtyRef.current) storeDraft(draftKeyRef.current, { title: titleRef.current.trim(), content: editorDocumentForSave() }, lastPersistedRef.current);
   }
 
   function untouchedBlankNote() {
@@ -2363,7 +2378,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     // words typed: switching clears the pending timer and resets `dirty`
     // below. Save them from a snapshot first.
     if (dirtyRef.current && selectedIdRef.current && selectedIdRef.current !== object.id) {
-      void saveLeftNote({ id: selectedIdRef.current, title: titleRef.current.trim(), content: editorDocumentForSave(), updatedAt: selectedUpdatedAtRef.current, base: lastPersistedRef.current });
+      void saveLeftNote({ id: selectedIdRef.current, title: titleRef.current.trim(), content: editorDocumentForSave(), updatedAt: selectedUpdatedAtRef.current, base: lastPersistedRef.current, draftKey: draftKeyRef.current });
     }
     if (selectedIdRef.current && selectedIdRef.current !== object.id) {
       if (!untouchedBlankNote()) {
@@ -2395,30 +2410,59 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     setDirty(false);
     dirtyRef.current = false;
     lastPersistedRef.current = { title: object.title ?? "", content: object.content ?? "" };
+    draftKeyRef.current = draftKey(object.id, `${Date.now()}-${draftVersion.current}`);
     restoreUnsavedDraft(object);
   }
 
-  /** Text whose save failed as the user left the note (see saveLeftNote) comes
-   *  back into the editor as an unsaved edit, so the normal autosave retries it. */
-  function restoreUnsavedDraft(object: PluginObject) {
-    let draft: { title?: unknown; content?: unknown } | null = null;
+  /** Text whose save failed comes back into the editor as an unsaved edit, so
+   *  the normal autosave retries it. It stays put aside until that save lands.
+   *  Newer text in the note stays: the draft then becomes a note of its own. */
+  function restoreUnsavedDraft(object: PluginObject, typing = false) {
+    for (const { key, draft } of draftsOf(draftStore, object.id)) {
+      if (typing && key === draftKeyRef.current) continue; // the text being typed right now
+      const text = settleDraft(draft, object);
+      if (text === "saved") { draftStore.removeItem(key); continue; }
+      if (text === "both" || typing || dirtyRef.current) { void keepDraftAsNote(key, draft, object); continue; }
+      draftKeyRef.current = key;
+      setTitle(text.title);
+      titleRef.current = text.title;
+      const bodyValue = textFromDocument(text.content);
+      if (text.content !== object.content) bodyVersion.current += 1;
+      setBody(bodyValue);
+      bodyRef.current = bodyValue;
+      setDirty(true);
+      dirtyRef.current = true;
+    }
+  }
+
+  /** The first note opens before the drafts are read. */
+  async function restoreInOpenNote() {
+    const id = selectedIdRef.current;
+    if (!id || draftsOf(draftStore, id).every(({ key }) => key === draftKeyRef.current)) return;
+    const fresh = await getObject(id);
+    if (!fresh || selectedIdRef.current !== id) return;
+    if (dirtyRef.current || savingRef.current) restoreUnsavedDraft(fresh, true);
+    else loadEditor(fresh);
+  }
+  const restoreInOpenNoteRef = useRef(restoreInOpenNote);
+  restoreInOpenNoteRef.current = restoreInOpenNote;
+  useEffect(() => { void loadDrafts().then(() => restoreInOpenNoteRef.current()).catch((value) => console.error("[notible] restoring unsaved text failed:", value)); }, []);
+
+  async function keepDraftAsNote(key: string, draft: UnsavedDraft, object: PluginObject) {
+    if (keepingDraftsRef.current.has(key)) return;
+    keepingDraftsRef.current.add(key);
+    const title = object.title || t("Untitled note");
     try {
-      const raw = localStorage.getItem(UNSAVED_DRAFT_KEY + object.id);
-      if (!raw) return;
-      localStorage.removeItem(UNSAVED_DRAFT_KEY + object.id);
-      draft = JSON.parse(raw) as { title?: unknown; content?: unknown };
-    } catch { return; }
-    if (typeof draft?.title !== "string") return;
-    const content = typeof draft.content === "string" ? draft.content : object.content;
-    if (content === object.content && draft.title === (object.title ?? "")) return;
-    setTitle(draft.title);
-    titleRef.current = draft.title;
-    const bodyValue = textFromDocument(content);
-    if (content !== object.content) bodyVersion.current += 1;
-    setBody(bodyValue);
-    bodyRef.current = bodyValue;
-    setDirty(true);
-    dirtyRef.current = true;
+      const copy = await coreDataApi.objects.create({ type: "note", title: t("{title} (unsaved text)", { title: draft.title || title }), content: draft.content ?? object.content, parentId: objectParentId(object) ?? undefined });
+      draftStore.removeItem(key);
+      await reload();
+      showNotice(t("“{title}” has changed since your last text was typed. That text is now in a separate note.", { title }), { label: t("Open"), run: () => void openObject(copy.id) });
+    } catch (value) {
+      console.error("[notible] keeping unsaved text as a note failed:", value);
+      showError(tCore("Notible couldn't save “{title}” just now. Your text is kept and comes back when you open it.", { title }), `save:${object.id}`);
+    } finally {
+      keepingDraftsRef.current.delete(key);
+    }
   }
 
   // Not a busy operation: it runs after every save anywhere, and disabling
@@ -3056,6 +3100,9 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       return;
     }
     savingRef.current = true;
+    const draftKeyAtStart = draftKeyRef.current;
+    // A save can wait seconds for the database before it fails: put its text aside early.
+    const slow = window.setTimeout(() => { if (draftKeyRef.current === draftKeyAtStart) storeOpenDraft(); }, lastSaveFailedRef.current ? 0 : 1000);
     lastSaveFailedRef.current = false;
     const versionAtStart = draftVersion.current;
     const selectedIdAtStart = id;
@@ -3069,6 +3116,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       // CCS/1 RULE: NET-ZERO-SAVE (NO-247). An edit that undid itself (Enter then
       // Backspace, "/" then Escape) writes nothing: no new updated_at, no history row.
       if ((patch.content === undefined || patch.content === lastPersistedRef.current.content) && patch.title === lastPersistedRef.current.title) {
+        if (draftStore.getItem(draftKeyAtStart) !== null) draftStore.removeItem(draftKeyAtStart);
         if (selectedIdRef.current === selectedIdAtStart) {
           savedBodyVersion.current = bodyVersionAtStart;
           if (draftVersion.current === versionAtStart) setDirty(false);
@@ -3103,6 +3151,11 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
           }
         }
       }
+      // Typed into since: what is put aside still holds the rest.
+      if (draftStore.getItem(draftKeyAtStart) !== null) {
+        if (draftKeyRef.current === draftKeyAtStart && draftVersion.current !== versionAtStart && dirtyRef.current) storeOpenDraft();
+        else draftStore.removeItem(draftKeyAtStart);
+      }
       setObjects((current) => current.map((item) => item.id === updated.id ? updated : item));
       // allObjects too: links and backlinks read it, and a save can bring new
       // props from Rust (a renamed note's previousTitles, E22).
@@ -3122,8 +3175,10 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
       // error ("database is locked"). The technical text goes to the log. A note
       // left meanwhile is still dirty, so saveLeftNote retried it and speaks for it.
       lastSaveFailedRef.current = true;
+      if (draftKeyRef.current === draftKeyAtStart) storeOpenDraft();
       console.error("[notible] note save failed:", value);
     } finally {
+      window.clearTimeout(slow);
       savingRef.current = false;
       setSaving(false);
       setSaveFailed(lastSaveFailedRef.current && selectedIdRef.current === id);
@@ -3156,8 +3211,10 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
 
   // Quitting from the tray (request_quit in lib.rs) or installing an update
   // saves the open note first. Rust exits on its own after 3 s if the page never answers.
-  const flushRef = useRef(flushPendingSave);
-  flushRef.current = flushPendingSave;
+  // The save may still be waiting for the database by then, so the text is put aside first.
+  const flushBeforeExit = async () => { storeOpenDraft(); await flushPendingSave(); };
+  const flushRef = useRef(flushBeforeExit);
+  flushRef.current = flushBeforeExit;
   useEffect(() => {
     setBeforeExit(() => flushRef.current());
     const onQuit = () => void quitApp();

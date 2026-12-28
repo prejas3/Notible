@@ -2066,7 +2066,7 @@ p:has(+ .core-row-delete-actions),
 .core-corner-caption { margin: 0; padding: 1px 6px; border-radius: 999px; background: var(--core-surface); color: var(--core-muted); font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
 
 /* R3: notice action, trash actions, tree rename, drag into a row, menu groups. */
-.core-notice-action { margin-left: auto; border: 0; border-radius: 6px; padding: 3px 10px; background: transparent; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.core-notice-action { flex: none; white-space: nowrap; margin-left: auto; border: 0; border-radius: 6px; padding: 3px 10px; background: transparent; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 .core-notice-action:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
 .core-collection-actions { display: inline-flex; flex: none; gap: 4px; }
 .core-object-row-rename { min-width: 0; flex: 1; margin: 3px 6px 3px 0; border: 1px solid var(--core-accent); border-radius: 6px; padding: 6px 8px; background: var(--core-surface); color: var(--core-ink); font: inherit; font-size: 13px; outline: none; }

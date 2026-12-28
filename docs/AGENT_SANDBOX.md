@@ -248,7 +248,7 @@ npm run test:editor -- --no-build # when the current sandbox build already has y
 open note. It runs `editor-behaviour.cjs` (every case, NO-171 and later),
 `note-line-spacing`, `markdown-paste`, `slash-trigger`,
 `e14-slash-blocks` (this one installs Tables from the market, so it needs
-internet) and `note-look-b` (NO-256: the note header, footer and grouped "/" menu; NO-259: a failed save shows one plain message and the header stays put). Each scenario starts and deletes its own sandbox.
+internet), `unsaved-draft` (NO-478: text whose save failed survives a killed or quit app) and `note-look-b` (NO-256: the note header, footer and grouped "/" menu; NO-259: a failed save shows one plain message and the header stays put). Each scenario starts and deletes its own sandbox.
 
 Cases marked `known: true` in `editor-behaviour.cjs` are open defects with
 the card that fixes them as their key; they report XFAIL and do not fail the

@@ -1616,6 +1616,8 @@
       "Note actions": "Akcje notatki",
       "Not saved yet. Your text is still here.": "Jeszcze nie zapisano. Twój tekst nadal tu jest.",
       "Still saving…": "Nadal zapisuję…",
+      "{title} (unsaved text)": "{title} (niezapisany tekst)",
+      "“{title}” has changed since your last text was typed. That text is now in a separate note.": "„{title}” zmieniła się od czasu wpisania Twojego ostatniego tekstu. Ten tekst jest teraz w osobnej notatce.",
       "Notible couldn't save “{title}” just now. Your text is kept and comes back when you open it.": "Notible nie mógł teraz zapisać „{title}”. Twój tekst jest zachowany i wróci, gdy otworzysz notatkę.",
       "Check spelling": "Sprawdzaj pisownię",
       "Underline misspelled words in notes. Uses the interface language.": "Podkreśla błędnie napisane słowa w notatkach. Używa języka interfejsu.",

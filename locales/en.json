@@ -4,6 +4,7 @@
   "strings": {
     "app": {
       "…preview cut off": "…preview cut off",
+      "“{title}” has changed since your last text was typed. That text is now in a separate note.": "“{title}” has changed since your last text was typed. That text is now in a separate note.",
       "“{title}” was also changed elsewhere. Your text was kept.": "“{title}” was also changed elsewhere. Your text was kept.",
       "{a} and {b}": "{a} and {b}",
       "{a} or {b}": "{a} or {b}",
@@ -48,6 +49,7 @@
       "{restored} notes restored. {skipped} were changed or already restored, so they were left as they are.": "{restored} notes restored. {skipped} were changed or already restored, so they were left as they are.",
       "{shown} of {total} entries": "{shown} of {total} entries",
       "{source} — {n} items · {ok} ok · {failed} failed": "{source} — {n} items · {ok} ok · {failed} failed",
+      "{title} (unsaved text)": "{title} (unsaved text)",
       "{value} (default)": "{value} (default)",
       "{when}, only if {filter}: {then}.": "{when}, only if {filter}: {then}.",
       "{when}: {then}.": "{when}: {then}.",
