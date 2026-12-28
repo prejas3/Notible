@@ -208,6 +208,15 @@ folder and at each file, names are single flat file names, and temp files are
 created under random names, so nothing outside the folder is reachable. A
 release build refuses even with all three set (`cargo test --release` checks it).
 
+- All sync scenarios with one command, before a release: `npm run test:sync-release`
+  (docs/RELEASE_OPERATIONS.md, "Sync release check").
+- **Credentials:** pairing with a server leaves a token in the system's credential
+  store, and Windows keeps only about 500. When it is full, every pairing fails
+  with "Windows error code 8", also in the real Notible. A scenario that pairs
+  must use `scripts/cdp/sync-tokens.cjs`: `watch(page)` after attaching and
+  `forget(page)` before quitting. Test entries end in
+  `.com.notible.sync.server.sandbox`; never touch those without `.sandbox`.
+
 ## 6. Rules for agents
 
 1. **One sandbox per agent, with a unique name**, prefixed with who you are:

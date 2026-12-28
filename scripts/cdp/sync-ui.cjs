@@ -12,6 +12,8 @@ async function panel({ page }) {
 /** The first step. Sync Simple has no first question, it starts with the place. */
 const START = "[data-k=start], [data-k=step-place]";
 const problem = ({ page }) => page.evaluate(() => document.querySelector(".spage [data-problem]")?.dataset.problem ?? null);
+/** "Still listed on the old server" only informs: the steps go on beside it. */
+const STOPS = ".spage [data-problem]:not([data-problem=still-listed])";
 const connected = ({ page }) => page.evaluate(() => Boolean(document.querySelector(".spage-status")));
 const text = ({ page }) => page.evaluate(() => { const n = document.querySelector(".spage:not([data-dialog])").cloneNode(true); n.querySelectorAll("style").forEach((s) => s.remove()); return n.innerText.replace(/\s+/g, " "); });
 const tone = ({ page }) => page.evaluate(() => document.querySelector(".spage-status")?.dataset.tone ?? "");
@@ -33,7 +35,10 @@ const tab = async ({ page }, name) => { if (await page.locator(`#spage-tab-${nam
 async function setAuto(s, on) {
   await panel(s);
   await tab(s, "me");
-  if (await s.page.locator("#spage-auto").isChecked() !== on) await s.page.locator("#spage-auto").click({ force: true });
+  // The key, not the mouse: while a switch is on, a click on its middle lands on
+  // the knob drawn over it and changes nothing (found on NO-466).
+  if (await s.page.locator("#spage-auto").isChecked() !== on) await s.page.locator("#spage-auto").press("Space");
+  await s.page.waitForFunction((on) => document.querySelector("#spage-auto")?.checked === on, on, { timeout: 5000 });
 }
 async function setName(s, name) {
   await tab(s, "me");
@@ -101,7 +106,7 @@ async function setup(s, { role, place, folder, link, address, code, workspaceKey
   }
   await next();
   const step = (id) => page.locator(`[data-k=step-${id}]`);
-  await step("check").or(step("notes")).or(page.locator("[data-problem]")).first().waitFor({ timeout: 25000 });
+  await step("check").or(step("notes")).or(page.locator(STOPS)).first().waitFor({ timeout: 25000 });
   let fingerprint = null;
   if (await step("check").count()) {
     fingerprint = await page.locator(".spage .spage-key").first().textContent();
@@ -109,7 +114,7 @@ async function setup(s, { role, place, folder, link, address, code, workspaceKey
     await page.locator("#spage-same").check({ force: true });
     await next();
   }
-  if (await problem(s) || stop) return fingerprint;
+  if (await page.locator(STOPS).count() || stop) return fingerprint;
   if (name) await page.locator("#spage-name").fill(name);
   await next();
   await settled(s);
@@ -118,7 +123,7 @@ async function setup(s, { role, place, folder, link, address, code, workspaceKey
 /** After "Connect": the first sync is done, or a problem is shown. */
 async function settled(s) {
   const { page } = s;
-  await page.locator(".spage-status").or(page.locator("[data-problem]")).first().waitFor({ timeout: 40000 });
+  await page.locator(".spage-status").or(page.locator(STOPS)).first().waitFor({ timeout: 40000 });
   if (await connected(s)) {
     await page.waitForFunction(() => document.querySelector(".spage-status")?.dataset.tone !== "busy", null, { timeout: 120000 });
     await keySaved(s);

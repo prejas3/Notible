@@ -26,6 +26,7 @@
     "test:local-plugin-loader": "node --experimental-strip-types scripts/local-plugin-loader-check.mjs",
     "test:pomodoro-example": "node --experimental-strip-types scripts/pomodoro-example-check.mjs",
     "test:sync-plugin": "node plugins/notible-sync/self-check.mjs && node plugins/notible-sync-simple/self-check.mjs && node plugins/shared/sync-page.check.mjs",
+    "test:sync-release": "node scripts/cdp/sync-suite/run.cjs",
     "test:sandbox-cli": "node scripts/cdp/sandbox-cli.check.cjs",
     "test:habits-plugin": "node plugins/notible-habits/self-check.mjs",
     "test:graph-plugin": "node plugins/notible-graph/self-check.mjs",

@@ -53,6 +53,7 @@ async function open(name, exe) {
   owned.set(name, info.pid);
   const browser = await chromium.connectOverCDP(info.cdp);
   const page = browser.contexts()[0].pages()[0];
+  tokens.watch(page);
   await page.getByRole("button", CREATE).first().waitFor({ timeout: 30000 });
   return { name, browser, page };
 }
@@ -72,7 +73,9 @@ async function install({ name, page }, source = pluginDir) {
   await page.getByRole("button", CREATE).first().waitFor({ timeout: 30000 });
 }
 
-const invoke = (page, command, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [command, args]);
+const suite = require("../sync-suite/rules.cjs"); // NO-466: what must hold after every scenario
+const tokens = require("../sync-tokens.cjs");
+const invoke = suite.invoke;
 
 const body = async (page, id) => JSON.stringify((await invoke(page, "get_object", { id }))?.content ?? "");
 
@@ -122,7 +125,8 @@ async function shoot(page, file) {
     const ranA = await syncNow(a);
     check(ranA.state === "ok", `A synchronises through the folder (${ranA.text})`);
     const files = readdirSync(exchange);
-    const snapshot = files.find((f) => /^device-.+\.json$/.test(f));
+    const { deviceId: idA } = await invoke(a.page, "sync_export");
+    const snapshot = files.find((f) => f.startsWith(`device-${idA}`));
     check(snapshot && files.includes("workspace-key.txt") === !paired, "folder contents match the selected key policy");
     check(snapshot && !readFileSync(path.join(exchange, snapshot)).includes("Made on A"), "snapshot hides the note title");
     const ranB = await syncNow(b);
@@ -165,9 +169,11 @@ async function shoot(page, file) {
       await invoke(a.page, "trash_object", { id: added.id });
       await invoke(a.page, "delete_object", { id: added.id });
       await syncNow(a);
-      const own = readdirSync(exchange).find(f => f !== snapshot && /^device-.+\.json$/.test(f));
+      const { deviceId } = await invoke(b.page, "sync_export");
+      const own = readdirSync(exchange).find((f) => f.startsWith(`device-${deviceId}`));
       writeFileSync(path.join(exchange, own), "damaged");
-      check((await syncNow(b)).state === "ok", "damaged own snapshot does not block sync");
+      const damaged = await syncNow(b);
+      check(damaged.state === "ok", "damaged own snapshot does not block sync", damaged.text);
       check(readFileSync(path.join(exchange, own), "utf8") !== "damaged", "snapshot repaired");
       const later = await invoke(b.page, "create_object", { type: "note", title: "After repair", content: doc("later"), props: "{}", parentId: null });
       await syncNow(b);
@@ -249,7 +255,12 @@ async function shoot(page, file) {
   } catch (error) {
     check(false, "scenario ran to the end", error.stack);
   } finally {
+    if (process.env.SUITE_RULES && pick && !failures.length) {
+      const broken = await suite.atEnd({ a, b }, { ROOT, simple: !paired, places: [sharedPath] }).catch((error) => [{ rule: error.message }]);
+      if (broken.length) { failures.push(...broken); process.exitCode = 1; }
+    }
     for (const s of [a, b]) if (s) {
+      await tokens.forget(s.page).catch(() => {});
       await invoke(s.page, "quit_app").catch(() => {});
       await s.browser.close().catch(() => {});
     }

@@ -129,6 +129,7 @@ async function open(name, reuse = false) {
   owned.set(name, info.pid);
   const browser = await chromium.connectOverCDP(info.cdp);
   const page = browser.contexts()[0].pages()[0];
+  tokens.watch(page);
   await page.getByRole("button", CREATE).first().waitFor({ timeout: 30000 });
   return { name, browser, page };
 }
@@ -149,7 +150,9 @@ async function install({ name, page }, dir = pluginDir) {
   await page.getByRole("button", CREATE).first().waitFor({ timeout: 30000 });
 }
 
-const invoke = (page, command, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [command, args]);
+const suite = require("../sync-suite/rules.cjs"); // NO-466: what must hold after every scenario
+const tokens = require("../sync-tokens.cjs");
+const invoke = suite.invoke;
 
 async function shoot(page, file) {
   if (!SHOTS) return;
@@ -287,7 +290,7 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
       const released = path.join(temp, "notible-sync");
       mkdirSync(path.join(released, "locales"), { recursive: true });
       for (const file of ["main.js", "plugin.json", "locales/pl.json"]) {
-        writeFileSync(path.join(released, file), execFileSync("git", ["show", "fde1ac0:plugins/notible-sync/" + file], { cwd: repo }));
+        writeFileSync(path.join(released, file), execFileSync("git", ["show", "dbd4833:plugins/notible-sync/" + file], { cwd: repo }));
       }
       await install(b, released);
     } else await install(b);
@@ -979,7 +982,12 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
         }
         const copies = objects.filter(o => o.title.includes("(conflict copy"));
         const edited = trashCases.filter(o => o.title.endsWith("-edit"));
-        check(copies.length === edited.length && edited.every(
+        // The released 0.5.2 keeps such an edit twice when the item was trashed, and only a
+        // note's when it was deleted for good: it drops the others before it ever sends
+        // them, so no newer device can bring them back (NO-466).
+        const owed = releasedB ? edited.filter((o) => o.title.startsWith("trash") || o.type === "note") : edited;
+        if (releasedB) console.log("NOTE the released B loses the unsent edits of:", edited.filter((o) => !owed.includes(o) && !copies.some((c) => c.content === doc(o.title + " draft"))).map((o) => o.title).join(", "));
+        check((releasedB || copies.length === edited.length) && owed.every(
           draft => copies.some(o => o.type === draft.type && o.content === doc(draft.title + " draft") && o.trashed_at == null)
         ), "each unseen edit survives once in its original type and unchanged items get no copies");
       }
@@ -1088,8 +1096,13 @@ const content = async (page, id) => (await invoke(page, "get_object", { id }))?.
     check(false, "scenario ran to the end", error.stack);
   } finally {
     responder?.stop();
+    if (process.env.SUITE_RULES && !failures.length) {
+      const broken = await suite.atEnd({ a, b }, { ROOT, places: [data, ...(ownFolder ? [folderPath] : [])] }).catch((error) => [{ rule: error.message }]);
+      if (broken.length) { failures.push(...broken); process.exitCode = 1; }
+    }
     for (const s of [a, b]) {
       if (!s) continue;
+      await tokens.forget(s.page).catch(() => {});
       await invoke(s.page, "quit_app").catch(() => {});
       await s.browser.close().catch(() => {});
     }

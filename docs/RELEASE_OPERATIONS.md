@@ -64,6 +64,26 @@ node scripts/sync-server-compat.mjs "$oldest" notible-compat:candidate
 
 The script uses two disposable containers, random loopback ports, temporary owner files and the actual plugin transport with a Node HTTPS adapter in place of desktop IPC. It verifies the leaf from each container, pairs via the CLI, round-trips an encrypted snapshot, reads the change feed, checks invitations against discovery, leaves and confirms rejection. It requires distinct versions. Run desktop and Rust checks on the app build host if the Docker host lacks Rust. Record the app revision, image IDs, versions and results. Block signing on failed or missing runs. Never use a production data mount.
 
+## Sync release check
+
+Every sync failure we have had, replayed (NO-466). Run it before a release that changes Core, the Sync plugins or the server, on Windows, on the commit to be released:
+
+```sh
+npm run sandbox:build
+export NOTIBLE_RELEASED_EXE=<debug build of the last released app>
+npm run test:sync-release
+```
+
+It takes about 11 minutes on a computer with 16 logical processors (5 scenarios at once; `SUITE_JOBS` changes that). It is not part of `npm test`. It opens disposable sandboxes and a loopback server only, needs no Docker, and stops only what it started. The server's container has its own gate, above.
+
+- The released app: `git archive v1.3.0`, unpacked into a new folder outside the repository, then `npm ci` and `npm run sandbox:build` there. Keep that `NotibleApp.exe` for later runs. The released plugins are unpacked from Git by the command.
+- After a release, change `RELEASED_PLUGINS` and `RELEASED_APP` in `scripts/cdp/sync-suite/run.cjs`, and build the new released app.
+- `ok` passed. `KNOWN` fails because of a defect with its own card, and the line says which. `FAIL` names the scenario and the rule it broke; the log folder is printed at the start. A scenario marked known that passes is a failure too: remove its mark.
+- A release needs 0 failed, and a decision about each `KNOWN`.
+- `npm run test:sync-release -- --list` shows each scenario with its cards. `-- <word>` runs only names with that word. `-- --against <commit> [--app <exe>]` runs the scenarios on older plugins and an older app, to see that they fail there.
+
+After each scenario the same rules are checked: no note or edit is lost without a copy, devices in one place hold the same data, further syncs change and send nothing, the encryption key is in no log, export or server file, and Sync works or says why and what to do. New scenarios go in `scripts/cdp/sync-suite/cases/`.
+
 ## Canonical local release layout
 
 Only the current release package is intended for upload:
