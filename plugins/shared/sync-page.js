@@ -687,7 +687,11 @@ button.spage-row:hover { background: var(--notible-hover); }
       if (all.includes(memory.step)) return memory.step;
       return (memory.step = memory.step === "check" && online().server ? "notes" : all[all.length > 1 && memory.role && !simple() ? 1 : 0]);
     }
-    const go = (name) => { memory.step = name; focusHeading = true; };
+    const go = (name) => {
+      memory.step = name;
+      focusHeading = true;
+      if (name === "notes") actions.count?.(); // the page may have been open for a while
+    };
     const usesLink = () => memory.role === "other" && memory.place === "server" && memory.via !== "code";
     const needsKey = () => !simple() && memory.role === "other" && !usesLink() && (!state.key?.value || memory.otherKey);
     function connectReady() {
@@ -811,7 +815,7 @@ button.spage-row:hover { background: var(--notible-hover); }
           wrong: memory.link && !isLink(memory.link) ? (isCode(memory.link) ? t("This is a code, not a link. Choose “I have a code and key” below.") : t("The link starts with notible://pair. Copy all of it.")) : null,
           help: t("The link contains your encryption key, so don't share it with anyone else. It works once, for 10 minutes."),
         }),
-        linkButton(t("No link? I have a code and key"), "pickVia", { arg: "code", name: "key" }));
+        h("p", null, t("No link?"), " ", linkButton(t("I have a code and key"), "pickVia", { arg: "code" })));
       } else {
         parts.push(memory.role === "other" ? linkButton(t("I have a link"), "pickVia", { arg: "link", name: "link" }) : null, addressField(), outside(), codeField(),
           memory.role === "first" ? h("small", null, t("Do you have a NAS? With a server you don't choose its folder here. Set the NAS up on the server, for its files and backups.")) : null);
@@ -861,12 +865,15 @@ button.spage-row:hover { background: var(--notible-hover); }
           ["warn", t("The version history of your notes stays only on this device.")], moving];
       } else {
         points = [["ok", rich(local)], trust, both, same,
-          ["warn", rich(t("**Deleted notes** may come back as copies the first time. Notes in the Trash stay there. This protection covers notes only, not tasks or tables."))],
+          ["warn", rich(t("**Deleted items** may come back as copies the first time, if they had unsynced changes. What is in the Trash stays there. A device with an older version of Sync does this for notes only, so update Sync there first."))],
           ["warn", rich(t("**After that, deleting applies everywhere:** what you delete here also goes from your other devices."))], moving];
       }
       return [
         role === "first" && !simple() ? null : backup,
         list(...points),
+        simple() && online().problem?.code !== "empty" ? h("div", { class: "spage-part", "data-k": "first-computer" },
+          h("p", null, t("Is this the first computer you sync? Then there is nothing to merge with yet.")),
+          h("div", { class: "spage-acts" }, button(t("This is my first computer"), "goFirst", { off: busy.has("connect") || online().busy }))) : null,
         // NO-432: the choice of the leading version goes here, between what
         // happens and the button. Not built; an empty slot takes no space.
         role === "other" ? h("div", { "data-slot": "leading-version", hidden: true }) : null,

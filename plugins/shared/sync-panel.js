@@ -183,6 +183,7 @@ export function mountPanel(sync, container) {
   let stopSignIn = null;
   const actions = {
     dismissProblem: clearProblem,
+    count,
     async chooseFolder() {
       const picked = await api.folder.pick(SIMPLE);
       if (!picked) return;

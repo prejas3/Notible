@@ -40,7 +40,7 @@ const translate = (lang) => (key, values) => {
     return values?.[name] ?? all;
   });
 };
-const ACTIONS = ["retry", "syncNow", "connectAgain", "connectAsNew", "connectNewPlace", "keepOldPlace", "signIn", "signOut", "chooseFolder", "openPlugins", "openBackups", "openItem", "reviewConflicts", "dismissProblem", "cancelSetup", "findServers", "checkServer", "connect", "disconnect", "startOver", "changePlace", "keySaved", "setSetting", "createInvite", "closeInvite", "stopSignIn", "ignoreUnread"];
+const ACTIONS = ["count", "retry", "syncNow", "connectAgain", "connectAsNew", "connectNewPlace", "keepOldPlace", "signIn", "signOut", "chooseFolder", "openPlugins", "openBackups", "openItem", "reviewConflicts", "dismissProblem", "cancelSetup", "findServers", "checkServer", "connect", "disconnect", "startOver", "changePlace", "keySaved", "setSetting", "createInvite", "closeInvite", "stopSignIn", "ignoreUnread"];
 function open(state, { lang = "en", memory = {}, on = {} } = {}) {
   const place = doc.createElement("div");
   doc.body.replaceChildren(place);
@@ -115,7 +115,7 @@ for (const reason of ["conflict", "open", "plugin", "image-missing", "image-type
 
 // ---------------------------------------------- the warnings about losing data
 const shows = (id, ...parts) => { const s = STATES.find((x) => x.id === id); const it = open(s.state, { memory: structuredClone(s.memory) }); if (s.dialog) it.act(s.dialog); for (const part of parts) assert.match(it.text(), part, `${id}: ${part}`); it.page.dispose(); };
-shows("other-notes", /Back up first/, /newer one wins/, /conflict copy/, /Different notes all stay/, /may come back as copies/, /Trash stay there/, /notes only, not tasks or tables/, /deleting applies everywhere/);
+shows("other-notes", /Back up first/, /newer one wins/, /conflict copy/, /Different notes all stay/, /may come back as copies/, /Trash stays there/, /older version of Sync does this for notes only/, /update Sync there first/, /deleting applies everywhere/);
 shows("first-notes", /version history.*only on this device/);
 shows("moving", /Sync all your devices first and stop editing/, /old data stays where it is/);
 shows("move", /Sync all your devices first and stop editing/, /old place gets no more changes/);
@@ -250,6 +250,18 @@ for (const id of ["empty-folder", "simple-empty-folder"]) {
   it.act("goFirst");
   const [name, form] = it.calls.at(-1);
   assert.deepEqual([name, form.role, form.place, form.key], ["connect", "first", "folder", id === "empty-folder" ? KEY : null], "with the key that was typed");
+  it.page.dispose();
+}
+{
+  // Sync Simple: the first computer can say so at once, and the notes are counted again on that step.
+  const s = STATES.find((x) => x.id === "simple-folder");
+  const it = open(s.state, { memory: structuredClone(s.memory) });
+  it.next();
+  assert.deepEqual(it.calls.at(-1)[0], "count");
+  assert.match(it.text(), /first computer you sync/);
+  it.act("goFirst");
+  const [name, form] = it.calls.at(-1);
+  assert.deepEqual([name, form.role, form.place], ["connect", "first", "folder"]);
   it.page.dispose();
 }
 {

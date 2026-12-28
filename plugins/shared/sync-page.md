@@ -71,6 +71,7 @@ All times are milliseconds (`Date.now()`). Leave out what you don't know.
 | `signIn()`, `stopSignIn()` | Google. `stopSignIn`: the user no longer waits for the browser; let `signIn` finish |
 | `signOut({ anyway })` | Google, in setup and when connected. Connected: one more sync first, like `disconnect`, with `action: "signOut"`. In setup `signOut` is "Use another account": clear `setup.google` and `setup.problem` |
 | `chooseFolder()` | the folder picker, in setup and for `folder-missing`. A new folder clears `setup.problem` |
+| `count()` | the last step opens: read `local` again, the notes may have changed since the page opened |
 | `dismissProblem()` | the user is correcting something: clear `problem` / `setup.problem` |
 | `cancelSetup()` | leave the change of place, back to the old connection |
 | `syncNow()` | also continues the first transfer |
@@ -154,7 +155,7 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 - A shared folder: only another device's data counts, not the empty folder Core creates.
 - Drive needs it as much: another Google account looks exactly like an empty one.
 - A server with a link or a code and key: just connect. Merging with an empty server is what a first device does. The text exists in case the wiring needs it.
-- Sync Simple never asks whether this is the first computer, so there `empty` is that question, asked once.
+- Sync Simple offers "This is my first computer" on the last step already. Someone who presses Connect and merge instead gets the same choice from `empty`.
 
 ### The last sync failed
 
