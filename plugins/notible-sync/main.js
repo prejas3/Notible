@@ -3803,7 +3803,10 @@ export class Sync {
             }));
           }
           const invalid = validated.rejected.length - validated.waiting.length;
-          this.waiting.push(...notTaken(raw, validated.rejected.length, types, validated.deviceName));
+          const left = notTaken(raw, validated.rejected.length, types, validated.deviceName, local);
+          const late = clockText(left);
+          if (late) notes.unshift(late);
+          this.waiting.push(...left);
           if (invalid) {
             incomplete = true;
             notes.push(`${file.name}: skipped ${invalid} object${invalid === 1 ? "" : "s"}`);
@@ -3844,7 +3847,7 @@ export class Sync {
           // Held back (open note) or lost to a newer local edit: offer again.
           // A migration retries the previous transport before switching targets.
           // Never let an unchanged, partially rejected peer pass that retry.
-          if (!deferred.length && !result.retry && !rejectedData && !validated.rejected.length) {
+          if (!deferred.length && !result.retry && !rejectedData && !validated.rejected.length && !late) {
             this.seen.set(file.id, file.modifiedTime);
             peers[validated.deviceId].version = file.modifiedTime;
           }
@@ -3924,7 +3927,7 @@ export class Sync {
       this.lastResult = detail;
       if (this.unread.length) this.setStatus("error", `${unreadText(this.unread)} ${detail}.`);
       else if (refused) this.setStatus("error", `${t("Not everything is synced. Changes from another device were refused here.")} ${notes.join(" ")}`);
-      else this.setStatus(waiting.size || pendingImages ? "error" : "ok", `${detail}.${notes.length ? ` ${notes.join(" ")}` : ""}`);
+      else this.setStatus(waiting.size || pendingImages || clockText(this.waiting) ? "error" : "ok", `${detail}.${notes.length ? ` ${notes.join(" ")}` : ""}`);
       return { pulled, skipped, notes, events, media, pushed, conflicts, incomplete, pendingImages };
     } catch (error) {
       this.pageError = error;
@@ -4268,6 +4271,15 @@ button.spage-row:hover { background: var(--notible-hover); }
       const shown = items.slice(0, 5).map((item, i) => [i ? ", " : "", item.id ? linkButton(quoted(item), "openItem", { arg: item.id }) : quoted(item)]);
       return [shown, items.length > 5 ? ` ${t("and {count} more", { count: items.length - 5 })}` : ""];
     }
+    /** What was stamped with a wrong clock keeps its stamp, so setting the clock isn't always enough. */
+    function fixClock(items) {
+      const device = [...new Set(items.map((item) => item.device).filter(Boolean))].join(", ");
+      const until = Math.max(...items.map((item) => item.until ?? 0));
+      return [
+        device ? t("Compare the date and time here and on “{device}”. Correct the wrong one, then sync again.", { device }) : t("Set the right date and time on both computers, then sync again."),
+        until ? t("If both are right now, the changes arrive by themselves after {date}. For notes you need sooner: where they were written, copy them into new notes and delete the old ones, also from the Trash.", { date: when(until) }) : null,
+      ].filter(Boolean).join(" ");
+    }
     /** Devices whose changes can't be read, with the reason for each. Sync Simple has no key to compare. */
     function unreadDevices(devices) {
       const reasonOf = (d) => (d.reason === "missing" ? "missing" : d.reason === "key" && !simple() ? "key" : "damaged");
@@ -4458,8 +4470,8 @@ button.spage-row:hover { background: var(--notible-hover); }
       }),
       clock: (p) => ({
         tone: "warn",
-        title: p.device ? t("The clock on “{device}” looks wrong", { device: p.device }) : t("This computer's clock looks wrong"),
-        text: t("Notes with a wrong date can't be synced safely. Set the date and time on that computer, then sync again."),
+        title: p.device ? t("This computer's clock, or the one on “{device}”, looks wrong", { device: p.device }) : t("The clock on one of your computers looks wrong"),
+        text: `${t("Notes with a wrong date can't be synced safely.")} ${fixClock([p])}`,
         safe: t("Nothing was deleted. The notes are still where they were written."),
         buttons: [[t("Sync now"), "syncNow"]],
       }),
@@ -4879,7 +4891,7 @@ button.spage-row:hover { background: var(--notible-hover); }
         "image-type": () => [h("b", null, t("This kind of image can't be synced")), t("It stays on this device. Save it as PNG or JPG and add it to the note again.")],
         "image-refused": () => [h("b", null, t("The image couldn't be sent")), t("All other images were sent. We try this one again on every sync.")],
         "image-access": () => [h("b", null, t("Sync isn't allowed to read your images")), t("Allow it in Settings → Plugins → Access.")],
-        clock: (g) => [h("b", null, t("Written with a wrong clock")), g[0].device ? t("Compare the date and time here and on “{device}”. Correct the wrong one, then sync again.", { device: g[0].device }) : t("Set the right date and time on both computers, then sync again.")],
+        clock: (g) => [h("b", null, t("Written with a wrong clock")), fixClock(g)],
         space: () => [h("b", null, t("No room for this plugin's data here")), t("Free space in that plugin's data, and the rest arrives.")],
         refused: (g) => [h("b", null, t("These changes couldn't be saved here")), [t("They are still on the device they come from, and we try again on every sync."), " ", g[0].detail ?? ""]],
         images: (g) => [h("b", null, t("Images couldn't be checked")), [t("Your notes synced without them. We try again on every sync."), " ", g[0].detail ?? ""]],
@@ -5366,7 +5378,7 @@ export function mountPanel(sync, container) {
       const { waiting = [] } = sync;
       const held = waiting.find((item) => item.reason === "open");
       const clock = waiting.find((item) => item.reason === "clock");
-      return held ? { code: "note-open", title: held.name } : clock ? { code: "clock", device: clock.device } : { code: "unfinished" };
+      return held ? { code: "note-open", title: held.name } : clock ? { code: "clock", device: clock.device, until: clock.until } : { code: "unfinished" };
     }
     if (error) {
       const found = problemOf(sync, error, { path: target?.path });
@@ -5628,21 +5640,41 @@ const typePlugins = new Map([
   ["notification", ["Notible Notifications", "notible.notifications"]], ["reminder", ["Notible Notifications", "notible.notifications"]],
 ]);
 
-/** The rows of a snapshot that validateSnapshot refused, with the reason a user can do something about. */
-export function notTaken(snapshot, refused, types, device) {
+/**
+ * The rows of a snapshot that validateSnapshot refused, with the reason a user can do something about.
+ * `here`: this device's rows and relations. Refused deletions and links count only when they would change something here.
+ */
+export function notTaken(snapshot, refused, types, device, here = {}) {
   const items = [];
   const ahead = (ms) => Number.isInteger(ms) && ms > Date.now() + CLOCK_SKEW;
+  // `until`: when this device takes it anyway, if both clocks are right by now.
+  const late = (name, ...stamps) => items.push({ name, reason: "clock", device, until: Math.max(...stamps.filter(ahead)) - CLOCK_SKEW });
   for (const row of refused && Array.isArray(snapshot.objects) ? snapshot.objects : []) {
     if (!row || !isString(row.type)) continue;
     const name = isString(row.title) ? row.title : "";
     if (types.size && !types.has(row.type)) {
       const [plugin, pluginId] = typePlugins.get(row.type) ?? [row.type.slice(0, 100)];
       items.push({ name, reason: "plugin", plugin, pluginId });
-    } else if ([row.created_at, row.updated_at, row.archived_at, row.trashed_at].some(ahead)) items.push({ name, reason: "clock", device });
+    } else if ([row.created_at, row.updated_at, row.archived_at, row.trashed_at].some(ahead)) late(name, row.created_at, row.updated_at, row.archived_at, row.trashed_at);
   }
   if (refused > items.length) items.push({ name: device, reason: "rejected" });
+  const list = (value) => (Array.isArray(value) ? value : []);
+  const own = new Map(list(here.objects).map((row) => [row.id, row.title]));
+  for (const gone of list(snapshot.tombstones)) if (own.has(gone?.object_id) && ahead(gone.deleted_at)) late(own.get(gone.object_id), gone.deleted_at);
+  const edge = (link) => [link.from_id, link.to_id, link.kind].join("\n");
+  const links = new Set(list(here.relations).map(edge));
+  const stamps = [
+    ...list(snapshot.relations).filter((link) => link && own.has(link.from_id) && own.has(link.to_id) && !links.has(edge(link))).map((link) => link.created_at),
+    ...list(snapshot.relationTombstones).filter((link) => link && links.has(edge(link))).map((link) => link.deleted_at),
+  ].filter(ahead);
+  if (stamps.length) late("", ...stamps);
   return items;
 }
+/** For the status line; the page has more words for it. */
+const clockText = (items) => {
+  const late = items.find((item) => item.reason === "clock");
+  return !late ? null : late.device ? t("This computer's clock, or the one on “{device}”, looks wrong. Compare the date and time on both.", { device: late.device }) : t("The clock on one of your computers looks wrong. Compare the date and time on all of them.");
+};
 /** Why one image waits. `reason` is Core's or the plugin's own sentence. */
 const imageReason = (name, reason) => (name.endsWith(".svg") ? "image-type" : /Reading pasted images is switched off/.test(reason) ? "image-access"
   : reason === t("The image file is missing.") ? "image-missing" : "image-refused");

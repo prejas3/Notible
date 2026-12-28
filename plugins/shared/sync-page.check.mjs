@@ -180,6 +180,9 @@ shows("simple-folder-limit", /change the place to Google Drive on all/);
 shows("first-place", /on a NAS or network drive/, /one place at a time/);
 shows("simple-start", /on a NAS or network drive/, /one place at a time/);
 shows("first-server", /Set the NAS up on the server/);
+shows("clock", /This computer's clock, or the one on “Desktop”, looks wrong/, /Compare the date and time here and on “Desktop”/, /arrive by themselves after/, /also from the Trash/, /Nothing was deleted/);
+hides("clock-unnamed", /by themselves after/);
+shows("everything", /Written with a wrong clock/, /“Friday meeting”/, /arrive by themselves after/);
 shows("too-large", /over 64 MB/, /this device sends nothing/, /Your notes are on this device/, /still arrive/, /Not everything is synced/);
 hides("too-large", /out of space|Can't reach/);
 // The limits in the texts are Core's.

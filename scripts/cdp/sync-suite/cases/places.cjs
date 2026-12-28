@@ -298,17 +298,51 @@ async function tooLarge() {
   check(again.state === "ok", "with less in them they go", again.text);
 }
 
-/** NO-475: a clock ten minutes ahead brings a deleted note back. */
+/** NO-475: a clock ten minutes ahead must not bring back what was deleted meanwhile, directly or from the Trash. */
 async function wrongClock() {
   const { a, b } = await world(2);
-  const now = Date.now();
-  await L.seed([b], [L.row("ahead", "edited with a clock 10 minutes ahead", now, now + 600000)]);
+  const now = Date.now(), ways = ["direct", "from the Trash"].flatMap((how) => ["note", "task", "project"].map((type) => ({ how, name: `${type}, ${how}`, type })));
+  await L.seed([b], ways.map(({ name, type }) => L.row(name, "edited with a clock 10 minutes ahead", now, now + 600000, type)));
   await go(b, a);
-  await delForGood(a, L.idOf("ahead"));
+  for (const { how, name } of ways) await (how === "direct" ? L.del : delForGood)(a, L.idOf(name));
   await go(a, b, a, b);
   await add(b, "something else", "x");
   await go(b, a, b);
-  check(!await get(a, L.idOf("ahead")) && !await get(b, L.idOf("ahead")), "a note deleted for good stays deleted");
+  for (const { name } of ways) check(!await get(a, L.idOf(name)) && !await get(b, L.idOf(name)), `${name}: deleted for good stays deleted`);
+  check(!(await copies(a)).length, "no needless copies", (await copies(a)).join(", "));
+}
+
+/** NO-475: more than a day ahead is refused, and the page has to say so, in the first transfer too. */
+async function clockDaysOff() {
+  const { at, a, b } = await world(2);
+  const now = Date.now(), far = L.row("far ahead", "written with a clock 3 days ahead", now, now + 3 * 86400000);
+  await L.seed([b], [far]);
+  await ui.open(b);
+  await ui.tab(b, "me");
+  await b.page.locator("#spage-device-name").fill("Desk");
+  await b.page.keyboard.press("Tab");
+  await go(b);
+  const named = async (s, label) => {
+    const said = await ui.text(s);
+    check(/Written with a wrong clock/.test(said) && /Compare the date and time here and on “Desk”/.test(said) && /arrive by themselves after/.test(said), `${label}: the clock and what to do are named`, said);
+    check(!/Everything is synced/.test(said), `${label}: it doesn't look fine`, said);
+  };
+  for (const time of ["first", "second"]) { // the file hasn't changed the second time
+    const r = await run(a);
+    check(r.state !== "ok", `the ${time} sync isn't green`, r.text);
+    await named(a, `the ${time} sync`);
+  }
+  check(!await get(a, far.id), "the note is still refused");
+  const c = await device("C");
+  const stopped = await join(c, at, a);
+  if (at.kind === "server") check(stopped === "clock" || await ui.problem(c) === "clock", "joining stops at the clock", `${stopped}: ${await ui.text(c)}`);
+  else await run(c);
+  await named(c, "joining");
+  // What the page advises: a new note on that device, the old one deleted for good.
+  await add(b, "copied into a new note", "written with a clock 3 days ahead");
+  await delForGood(b, far.id);
+  await go(b, a, c, b, a, c);
+  await same("after following the advice", a, b, c);
 }
 
 /** NO-468: one sync without internet must not sign out of Google. Nothing leaves this computer: the proxy is a closed port. */
@@ -346,6 +380,7 @@ module.exports = {
   "wifi-login-page": { on: ["server"], covers: "NO-472", run: loginPage },
   "slow-upload": { on: ["server"], covers: "NO-476", run: slowUpload },
   "over-64-mb": { on: ["server"], covers: "NO-476", run: tooLarge },
-  "clock-ahead": { on: everywhere, covers: "NO-475", known: { why: "NO-475 (Todo): a clock a few minutes ahead brings a deleted note back", fails: "stays deleted" }, run: wrongClock },
+  "clock-ahead": { on: everywhere, covers: "NO-475", run: wrongClock },
+  "clock-days-off": { on: everywhere, covers: "NO-475", run: clockDaysOff },
   "google-without-internet": { on: ["folder", "simple"], covers: "NO-468", stopped: { G: "offline" }, run: googleOffline },
 };

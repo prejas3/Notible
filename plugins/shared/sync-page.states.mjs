@@ -95,7 +95,7 @@ export const STATES = [
   S("waiting", "conflict", on({ waiting: [{ id: "n1", name: "Renovation plan", reason: "conflict" }] })),
   S("waiting", "plugin-missing", on({ waiting: [{ name: "Budget 2026", reason: "plugin", plugin: "Tables", pluginId: "notible.tables" }, { name: "Trips", reason: "plugin", plugin: "Tables", pluginId: "notible.tables" }] })),
   S("waiting", "images", on({ waiting: [{ id: "n1", name: "Kitchen photos", reason: "image-missing" }, { id: "n2", name: "Scans", reason: "image-type" }, { id: "n3", name: "Garden", reason: "image-refused" }] })),
-  S("waiting", "everything", on({ waiting: [{ id: "n1", name: "Renovation plan", reason: "conflict" }, { id: "n4", name: "Shopping", reason: "open" }, { name: "Budget 2026", reason: "plugin", plugin: "Tables" }, { id: "n5", name: "Ideas", reason: "image-access" }, { name: "Friday meeting", reason: "clock", device: "Desktop" }, { name: "Habits", reason: "space" }, { name: "Drawing", reason: "rejected" }] })),
+  S("waiting", "everything", on({ waiting: [{ id: "n1", name: "Renovation plan", reason: "conflict" }, { id: "n4", name: "Shopping", reason: "open" }, { name: "Budget 2026", reason: "plugin", plugin: "Tables" }, { id: "n5", name: "Ideas", reason: "image-access" }, { name: "Friday meeting", reason: "clock", device: "Desktop", until: NOW + 2 * 24 * 60 * min }, { name: "Habits", reason: "space" }, { name: "Drawing", reason: "rejected" }] })),
   S("waiting", "many", on({ waiting: Array.from({ length: 12 }, (_, i) => ({ id: `m${i}`, name: `Holiday photos, part ${i + 1}`, reason: "image-refused" })) })),
 
   S("problem", "offline", on({ pending: 5, problem: { code: "offline", since: NOW - 138 * min, retryAt: NOW + 40_000 }, lastSync: NOW - 140 * min })),
@@ -145,7 +145,8 @@ export const STATES = [
   S("setup", "moving-last-sync", { ...setup({ canCancel: true, movingFrom: "server", folder: { path: folder.path }, problem: { code: "last-sync", action: "move", items: [{ id: "n1", name: "Renovation plan" }] } }), key: { value: KEY, saved: true } }, { role: "other", place: "folder", step: "notes" }),
   S("waiting", "not-saved-here", on({ waiting: [{ name: "Desktop", reason: "refused", detail: "database is locked" }, { reason: "images", detail: "disk I/O error" }, { name: "Laptop", reason: "copy" }] })),
   S("working", "details", on({ lastResult: "3 changes in, nothing new to send" }), { tab: "place" }),
-  S("problem", "clock", problem("clock", { device: "Desktop" })),
+  S("problem", "clock", problem("clock", { device: "Desktop", until: NOW + 2 * 24 * 60 * min })),
+  S("problem", "clock-unnamed", problem("clock")),
   S("problem", "unknown", problem("unknown", { detail: "HTTP 500" })),
   S("problem", "last-sync-disconnect", on({ lastSync: NOW - 140 * min, problem: { code: "last-sync", action: "disconnect", items: [{ id: "n1", name: "Renovation plan" }, { id: "n4", name: "Shopping" }] } })),
   S("problem", "last-sync-disconnect-unknown", on({ pending: 5, key: { value: KEY, saved: false }, problem: { code: "last-sync", action: "disconnect" } }), { keyLater: true }),

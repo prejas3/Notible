@@ -3269,13 +3269,14 @@ pub fn delete_object(conn: &Connection, id: &str) -> Result<bool> {
 }
 
 pub(crate) fn delete_in_transaction(conn: &Connection, id: &str) -> Result<bool> {
-    let existed = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM objects WHERE id = ?1)",
-        [id],
-        |row| row.get::<_, bool>(0),
-    )?;
-    if existed {
-        let deleted_at = now();
+    let updated_at: Option<i64> = conn
+        .query_row("SELECT updated_at FROM objects WHERE id = ?1", [id], |row| row.get(0))
+        .optional()?;
+    let existed = updated_at.is_some();
+    if let Some(updated_at) = updated_at {
+        // NO-475: later than the version it deletes, or a device whose clock was
+        // ahead when it wrote that version would bring the item back.
+        let deleted_at = now().max(updated_at.saturating_add(1));
         conn.execute(
             "INSERT INTO sync_tombstones (object_id, deleted_at) VALUES (?1, ?2)
              ON CONFLICT(object_id) DO UPDATE SET deleted_at = MAX(sync_tombstones.deleted_at, excluded.deleted_at)",
@@ -6994,6 +6995,40 @@ mod tests {
         assert!(apply_sync_tombstone(&destination, &tombstone).unwrap());
         assert!(get_object(&destination, &deleted.id).unwrap().is_none());
         assert!(upsert_synced_object(&destination, &deleted).is_err());
+    }
+
+    /// NO-475: the version was written on a device whose clock is ahead.
+    #[test]
+    fn deleting_a_version_from_the_future_stays_deleted() {
+        let here = open_in_memory().unwrap();
+        let there = open_in_memory().unwrap();
+        let ahead = |conn: &Connection, title: &str| {
+            let mut object = create_object(conn, "note", title, None, None, None).unwrap();
+            object.updated_at = now() + 600_000;
+            conn.execute("UPDATE objects SET updated_at = ?2 WHERE id = ?1", params![object.id, object.updated_at]).unwrap();
+            object
+        };
+        let direct = ahead(&here, "Direct");
+        let trashed = ahead(&here, "From the Trash");
+        for object in [&direct, &trashed] {
+            upsert_synced_object(&there, object).unwrap();
+        }
+        trash_object(&here, &trashed.id).unwrap();
+        for object in [&direct, &trashed] {
+            assert!(delete_object(&here, &object.id).unwrap());
+            let tombstone = get_sync_tombstone(&here, &object.id).unwrap().unwrap();
+            assert!(tombstone.deleted_at > object.updated_at);
+            assert!(upsert_synced_object(&here, object).is_err(), "the other device's row doesn't bring it back");
+            assert!(apply_sync_tombstone(&there, &tombstone).unwrap());
+            assert!(get_object(&there, &object.id).unwrap().is_none());
+        }
+        // An ordinary note is still stamped with the time of the deletion.
+        let plain = create_object(&here, "note", "Plain", None, None, None).unwrap();
+        here.execute("UPDATE objects SET updated_at = 5 WHERE id = ?1", [&plain.id]).unwrap();
+        let before = now();
+        delete_object(&here, &plain.id).unwrap();
+        let stamp = get_sync_tombstone(&here, &plain.id).unwrap().unwrap().deleted_at;
+        assert!((before..=now()).contains(&stamp));
     }
 
     #[test]

@@ -203,9 +203,6 @@
     "This is Notible {app} and the server is {server}. Update Notible, then come back.": "To jest Notible {app}, a serwer ma wersję {server}. Zaktualizuj Notible i wróć tutaj.",
     "The server is too old for this Notible": "Serwer jest za stary dla tego Notible",
     "This is Notible {app} and the server is {server}. Update the server, then try again.": "To jest Notible {app}, a serwer ma wersję {server}. Zaktualizuj serwer i spróbuj ponownie.",
-    "The clock on “{device}” looks wrong": "Zegar na urządzeniu „{device}” chyba źle chodzi",
-    "This computer's clock looks wrong": "Zegar tego komputera chyba źle chodzi",
-    "Notes with a wrong date can't be synced safely. Set the date and time on that computer, then sync again.": "Notatek ze złą datą nie da się bezpiecznie zsynchronizować. Ustaw datę i godzinę na tamtym komputerze i synchronizuj ponownie.",
     "Nothing was deleted. The notes are still where they were written.": "Nic nie zostało usunięte. Notatki są nadal tam, gdzie powstały.",
     "Sync now": "Synchronizuj teraz",
     "This code no longer works": "Ten kod już nie działa",
@@ -551,6 +548,12 @@
     "Check again": "Sprawdź ponownie",
     "Your notes are too large to send": "Notatki są za duże do wysłania",
     "Your notes and tables, without images, are over 64 MB. Your other devices can't read a file that large, so this device sends nothing.": "Notatki i tabele, bez obrazów, mają ponad 64 MB. Inne urządzenia nie odczytają tak dużego pliku, więc to urządzenie nic nie wysyła.",
-    "Changes from your other devices still arrive. To send yours again, delete notes or tables you don't need, also from the Trash.": "Zmiany z innych urządzeń nadal przychodzą. Żeby znów wysyłać swoje, usuń niepotrzebne notatki lub tabele, także z Kosza."
+    "Changes from your other devices still arrive. To send yours again, delete notes or tables you don't need, also from the Trash.": "Zmiany z innych urządzeń nadal przychodzą. Żeby znów wysyłać swoje, usuń niepotrzebne notatki lub tabele, także z Kosza.",
+    "This computer's clock, or the one on “{device}”, looks wrong": "Zegar tego komputera albo urządzenia „{device}” chyba źle chodzi",
+    "The clock on one of your computers looks wrong": "Zegar na jednym z Twoich komputerów chyba źle chodzi",
+    "Notes with a wrong date can't be synced safely.": "Notatek ze złą datą nie da się bezpiecznie zsynchronizować.",
+    "If both are right now, the changes arrive by themselves after {date}. For notes you need sooner: where they were written, copy them into new notes and delete the old ones, also from the Trash.": "Jeśli oba zegary są już dobrze ustawione, zmiany dotrą same po {date}. Notatki potrzebne wcześniej skopiuj tam, gdzie powstały, do nowych notatek, a stare usuń, także z Kosza.",
+    "This computer's clock, or the one on “{device}”, looks wrong. Compare the date and time on both.": "Zegar tego komputera albo urządzenia „{device}” chyba źle chodzi. Porównaj datę i godzinę na obu.",
+    "The clock on one of your computers looks wrong. Compare the date and time on all of them.": "Zegar na jednym z Twoich komputerów chyba źle chodzi. Porównaj datę i godzinę na wszystkich."
   }
 }

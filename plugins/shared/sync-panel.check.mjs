@@ -106,5 +106,14 @@ export async function checkPanel(plugin, simple) {
   const row = (id, type, at = 5) => ({ id, type, title: id, created_at: 1, updated_at: at });
   const items = notTaken({ objects: [row("a", "note"), row("Costs", "table"), row("Later", "note", Date.now() + 9e9)] }, 3, new Set(["note"]), "Laptop");
   assert.deepEqual(items.map((item) => [item.name, item.reason, item.pluginId]), [["Costs", "plugin", "notible.tables"], ["Later", "clock", undefined], ["Laptop", "rejected", undefined]]);
+  // NO-475: refused for their time. Deletions and links only when they would change something here.
+  const day = 24 * 60 * 60 * 1000, at = Date.now() + 3 * day;
+  const here = { objects: [row("n", "note"), row("m", "note")], relations: [{ from_id: "n", to_id: "m", kind: "in" }] };
+  const late = (snapshot, own = here) => notTaken({ objects: [], ...snapshot }, 0, new Set(["note"]), "Laptop", own).map((item) => [item.name, item.reason, item.device, item.until]);
+  const link = (kind, more) => ({ from_id: "n", to_id: "m", kind, ...more });
+  assert.deepEqual(late({ tombstones: [{ object_id: "n", deleted_at: at }] }), [["n", "clock", "Laptop", at - day]]);
+  assert.deepEqual(late({ relations: [link("links_to", { created_at: at })], relationTombstones: [link("in", { deleted_at: at + 5 })] }), [["", "clock", "Laptop", at + 5 - day]]);
+  assert.deepEqual(late({ tombstones: [{ object_id: "unknown", deleted_at: at }], relations: [link("in", { created_at: at })], relationTombstones: [link("links_to", { deleted_at: at })] }), [], "nothing would change here");
+  assert.deepEqual(late({ tombstones: [{ object_id: "n", deleted_at: Date.now() + day / 2 }, null], relations: "x" }), [], "half a day is ordinary");
   console.log(`sync panel checks passed (${simple ? "Simple" : "full"})`);
 }

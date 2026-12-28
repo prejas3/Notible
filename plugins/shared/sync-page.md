@@ -120,7 +120,7 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 | `too-large` | | on a server: this device's notes are over the 64 MiB that other devices read, so it sends nothing (NO-476) |
 | `too-many` | `retryAt` | the server asks to slow down |
 | `app-old`, `server-old` | `app`, `server` | versions that don't fit |
-| `clock` | `device` | a wrong clock stops everything (NO-475); without `device` it is this computer |
+| `clock` | `device`, `until` | the first transfer stopped at changes dated more than a day ahead (NO-475). Nobody can tell whose clock is wrong, so the text names both. `until`: when they are taken anyway |
 | `last-sync` | `action`: `disconnect`, `move` or `signOut`, `items`: `[{ id, name }]` | the sync before Disconnect or a change of place failed or took too long, see below |
 | `still-listed` | `device` | after Disconnect the server still lists the device (NO-442) |
 | `bad-code` | | used, expired or unknown code or link |
@@ -198,7 +198,7 @@ The page names the ways in from `services/notible-server/docs/self-host`. A clie
 
 One file over the limit is a device's notes and tables: an image is at most 20 MB. The way out is another place, so `last-sync` lets the user go on when the old folder is at its limit.
 
-Reasons for `waiting`: `conflict`, `open` (in the editor), `plugin` (not installed or off; give `plugin`, NO-469), `image-missing`, `image-type`, `image-refused` (NO-471), `image-access`, `clock` (give `device`), `space` (that plugin's data is full), `rejected`, `refused` (a device's changes couldn't be saved here; give `detail`), `images` (the images couldn't be checked; give `detail`), `copy` (a conflict copy couldn't be verified).
+Reasons for `waiting`: `conflict`, `open` (in the editor), `plugin` (not installed or off; give `plugin`, NO-469), `image-missing`, `image-type`, `image-refused` (NO-471), `image-access`, `clock` (give `device` and `until`), `space` (that plugin's data is full), `rejected`, `refused` (a device's changes couldn't be saved here; give `detail`), `images` (the images couldn't be checked; give `detail`), `copy` (a conflict copy couldn't be verified).
 
 ## For the wiring
 

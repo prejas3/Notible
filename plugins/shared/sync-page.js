@@ -319,6 +319,15 @@ button.spage-row:hover { background: var(--notible-hover); }
       const shown = items.slice(0, 5).map((item, i) => [i ? ", " : "", item.id ? linkButton(quoted(item), "openItem", { arg: item.id }) : quoted(item)]);
       return [shown, items.length > 5 ? ` ${t("and {count} more", { count: items.length - 5 })}` : ""];
     }
+    /** What was stamped with a wrong clock keeps its stamp, so setting the clock isn't always enough. */
+    function fixClock(items) {
+      const device = [...new Set(items.map((item) => item.device).filter(Boolean))].join(", ");
+      const until = Math.max(...items.map((item) => item.until ?? 0));
+      return [
+        device ? t("Compare the date and time here and on “{device}”. Correct the wrong one, then sync again.", { device }) : t("Set the right date and time on both computers, then sync again."),
+        until ? t("If both are right now, the changes arrive by themselves after {date}. For notes you need sooner: where they were written, copy them into new notes and delete the old ones, also from the Trash.", { date: when(until) }) : null,
+      ].filter(Boolean).join(" ");
+    }
     /** Devices whose changes can't be read, with the reason for each. Sync Simple has no key to compare. */
     function unreadDevices(devices) {
       const reasonOf = (d) => (d.reason === "missing" ? "missing" : d.reason === "key" && !simple() ? "key" : "damaged");
@@ -509,8 +518,8 @@ button.spage-row:hover { background: var(--notible-hover); }
       }),
       clock: (p) => ({
         tone: "warn",
-        title: p.device ? t("The clock on “{device}” looks wrong", { device: p.device }) : t("This computer's clock looks wrong"),
-        text: t("Notes with a wrong date can't be synced safely. Set the date and time on that computer, then sync again."),
+        title: p.device ? t("This computer's clock, or the one on “{device}”, looks wrong", { device: p.device }) : t("The clock on one of your computers looks wrong"),
+        text: `${t("Notes with a wrong date can't be synced safely.")} ${fixClock([p])}`,
         safe: t("Nothing was deleted. The notes are still where they were written."),
         buttons: [[t("Sync now"), "syncNow"]],
       }),
@@ -930,7 +939,7 @@ button.spage-row:hover { background: var(--notible-hover); }
         "image-type": () => [h("b", null, t("This kind of image can't be synced")), t("It stays on this device. Save it as PNG or JPG and add it to the note again.")],
         "image-refused": () => [h("b", null, t("The image couldn't be sent")), t("All other images were sent. We try this one again on every sync.")],
         "image-access": () => [h("b", null, t("Sync isn't allowed to read your images")), t("Allow it in Settings → Plugins → Access.")],
-        clock: (g) => [h("b", null, t("Written with a wrong clock")), g[0].device ? t("Compare the date and time here and on “{device}”. Correct the wrong one, then sync again.", { device: g[0].device }) : t("Set the right date and time on both computers, then sync again.")],
+        clock: (g) => [h("b", null, t("Written with a wrong clock")), fixClock(g)],
         space: () => [h("b", null, t("No room for this plugin's data here")), t("Free space in that plugin's data, and the rest arrives.")],
         refused: (g) => [h("b", null, t("These changes couldn't be saved here")), [t("They are still on the device they come from, and we try again on every sync."), " ", g[0].detail ?? ""]],
         images: (g) => [h("b", null, t("Images couldn't be checked")), [t("Your notes synced without them. We try again on every sync."), " ", g[0].detail ?? ""]],

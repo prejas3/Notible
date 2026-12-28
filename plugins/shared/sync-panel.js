@@ -88,7 +88,7 @@ export function mountPanel(sync, container) {
       const { waiting = [] } = sync;
       const held = waiting.find((item) => item.reason === "open");
       const clock = waiting.find((item) => item.reason === "clock");
-      return held ? { code: "note-open", title: held.name } : clock ? { code: "clock", device: clock.device } : { code: "unfinished" };
+      return held ? { code: "note-open", title: held.name } : clock ? { code: "clock", device: clock.device, until: clock.until } : { code: "unfinished" };
     }
     if (error) {
       const found = problemOf(sync, error, { path: target?.path });
@@ -350,21 +350,41 @@ const typePlugins = new Map([
   ["notification", ["Notible Notifications", "notible.notifications"]], ["reminder", ["Notible Notifications", "notible.notifications"]],
 ]);
 
-/** The rows of a snapshot that validateSnapshot refused, with the reason a user can do something about. */
-export function notTaken(snapshot, refused, types, device) {
+/**
+ * The rows of a snapshot that validateSnapshot refused, with the reason a user can do something about.
+ * `here`: this device's rows and relations. Refused deletions and links count only when they would change something here.
+ */
+export function notTaken(snapshot, refused, types, device, here = {}) {
   const items = [];
   const ahead = (ms) => Number.isInteger(ms) && ms > Date.now() + CLOCK_SKEW;
+  // `until`: when this device takes it anyway, if both clocks are right by now.
+  const late = (name, ...stamps) => items.push({ name, reason: "clock", device, until: Math.max(...stamps.filter(ahead)) - CLOCK_SKEW });
   for (const row of refused && Array.isArray(snapshot.objects) ? snapshot.objects : []) {
     if (!row || !isString(row.type)) continue;
     const name = isString(row.title) ? row.title : "";
     if (types.size && !types.has(row.type)) {
       const [plugin, pluginId] = typePlugins.get(row.type) ?? [row.type.slice(0, 100)];
       items.push({ name, reason: "plugin", plugin, pluginId });
-    } else if ([row.created_at, row.updated_at, row.archived_at, row.trashed_at].some(ahead)) items.push({ name, reason: "clock", device });
+    } else if ([row.created_at, row.updated_at, row.archived_at, row.trashed_at].some(ahead)) late(name, row.created_at, row.updated_at, row.archived_at, row.trashed_at);
   }
   if (refused > items.length) items.push({ name: device, reason: "rejected" });
+  const list = (value) => (Array.isArray(value) ? value : []);
+  const own = new Map(list(here.objects).map((row) => [row.id, row.title]));
+  for (const gone of list(snapshot.tombstones)) if (own.has(gone?.object_id) && ahead(gone.deleted_at)) late(own.get(gone.object_id), gone.deleted_at);
+  const edge = (link) => [link.from_id, link.to_id, link.kind].join("\n");
+  const links = new Set(list(here.relations).map(edge));
+  const stamps = [
+    ...list(snapshot.relations).filter((link) => link && own.has(link.from_id) && own.has(link.to_id) && !links.has(edge(link))).map((link) => link.created_at),
+    ...list(snapshot.relationTombstones).filter((link) => link && links.has(edge(link))).map((link) => link.deleted_at),
+  ].filter(ahead);
+  if (stamps.length) late("", ...stamps);
   return items;
 }
+/** For the status line; the page has more words for it. */
+const clockText = (items) => {
+  const late = items.find((item) => item.reason === "clock");
+  return !late ? null : late.device ? t("This computer's clock, or the one on “{device}”, looks wrong. Compare the date and time on both.", { device: late.device }) : t("The clock on one of your computers looks wrong. Compare the date and time on all of them.");
+};
 /** Why one image waits. `reason` is Core's or the plugin's own sentence. */
 const imageReason = (name, reason) => (name.endsWith(".svg") ? "image-type" : /Reading pasted images is switched off/.test(reason) ? "image-access"
   : reason === t("The image file is missing.") ? "image-missing" : "image-refused");

@@ -562,6 +562,27 @@ for (const type of ["note", "task", "issue", "project", "table", "folder", "exam
     assert.equal(await together([A, B]), 0, `${label}: quiet`);
   }
 }
+// NO-475: B's clock was ahead when it wrote the note, so A stamps the deletion
+// one later than that. An edit C made meanwhile, on the right clock, gets the
+// same stamp: the note goes, and C's edit is kept as a copy if A never had it.
+for (const seen of [false, true]) for (const order of [["A", "B", "C"], ["C", "B", "A"], ["B", "C", "A"], ["C", "A", "B"]]) {
+  const label = `deleted ahead of time, ${seen ? "seen" : "unseen"}, ${order}`;
+  const devs = await world(["A", "B", "C"], [note("n", ["shared"], 100), note("other", ["x"], 2)]);
+  const by = Object.fromEntries(devs.map((d) => [d.name, d])), { A, B, C } = by;
+  C.edit("n", { content: doc(["C's edit"]) }, 101);
+  await cycle(C);
+  if (seen) await cycle(A);
+  A.tomb.set("n", A.rows.get("n").updated_at + 1);
+  A.rows.delete("n");
+  if (!seen) assert.equal(A.tomb.get("n"), 101, "the same stamp");
+  for (const name of order) await cycle(by[name]);
+  B.edit("other", { content: doc(["B goes on"]) }, 110);
+  await settle(devs, 8);
+  assert.ok(devs.every((d) => !d.rows.has("n")), label);
+  copyCheck(devs, seen ? 0 : 1);
+  if (!seen) assert.ok(A.copies()[0].includes("C's edit"), label);
+  assert.equal(await together(devs), 0, `${label}: quiet`);
+}
 // NO-508: a third device that has, or hasn't, the edit; every order; and with
 // one device on a version that neither sends nor reads `gone`.
 const orders = [["A", "B", "C"], ["A", "C", "B"], ["B", "A", "C"], ["B", "C", "A"], ["C", "A", "B"], ["C", "B", "A"]];
