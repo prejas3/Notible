@@ -70,8 +70,8 @@ async function auto(s, on) {
 }
 
 /**
- * "Your devices use different places" has no Sync button. Automatic sync looks
- * again after a start, so this is a start with it switched on for a moment.
+ * Before NO-509 "Your devices use different places" had no button to look
+ * again (`run.cjs --against` an older version). Automatic sync looks again after a start, so this is a start with it switched on for a moment.
  */
 async function byItself(s, timeout) {
   const { page } = s;

@@ -68,7 +68,11 @@ async function returnsAlone() {
   await run(b);
   check(await moved(b), "B pauses", await ui.text(b));
   await edit(b, ids[1], "B while paused");
+  // Automatic sync is off, so B looks only when asked (NO-509).
+  const again = async () => { await ui.panel(b); await b.page.locator('[data-problem=moved] [data-act="retry"]').click({ timeout: 5000 }); await sleep(2500); return moved(b); };
+  check(await again(), "Check again, with A still away: B stays paused", await ui.text(b));
   await move(a, at);
+  check(!await again(), "Check again, with A back: B goes on", await ui.text(b));
   for (const s of [a, b, a, b]) await run(s);
   check(await textOf(b, ids[0]) === "written elsewhere" && await textOf(a, ids[1]) === "B while paused", "both go on by themselves, with every edit", await ui.text(b));
 }
@@ -306,7 +310,7 @@ async function googleOffline() {
 module.exports = {
   "place-put-back": { on: everywhere, covers: "NO-474 NO-482", run: rollback },
   "there-and-back": { on: ["folder", "simple"], covers: "NO-481 NO-482 NO-502", run: thereAndBack },
-  "returns-alone": { on: ["folder", "simple"], covers: "NO-482 NO-502", run: returnsAlone },
+  "returns-alone": { on: ["folder", "simple"], covers: "NO-482 NO-502 NO-509", run: returnsAlone },
   "try-a-server": { on: ["server"], covers: "NO-481 NO-482 NO-502", run: tryServer },
   "new-empty-server": { on: ["server"], covers: "NO-465 NO-472", run: newServer },
   "server-files-away": { on: ["server"], covers: "NO-474", run: filesAway },

@@ -35,8 +35,7 @@ const tab = async ({ page }, name) => { if (await page.locator(`#spage-tab-${nam
 async function setAuto(s, on) {
   await panel(s);
   await tab(s, "me");
-  // The key, not the mouse: while a switch is on, a click on its middle lands on
-  // the knob drawn over it and changes nothing (found on NO-466).
+  // The key works on every version; a click on a switch's middle doesn't before NO-509.
   if (await s.page.locator("#spage-auto").isChecked() !== on) await s.page.locator("#spage-auto").press("Space");
   await s.page.waitForFunction((on) => document.querySelector("#spage-auto")?.checked === on, on, { timeout: 5000 });
 }

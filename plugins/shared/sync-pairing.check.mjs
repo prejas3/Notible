@@ -43,15 +43,22 @@ export async function checkPairing(open, recover, reconnect, plugin) {
   api.read = read;
   assert.equal((await recover(context, false)).get("key"), "next");
   confirmed = true;
+  // NO-509: a last sync with no connection reads as a Drive that signed out.
+  // Only a real start over forgets it, and nothing else with it.
+  for (const [k, v] of [["lastSync", 5], ["peers", { p: 1 }], ["bases:p", { n: "h" }], ["gone:n", ["h"]]]) values.set(k, v);
   assert.equal((await recover(context, true)).get("key"), "next");
+  assert.equal(values.get("lastSync"), 5, "the connection was readable after all");
   api.read = async () => { throw Error("unreadable"); };
   context.ui.confirm = async () => { api.read = read; return true; };
   assert.equal((await recover(context, true)).get("key"), "next");
   api.read = async () => { throw Error("unreadable"); };
   context.ui.confirm = async () => confirmed;
   api.clear = async () => { disk = "{}"; api.read = read; };
+  assert.equal(values.get("lastSync"), 5);
   assert.equal((await recover(context, true)).get("key"), undefined);
   assert.equal(disk, "{}");
+  assert.deepEqual([...values.keys()], ["auto", "peers", "bases:p", "gone:n"], "only the last sync is forgotten");
+  for (const k of ["peers", "bases:p", "gone:n"]) values.delete(k);
   values.set("key", "stale");
   values.set("syncServer", { id: "original" });
   const clean = await open(legacy, api);

@@ -169,7 +169,7 @@ shows("simple-move", /encryption key stay in the shared folder/);
 shows("last-sync-disconnect", /“Renovation plan”, “Shopping”/, /only on this device/, /they are gone/, /Not everything is synced/, /Show key/);
 shows("last-sync-disconnect-unknown", /since the last sync/, new RegExp(KEY));
 shows("last-sync-move", /and 2 more/, /go to the new place/);
-shows("moved-server", /“Desktop” now syncs somewhere else/, /uses your own server now/, /notes and encryption key are on this device/, /no longer exchanges changes/, /change it back on “Desktop”/, /different places/);
+shows("moved-server", /“Desktop” now syncs somewhere else/, /uses your own server now/, /notes and encryption key are on this device/, /no longer exchanges changes/, /Change it back on “Desktop”.*choose “Check again” here/, /different places/);
 shows("moved-folder", /uses another shared folder now/);
 shows("kept-old-place", /Everything is synced/, /now syncs somewhere else/);
 shows("simple-moved", /uses Google Drive now/);
@@ -296,10 +296,27 @@ for (const [id, name] of [["last-sync-disconnect", "disconnect"], ["last-sync-mo
   assert.ok(it.find("#spage-key") && it.find("[data-act=cancelSetup]"), "asks for the other key, and can go back");
   it.page.dispose();
 }
+for (const s of STATES.filter((x) => ["synced", "auto-off", "simple-synced"].includes(x.id))) {
+  // NO-509: a mouse lands on the drawn knob, not on the input under it.
+  const it = open(s.state, { memory: { tab: "me" } });
+  const ids = [...it.place.querySelectorAll("[role=switch]")].map((n) => n.id);
+  assert.deepEqual(ids, ["spage-auto", "spage-notices"], `${s.id}: every switch`);
+  for (const id of ids) {
+    const was = it.find(`#${id}`).checked;
+    it.find(`#${id} + span`).click();
+    assert.deepEqual(it.calls.at(-1), ["setSetting", { [id.slice(6)]: !was }], `${s.id}: a click on the knob of ${id}`);
+    await settle();
+  }
+  it.page.dispose();
+}
 {
-  // The place moved: both ways out, and the new setup starts clean.
+  // The place moved: look again, both ways out, and the new setup starts clean.
   const s = STATES.find((x) => x.id === "moved-server");
   const it = open(s.state, { memory: { tab: "place" } });
+  assert.deepEqual([...it.find("[data-problem=moved] .spage-acts").querySelectorAll("button")].map((b) => b.textContent), ["Connect to the new place", "Check again", "Keep the old place"]);
+  it.act("retry");
+  assert.equal(it.calls.at(-1)[0], "retry");
+  await settle();
   it.act("keepOldPlace");
   assert.equal(it.calls.at(-1)[0], "keepOldPlace");
   await settle();

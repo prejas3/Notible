@@ -284,12 +284,12 @@ async function mouse() {
 module.exports = {
   "crash-after-pairing": { on: everywhere, covers: "NO-454", run: crashes },
   "pairing-store-refuses": { on: everywhere, covers: "NO-454 NO-456", run: storeFails },
-  "pairing-unreadable": { on: everywhere, covers: "NO-456 NO-461", known: { only: "simple", why: "after Start over, Sync Simple shows a connection to Google Drive that nobody made, instead of the first step (found on NO-466)", fails: "^after Start over" }, run: unreadable },
+  "pairing-unreadable": { on: everywhere, covers: "NO-456 NO-461", run: unreadable },
   disconnect: { on: everywhere, covers: "NO-456 NO-486", run: disconnects },
   restores: { on: everywhere, covers: "NO-458 NO-459 NO-483", run: restores },
   "restore-wrong-place-first": { on: everywhere, covers: "NO-459 NO-464", run: wrongPlaceFirst },
   "restore-during-sync": { on: everywhere, covers: "NO-459 NO-483", run: restoreDuringSync },
   "crash-during-restore": { on: everywhere, covers: "NO-483 NO-494 NO-498", run: crashDuringRestore },
   "cloned-disk": { on: ["folder", "simple"], covers: "NO-473 NO-502", run: clonedDisk },
-  "switches-by-mouse": { on: ["server", "simple"], covers: "NO-460", known: { why: "a switch on the Sync page that is on ignores a click on its middle or knob (found on NO-466)", fails: "^a click on spage-.* \\(on\\)" }, run: mouse },
+  "switches-by-mouse": { on: ["server", "simple"], covers: "NO-460", run: mouse },
 };

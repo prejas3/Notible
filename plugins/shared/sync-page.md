@@ -74,7 +74,7 @@ All times are milliseconds (`Date.now()`). Leave out what you don't know.
 | `dismissProblem()` | the user is correcting something: clear `problem` / `setup.problem` |
 | `cancelSetup()` | leave the change of place, back to the old connection |
 | `syncNow()` | also continues the first transfer |
-| `retry()` | Try now, Try again, Check connection: look again and sync if it works |
+| `retry()` | Try now, Try again, Check again, Check connection: look again and sync if it works |
 | `connectAgain()` | after `removed`, `expired` or `certificate`: a new setup, keeping the key. After `unread` with the reason `key`: `start: { role: "other", place, otherKey: true }` with the same folder or account and `canCancel` |
 | `connectAsNew()` | after `restored` or `copied`: a new device identity, keeping the key |
 | `connectNewPlace()` | after `moved`: `setup` with `start: { role: "other", place }` (Simple: `{ place }`) and `canCancel`, keeping the key. Without `movingFrom`: the old place needs no last sync, what is here merges with the new place |

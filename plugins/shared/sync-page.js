@@ -465,9 +465,9 @@ button.spage-row:hover { background: var(--notible-hover); }
         tone: "warn",
         title: p.device ? t("“{device}” now syncs somewhere else", { device: p.device }) : t("Your other device now syncs somewhere else"),
         text: [newPlace(p.place), t("This device still uses the old place, so it no longer exchanges changes with devices that moved.")].filter(Boolean).join(" "),
-        extra: p.device ? t("Do you want to keep the old place? Then change it back on “{device}” in Settings → Sync. Until you do, changes don't travel between you.", { device: p.device }) : t("Do you want to keep the old place? Then change it back on the other device in Settings → Sync. Until you do, changes don't travel between you."),
+        extra: p.device ? t("Do you want to keep the old place? Change it back on “{device}” in Settings → Sync, then choose “Check again” here. Until then, changes don't travel between you.", { device: p.device }) : t("Do you want to keep the old place? Change it back on the other device in Settings → Sync, then choose “Check again” here. Until then, changes don't travel between you."),
         safe: simple() ? t("Your notes are on this device.") : t("Your notes and encryption key are on this device."),
-        buttons: [[t("Connect to the new place"), "connectNewPlace"], [t("Keep the old place"), "keepOldPlace"]],
+        buttons: [[t("Connect to the new place"), "connectNewPlace"], [t("Check again"), "retry"], [t("Keep the old place"), "keepOldPlace"]],
       }),
       "folder-limit": (p) => ({
         title: t("This folder has reached Notible's limit"),
@@ -964,7 +964,7 @@ button.spage-row:hover { background: var(--notible-hover); }
     };
     const toggle = (name, title, text, on, extra) => h("div", { class: "spage-row", "data-k": `set-${name}` },
       h("div", null, h("b", { id: `spage-${name}-label` }, title), h("small", { id: `spage-${name}-text` }, text)), extra,
-      h("span", { class: "core-switch" }, h("input", { type: "checkbox", role: "switch", id: `spage-${name}`, checked: on, "data-set": name, "aria-labelledby": `spage-${name}-label`, "aria-describedby": `spage-${name}-text` }), h("span", { "aria-hidden": "true" })));
+      h("label", { class: "core-switch" }, h("input", { type: "checkbox", role: "switch", id: `spage-${name}`, checked: on, "data-set": name, "aria-labelledby": `spage-${name}-label`, "aria-describedby": `spage-${name}-text` }), h("span", { "aria-hidden": "true" })));
 
     function keyInside() {
       return [

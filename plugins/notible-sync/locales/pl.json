@@ -225,8 +225,6 @@
     "“{device}” now syncs somewhere else": "„{device}” synchronizuje się teraz w innym miejscu",
     "Your other device now syncs somewhere else": "Twoje drugie urządzenie synchronizuje się teraz w innym miejscu",
     "This device still uses the old place, so it no longer exchanges changes with devices that moved.": "To urządzenie nadal używa starego miejsca, więc nie wymienia już zmian z urządzeniami, które się przeniosły.",
-    "Do you want to keep the old place? Then change it back on “{device}” in Settings → Sync. Until you do, changes don't travel between you.": "Wolisz zostać przy starym miejscu? Przywróć je na urządzeniu „{device}”: Ustawienia → Synchronizacja. Do tego czasu zmiany nie będą między nimi przechodzić.",
-    "Do you want to keep the old place? Then change it back on the other device in Settings → Sync. Until you do, changes don't travel between you.": "Wolisz zostać przy starym miejscu? Przywróć je na drugim urządzeniu: Ustawienia → Synchronizacja. Do tego czasu zmiany nie będą między nimi przechodzić.",
     "Connect to the new place": "Połącz z nowym miejscem",
     "Keep the old place": "Zostań przy starym",
     "This folder has reached Notible's limit": "Ten folder osiągnął limit Notible",
@@ -580,6 +578,9 @@
     "Syncing this device once more…": "Jeszcze jedna synchronizacja tego urządzenia…",
     "Do your other devices already use the new place?": "Czy Twoje inne urządzenia korzystają już z nowego miejsca?",
     "Same server, new address? Choose Yes. Your encryption key stays the same.": "Ten sam serwer, nowy adres? Wybierz Tak. Klucz szyfrowania zostaje ten sam.",
-    "You choose a place, and your encryption key stays the same": "Wybierzesz miejsce, a klucz szyfrowania zostaje ten sam"
+    "You choose a place, and your encryption key stays the same": "Wybierzesz miejsce, a klucz szyfrowania zostaje ten sam",
+    "Do you want to keep the old place? Change it back on “{device}” in Settings → Sync, then choose “Check again” here. Until then, changes don't travel between you.": "Wolisz zostać przy starym miejscu? Przywróć je na urządzeniu „{device}” (Ustawienia → Synchronizacja), a potem wybierz tutaj „Sprawdź ponownie”. Do tego czasu zmiany nie będą między nimi przechodzić.",
+    "Do you want to keep the old place? Change it back on the other device in Settings → Sync, then choose “Check again” here. Until then, changes don't travel between you.": "Wolisz zostać przy starym miejscu? Przywróć je na drugim urządzeniu (Ustawienia → Synchronizacja), a potem wybierz tutaj „Sprawdź ponownie”. Do tego czasu zmiany nie będą między nimi przechodzić.",
+    "Check again": "Sprawdź ponownie"
   }
 }
