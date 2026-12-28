@@ -49,7 +49,7 @@ All times are milliseconds (`Date.now()`). Leave out what you don't know.
 | `lastResult` | what the last sync did, in the plugin's words; shown in the place's details |
 | `transfer` | the first transfer: `{ sent, total, waitUntil }`, images. `null` when done |
 | `devices` | the others: `[{ id, name, kind, lastSeen, movedTo }]`. `movedTo` (a place) says under the name that it now syncs somewhere else |
-| `waiting` | what didn't sync though the rest did: `[{ id, name, reason, plugin, pluginId, device }]`. `id` makes the name a link (`openItem`) |
+| `waiting` | what didn't sync though the rest did: `[{ id, name, reason, plugin, pluginId, device }]`. `id` makes the name a link (`openItem`). The reason `changing`: another device changed its file while this one was reading, so a deletion waits for the next sync |
 | `settings` | `{ auto, minutes, notices }` |
 | `canChangePlace` | `false` hides "Change place…" |
 | `invite` | for "Add a device" on a server: `{ link, code, qr: { size, cells }, expiresAt, hasKey }` or `{ problem: { code: "server-no-invite" } }` or any other problem with `detail`. `cells`: a string or array of 0/1, row by row |

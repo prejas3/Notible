@@ -323,14 +323,16 @@ function beforeGone(dev, { tombstones }) {
   const rows = tombstones.map((t) => dev.rows.get(t.object_id)).filter(Boolean);
   return new Map(rows.filter((o) => shared.some((s) => s[o.id] === M.objectHash(o))).map((o) => [o.id, [M.objectHash(o)]]));
 }
-async function cycle(dev, view = drive) {
+/** `fresh`: the files as a second listing in this sync shows them. */
+async function cycle(dev, view = drive, fresh = view) {
   dev.lin ??= await M.openLineage(dev.store, dev.exported());
   if (dev.legacy) dev.lin.off = true;
   const localById = new Map(dev.exported().map((o) => [o.id, o]));
+  const others = (map) => [...map].filter(([id]) => id !== dev.name).map(([id, { rev }]) => ({ id, modifiedTime: rev }));
   const io = {
     deviceName: dev.label ?? dev.name, copyLabel: dev.label ?? dev.name, localById,
     peerBases: id => dev.bases[id],
-    unread: M.unreadDevices([...view].filter(([id]) => id !== dev.name).map(([id, { rev }]) => ({ id, modifiedTime: rev })), dev.peers, dev.seen),
+    unread: M.unreadDevices(others(view), dev.peers, dev.seen),
     apply: async (input) => dev.apply(input),
     exportById: async (ids) => new Map(dev.exported().filter((o) => ids.has(o.id)).map((o) => [o.id, o])),
   };
@@ -344,6 +346,7 @@ async function cycle(dev, view = drive) {
     const validated = { deviceId: peer, deviceName: peer, objects: raw.objects, conflicts: raw.conflicts, tombstones: raw.tombstones, ...M.readLineage(raw) };
     if (dev.noGone) validated.gone = beforeGone(dev, validated);
     if (!later.has(entry) && queue.at(-1) !== entry && M.othersFirst(io, validated, dev.bases[peer] ?? {})) { later.add(entry); queue.push(entry); continue; }
+    if (await M.mustWait(io, validated, dev.bases[peer] ?? {}, { id: peer }, others(view), async () => others(fresh), dev.waited ??= new Set())) { writes++; continue; }
     dev.peers[peer] = { file: peer, version: dev.peers[peer]?.version };
     const res = await M.pullPeer(dev.lin, io, {
       validated,
@@ -683,6 +686,87 @@ for (const how of ["not read yet", "met, then missing", "unreadable", "two unrea
 for (const first of ["A", "C"]) assert.equal(await relay("not read yet", first, true), 0, `${first} first: A had them`);
 // The items were written long after A's file went away.
 assert.equal(await relay("missing long before", "C"), 0, "a retired computer costs no copies");
+// NO-508, second review: B lists the files, then A deletes B's edit unseen, and
+// released C passes that on before B downloads C. A's file still looks read.
+for (const type of ["note", "task", "issue", "project"]) for (const stale of [true, false]) {
+  const [A, B, C] = await world(["A", "B", "C"], [{ ...note("n", ["shared"], 2), type }, note("other", ["x"], 2)]);
+  C.noGone = true;
+  B.edit("n", { content: doc(["sent edit"]) }, 5);
+  for (const d of [B, C, B]) await cycle(d);
+  C.edit("other", { content: doc(["y"]) }, 6);
+  await cycle(C);
+  const listed = new Map(drive);
+  A.rows.delete("n");
+  A.tomb.set("n", 20);
+  await cycle(A);
+  await cycle(C);
+  assert.ok(!C.rows.has("n") && !C.copies().length, "C drops it");
+  listed.set("C", { snap: drive.get("C").snap, rev: listed.get("C").rev }); // the newest bytes, by id
+  await cycle(B, stale ? listed : drive, drive);
+  if (stale) assert.ok(B.rows.has("n"), "B decides nothing yet");
+  await settle([A, B, C], 8);
+  assert.ok([A, B, C].every((d) => !d.rows.has("n")));
+  copyCheck([A, B, C], 1);
+  assert.ok(B.copies()[0].includes("sent edit"));
+  assert.equal(await together([A, B, C]), 0, "quiet");
+}
+// The same through each plugin's own sync, with what a second listing may say.
+for (const name of ["notible-sync", "notible-sync-simple"]) for (const second of ["changed", "always changing", "a new device", "a file left", "unreadable", "unchanged"]) {
+  const P = await import("../" + name + "/main.js"), label = `${name}, ${second}`;
+  const key = crypto.getRandomValues(new Uint8Array(32));
+  const B = new Device("B");
+  B.put(note("n", ["sent edit"], 5));
+  const sync = new P.Sync({
+    storage: new Map([["key", P.encodeKey(key)], ["mergeNotices", false]]),
+    data: { types: { list: async () => [{ name: "note" }] }, sync: {
+      export: async () => ({ deviceId: "B", objects: B.exported(), relations: [], tombstones: [...B.tomb].map(([object_id, deleted_at]) => ({ object_id, deleted_at })), relationTombstones: [] }),
+      apply: async (input) => B.apply(input),
+    } },
+  });
+  sync.ensureKey = async () => key;
+  const files = new Map();
+  let lists = 0, after = () => {};
+  const send = async (id, rev, objects, tombstones = []) => files.set(`device-${id}.json`, { rev, bytes: await P.seal(key, { v: 1, deviceId: id, writtenAt: rev, objects, relations: [], tombstones, relationTombstones: [] }) });
+  sync.remote = {
+    list: async () => { if (++lists > 1) await after(); return [...files].map(([id, { rev }]) => ({ id, name: id, modifiedTime: String(rev) })); },
+    download: async (id) => files.get(id).bytes,
+    upload: async (id, bytes) => files.set(id, { rev: Date.now(), bytes }),
+  };
+  const run = async () => { lists = 0; await sync.run(); return sync.status.state; };
+  await send("A", 1, [note("n", ["shared"], 2)]);
+  await send("C", 1, [note("n", ["sent edit"], 5)]);
+  files.set("workspace-key.txt", { rev: 1, bytes: Uint8Array.of(1) }); // no device's file: it says nothing here
+  await run();
+  assert.equal(await run(), "ok", label);
+  assert.equal(lists, 1, "an ordinary sync lists once");
+  assert.equal(B.body("n"), "sent edit");
+  let rev = 2;
+  await send("C", rev, [], [{ object_id: "n", deleted_at: 20 }]);
+  after = {
+    changed: async () => { if (rev === 2) await send("A", ++rev, [], [{ object_id: "n", deleted_at: 20 }]); },
+    "always changing": () => send("A", ++rev, [note("n", ["shared"], 2)]),
+    "a new device": () => send("D", 1, [], [{ object_id: "n", deleted_at: 20 }]),
+    "a file left": () => { files.delete("device-A.json"); },
+    unreadable: async () => { if (lists === 2) throw new Error("connection interrupted"); },
+    unchanged: () => {},
+  }[second];
+  const state = await run();
+  if (second === "unchanged") {
+    assert.ok(state === "ok" && !B.rows.has("n") && !B.copies().length, `${label}: settled at once, no copy`);
+    continue;
+  }
+  assert.ok(B.rows.has("n") && !B.copies().length, `${label}: waits`);
+  assert.equal(state, "error", `${label}: not green`);
+  assert.ok(sync.waiting.some((item) => item.reason === "changing"), `${label}: says what waits`);
+  await run();
+  assert.ok(!B.rows.has("n"), `${label}: waits once only`);
+  assert.equal(B.copies().length, 1, `${label}: the edit is kept`);
+  assert.ok(!sync.waiting.some((item) => item.reason === "changing"), label);
+  after = () => {};
+  await run();
+  assert.equal(await run(), "ok", `${label}: green again`);
+  assert.equal(B.copies().length, 1, `${label}: once`);
+}
 { // NO-508: released C itself deletes what it had, while A has sent something unrelated
   const [A, B, C] = await world(["A", "B", "C"], [note("other", ["x"], 2)]);
   C.noGone = true;

@@ -944,6 +944,7 @@ button.spage-row:hover { background: var(--notible-hover); }
         refused: (g) => [h("b", null, t("These changes couldn't be saved here")), [t("They are still on the device they come from, and we try again on every sync."), " ", g[0].detail ?? ""]],
         images: (g) => [h("b", null, t("Images couldn't be checked")), [t("Your notes synced without them. We try again on every sync."), " ", g[0].detail ?? ""]],
         copy: () => [h("b", null, t("A conflict copy couldn't be checked")), t("The original note is still on this device. We try again on every sync.")],
+        changing: () => [h("b", null, t("Other devices were syncing at the same moment")), t("A deletion from there waits, so that no edit is lost. The next sync settles it.")],
         rejected: () => [h("b", null, t("Not accepted")), t("This item is damaged or newer than this Notible. It stays on the device it came from.")],
       };
       const rows = [...groups].map(([id, group]) => {

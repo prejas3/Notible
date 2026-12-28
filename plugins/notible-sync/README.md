@@ -48,6 +48,9 @@ Back up both devices first. Sync merges by ID. Different notes stay, even with
 the same title. For overlapping edits the newer version wins and the older may
 become a conflict copy. Deletions travel too. On first connection, items in the
 Trash stay there. Unsent edits to deleted items may return as conflict copies.
+A device still on Sync 0.5.2 or older passes deletions on without saying who made
+them, so in rare cases an edit the deleter never saw is lost. Update Sync on
+every device.
 Copies of items with children and other plugin types stay in Trash. Sync does
 not copy links or move children.
 

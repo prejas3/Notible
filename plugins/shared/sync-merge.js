@@ -1352,7 +1352,7 @@ const withoutTrash = note => note.trashed_at == null ? objectHash(note) : object
  * third device that has it. Without proof the version is kept as a copy.
  */
 function deleterHad(io, validated, bases, note) {
-  return goneProof(validated, bases, note) ?? !unseenBy(io, validated.deviceId, note);
+  return goneProof(validated, bases, note) ?? !(io.listMoved || unseenBy(io, validated.deviceId, note));
 }
 
 /** true or false when this snapshot settles it; null when it may only pass on another device's deletion. */
@@ -1373,19 +1373,52 @@ function goneProof(validated, bases, note) {
  * May a device we haven't read to the end have deleted `note` without this
  * version? It is cleared only by a last read snapshot that had the version. No
  * base (a new device, "Start over", another place) proves nothing.
+ *
+ * Accepted limits of a deletion passed on by a released version (0.5.2, Simple
+ * 0.5.16), which doesn't say who made it. An edit can still be lost when
+ * - the deleter was never met here and its file is gone already, or
+ * - a device missing for over a day came back, deleted and left between two syncs.
+ * Nothing in the files shows either; a copy for every such deletion would be
+ * the only cure. Updating Sync on that device ends both.
  */
 function unseenBy(io, sender, note) {
   const versions = [objectHash(note), withoutTrash(note)];
   return io.unread(note).some((peer) => peer !== sender && (peer === null || !versions.includes(io.peerBases(peer)?.[note.id])));
 }
 
+/** The items here that this snapshot deletes without settling whether the deleter had them. */
+function unsettled(io, validated, bases) {
+  return (validated.tombstones ?? []).flatMap(({ object_id: id, deleted_at }) => {
+    const note = io.localById.get(id);
+    return note && note.updated_at <= deleted_at && note.created_at !== note.updated_at && goneProof(validated, bases, note) === null ? [note] : [];
+  });
+}
+
 /** Is it worth reading the other files first? One of them may settle a deletion that this snapshot can't. */
 export function othersFirst(io, validated, bases) {
-  return (validated.tombstones ?? []).some(({ object_id: id, deleted_at }) => {
-    const note = io.localById.get(id);
-    return note && note.updated_at <= deleted_at && note.created_at !== note.updated_at
-      && goneProof(validated, bases, note) === null && unseenBy(io, validated.deviceId, note);
-  });
+  return unsettled(io, validated, bases).some((note) => unseenBy(io, validated.deviceId, note));
+}
+
+/**
+ * NO-508: must this snapshot wait for the next sync? The files were listed
+ * before it was downloaded. The deleter may have sent its deletion in between,
+ * and this snapshot passes it on, while the deleter's file still looks read.
+ * So before an edit goes on that ground, the files are listed again: the
+ * deleter's change came before this snapshot, so it shows. `file`: this
+ * snapshot's; `listed`: the other devices' files as this sync knows them;
+ * `list`: lists them again; `waited`: ids of the files that waited last time.
+ * One wait only: if the list moved again, the edits are kept as copies.
+ */
+export async function mustWait(io, validated, bases, file, listed, list, waited) {
+  io.listMoved = false;
+  const again = waited.delete(file.id);
+  if (!unsettled(io, validated, bases).some((note) => !unseenBy(io, validated.deviceId, note))) return false;
+  const versions = (files) => JSON.stringify(files.filter((f) => f.id !== file.id).map((f) => [f.id, f.modifiedTime ?? null]).sort((x, y) => (x[0] < y[0] ? -1 : 1)));
+  const now = await list().catch(() => null);
+  if (now && versions(now) === versions(listed)) return false;
+  if (again) { io.listMoved = true; return false; }
+  waited.add(file.id);
+  return true;
 }
 
 /**

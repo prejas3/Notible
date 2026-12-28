@@ -143,7 +143,7 @@ export const STATES = [
   S("problem", "offline-manual", on({ pending: true, settings: { auto: false, minutes: 15, notices: true }, problem: { code: "offline" } }, drive)),
   S("problem", "last-sync-sign-out", on({ problem: { code: "last-sync", action: "signOut", items: [{ id: "n1", name: "Renovation plan" }] } }, drive)),
   S("setup", "moving-last-sync", { ...setup({ canCancel: true, movingFrom: "server", folder: { path: folder.path }, problem: { code: "last-sync", action: "move", items: [{ id: "n1", name: "Renovation plan" }] } }), key: { value: KEY, saved: true } }, { role: "other", place: "folder", step: "notes" }),
-  S("waiting", "not-saved-here", on({ waiting: [{ name: "Desktop", reason: "refused", detail: "database is locked" }, { reason: "images", detail: "disk I/O error" }, { name: "Laptop", reason: "copy" }] })),
+  S("waiting", "not-saved-here", on({ waiting: [{ name: "Desktop", reason: "refused", detail: "database is locked" }, { reason: "images", detail: "disk I/O error" }, { name: "Old laptop", reason: "changing" }, { name: "Laptop", reason: "copy" }] })),
   S("working", "details", on({ lastResult: "3 changes in, nothing new to send" }), { tab: "place" }),
   S("problem", "clock", problem("clock", { device: "Desktop", until: NOW + 2 * 24 * 60 * min })),
   S("problem", "clock-unnamed", problem("clock")),

@@ -111,7 +111,7 @@ for (const { id, group, state, memory, dialog } of STATES) for (const lang of ["
 assert.deepEqual([...missing], [], "texts the locale check can't see");
 const block = source.slice(source.indexOf("const problems = {"), source.indexOf("const keyValue"));
 for (const [, code] of block.matchAll(/^ {6}"?([\w-]+)"?: \((?:p)?\) => (?:\(\{|\{)/gm)) assert.ok(seen.has(code), `no test state for the problem ${code}`);
-for (const reason of ["conflict", "open", "plugin", "image-missing", "image-type", "image-refused", "image-access", "clock", "space", "rejected", "refused", "images", "copy"]) assert.ok(seen.has(`wait:${reason}`), `no test state for ${reason}`);
+for (const reason of ["conflict", "open", "plugin", "image-missing", "image-type", "image-refused", "image-access", "clock", "space", "rejected", "refused", "images", "copy", "changing"]) assert.ok(seen.has(`wait:${reason}`), `no test state for ${reason}`);
 
 // ---------------------------------------------- the warnings about losing data
 const shows = (id, ...parts) => { const s = STATES.find((x) => x.id === id); const it = open(s.state, { memory: structuredClone(s.memory) }); if (s.dialog) it.act(s.dialog); for (const part of parts) assert.match(it.text(), part, `${id}: ${part}`); it.page.dispose(); };

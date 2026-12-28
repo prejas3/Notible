@@ -475,6 +475,8 @@
     "Images couldn't be checked": "Nie udało się sprawdzić obrazów",
     "Your notes synced without them. We try again on every sync.": "Notatki zsynchronizowano bez nich. Próbujemy ponownie przy każdej synchronizacji.",
     "A conflict copy couldn't be checked": "Nie udało się sprawdzić kopii konfliktu",
+    "Other devices were syncing at the same moment": "Inne urządzenia synchronizowały się w tej samej chwili",
+    "A deletion from there waits, so that no edit is lost. The next sync settles it.": "Usunięcie z tamtej strony czeka, żeby nie zginęła żadna zmiana. Rozstrzygnie to następna synchronizacja.",
     "The original note is still on this device. We try again on every sync.": "Oryginalna notatka jest nadal na tym urządzeniu. Próbujemy ponownie przy każdej synchronizacji.",
     "Last sync": "Ostatnia synchronizacja",
     "It also ends Notible's access at Google, so your other devices may have to sign in again.": "Kończy też dostęp Notible do konta Google, więc inne urządzenia mogą wymagać ponownego zalogowania.",

@@ -1727,7 +1727,7 @@ const withoutTrash = note => note.trashed_at == null ? objectHash(note) : object
  * third device that has it. Without proof the version is kept as a copy.
  */
 function deleterHad(io, validated, bases, note) {
-  return goneProof(validated, bases, note) ?? !unseenBy(io, validated.deviceId, note);
+  return goneProof(validated, bases, note) ?? !(io.listMoved || unseenBy(io, validated.deviceId, note));
 }
 
 /** true or false when this snapshot settles it; null when it may only pass on another device's deletion. */
@@ -1748,19 +1748,52 @@ function goneProof(validated, bases, note) {
  * May a device we haven't read to the end have deleted `note` without this
  * version? It is cleared only by a last read snapshot that had the version. No
  * base (a new device, "Start over", another place) proves nothing.
+ *
+ * Accepted limits of a deletion passed on by a released version (0.5.2, Simple
+ * 0.5.16), which doesn't say who made it. An edit can still be lost when
+ * - the deleter was never met here and its file is gone already, or
+ * - a device missing for over a day came back, deleted and left between two syncs.
+ * Nothing in the files shows either; a copy for every such deletion would be
+ * the only cure. Updating Sync on that device ends both.
  */
 function unseenBy(io, sender, note) {
   const versions = [objectHash(note), withoutTrash(note)];
   return io.unread(note).some((peer) => peer !== sender && (peer === null || !versions.includes(io.peerBases(peer)?.[note.id])));
 }
 
+/** The items here that this snapshot deletes without settling whether the deleter had them. */
+function unsettled(io, validated, bases) {
+  return (validated.tombstones ?? []).flatMap(({ object_id: id, deleted_at }) => {
+    const note = io.localById.get(id);
+    return note && note.updated_at <= deleted_at && note.created_at !== note.updated_at && goneProof(validated, bases, note) === null ? [note] : [];
+  });
+}
+
 /** Is it worth reading the other files first? One of them may settle a deletion that this snapshot can't. */
 export function othersFirst(io, validated, bases) {
-  return (validated.tombstones ?? []).some(({ object_id: id, deleted_at }) => {
-    const note = io.localById.get(id);
-    return note && note.updated_at <= deleted_at && note.created_at !== note.updated_at
-      && goneProof(validated, bases, note) === null && unseenBy(io, validated.deviceId, note);
-  });
+  return unsettled(io, validated, bases).some((note) => unseenBy(io, validated.deviceId, note));
+}
+
+/**
+ * NO-508: must this snapshot wait for the next sync? The files were listed
+ * before it was downloaded. The deleter may have sent its deletion in between,
+ * and this snapshot passes it on, while the deleter's file still looks read.
+ * So before an edit goes on that ground, the files are listed again: the
+ * deleter's change came before this snapshot, so it shows. `file`: this
+ * snapshot's; `listed`: the other devices' files as this sync knows them;
+ * `list`: lists them again; `waited`: ids of the files that waited last time.
+ * One wait only: if the list moved again, the edits are kept as copies.
+ */
+export async function mustWait(io, validated, bases, file, listed, list, waited) {
+  io.listMoved = false;
+  const again = waited.delete(file.id);
+  if (!unsettled(io, validated, bases).some((note) => !unseenBy(io, validated.deviceId, note))) return false;
+  const versions = (files) => JSON.stringify(files.filter((f) => f.id !== file.id).map((f) => [f.id, f.modifiedTime ?? null]).sort((x, y) => (x[0] < y[0] ? -1 : 1)));
+  const now = await list().catch(() => null);
+  if (now && versions(now) === versions(listed)) return false;
+  if (again) { io.listMoved = true; return false; }
+  waited.add(file.id);
+  return true;
 }
 
 /**
@@ -3794,12 +3827,13 @@ export class Sync {
       // SYNC-MERGE-A (Hive #5): lineage, loaded once per plugin start.
       // `lin` is held for the whole run: forgetLineage may null this.merge mid-run.
       const lin = (this.merge ??= await openLineage(this.context.store, local.objects));
+      const others = (list) => list.filter(file => !names.includes(file.name) && SNAPSHOT_FILE.test(file.name));
       const io = {
         deviceName: this.deviceName() || "",
         copyLabel,
         localById,
         peerBases: id => this.context.storage.get("bases:" + id),
-        unread: unreadDevices(files.filter(file => !names.includes(file.name) && SNAPSHOT_FILE.test(file.name)), peers, this.seen),
+        unread: unreadDevices(others(files), peers, this.seen),
         apply: (input) => this.context.data.sync.apply({ cursor: local.cursor, ...input }),
         exportById: async (ids) => new Map((await this.context.data.sync.export()).objects.filter((o) => ids.has(o.id)).map((o) => [o.id, o])),
       };
@@ -3807,6 +3841,7 @@ export class Sync {
       const unread = unreadFiles(this, peers);
       let opened = 0;
       let refused = false;
+      let putOff = false; // a snapshot waits for the next sync (NO-508)
 
       // Files read once more at the end, when the others may settle a deletion (NO-508).
       const queue = [...files], later = new Set();
@@ -3837,6 +3872,12 @@ export class Sync {
           if (!later.has(file) && queue.at(-1) !== file && othersFirst(io, validated, this.context.storage.get(`bases:${validated.deviceId}`) ?? {})) {
             later.add(file);
             queue.push(file);
+            continue;
+          }
+          if (await mustWait(io, validated, this.context.storage.get(`bases:${validated.deviceId}`) ?? {}, file, others(files), async () => others(await this.remote.list()), this.waited ??= new Set())) {
+            this.waiting.push({ name: validated.deviceName, reason: "changing" });
+            putOff = incomplete = true;
+            notes.push(t("Other devices were syncing at the same moment"));
             continue;
           }
           peers[validated.deviceId] = {
@@ -3977,7 +4018,7 @@ export class Sync {
       this.lastResult = detail;
       if (this.unread.length) this.setStatus("error", `${unreadText(this.unread)} ${detail}.`);
       else if (refused) this.setStatus("error", `${t("Not everything is synced. Changes from another device were refused here.")} ${notes.join(" ")}`);
-      else this.setStatus(waiting.size || pendingImages || clockText(this.waiting) ? "error" : "ok", `${detail}.${notes.length ? ` ${notes.join(" ")}` : ""}`);
+      else this.setStatus(putOff || waiting.size || pendingImages || clockText(this.waiting) ? "error" : "ok", `${detail}.${notes.length ? ` ${notes.join(" ")}` : ""}`);
       return { pulled, skipped, notes, events, media, pushed, conflicts, incomplete, pendingImages };
     } catch (error) {
       this.pageError = error;
@@ -4946,6 +4987,7 @@ button.spage-row:hover { background: var(--notible-hover); }
         refused: (g) => [h("b", null, t("These changes couldn't be saved here")), [t("They are still on the device they come from, and we try again on every sync."), " ", g[0].detail ?? ""]],
         images: (g) => [h("b", null, t("Images couldn't be checked")), [t("Your notes synced without them. We try again on every sync."), " ", g[0].detail ?? ""]],
         copy: () => [h("b", null, t("A conflict copy couldn't be checked")), t("The original note is still on this device. We try again on every sync.")],
+        changing: () => [h("b", null, t("Other devices were syncing at the same moment")), t("A deletion from there waits, so that no edit is lost. The next sync settles it.")],
         rejected: () => [h("b", null, t("Not accepted")), t("This item is damaged or newer than this Notible. It stays on the device it came from.")],
       };
       const rows = [...groups].map(([id, group]) => {
