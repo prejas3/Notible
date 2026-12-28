@@ -27,6 +27,7 @@
 .cal-cell-today .cal-cell-date { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--notible-accent); color: var(--notible-on-accent); }
 .cal-cell-date { font: inherit; font-size: 12px; color: var(--notible-text); background: none; border: 0; padding: 2px; margin: -2px; cursor: pointer; border-radius: 4px; }
 .cal-cell-date:hover { background: var(--notible-hover); }
+.cal-cell-today .cal-cell-date:hover { background: var(--notible-accent-hover); }
 .cal-cell-date:focus-visible { outline: 2px solid var(--notible-accent); outline-offset: 1px; }
 .cal-cell-events { display: grid; gap: 3px; margin-top: 4px; }
 .cal-event { display: block; width: 100%; overflow: hidden; border: 1px solid var(--notible-border); border-radius: 6px; padding: 2px 5px; background: var(--notible-hover); color: var(--notible-text); text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; font-size: 11px; }

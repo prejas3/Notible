@@ -244,6 +244,10 @@
   color: var(--notible-on-accent);
 }
 
+.nb-dp-day.is-selected:hover:not(:disabled) {
+  background: var(--notible-accent-hover);
+}
+
 .nb-dp-day.in-range {
   background: var(--notible-hover);
 }
@@ -363,6 +367,9 @@ button.nb-button.nb-button, .nb-select > button.nb-control-trigger {
 button.nb-button.nb-button-primary { background: var(--notible-accent); border-color: var(--notible-accent); color: var(--notible-on-accent); }
 button.nb-button.nb-button-danger { border-color: color-mix(in srgb, var(--notible-danger) 45%, transparent); color: var(--notible-danger); }
 button.nb-button:hover, .nb-segmented > button:hover { box-shadow: inset 0 0 0 30px var(--notible-hover); }
+/* A filled button changes its fill instead: that layer covers it and hides the label (NO-507, test:button-hover). */
+button.nb-button.nb-button-primary:hover { box-shadow: none; }
+button.nb-button.nb-button-primary:hover:not(:disabled) { background: var(--notible-accent-hover); border-color: var(--notible-accent-hover); }
 .core-switch input:focus-visible + span, :is(.nb-check, .nb-radio-box, .nb-button, .nb-segmented > button, .nb-select > button):focus-visible {
   outline: 2px solid var(--notible-accent); outline-offset: 2px;
 }

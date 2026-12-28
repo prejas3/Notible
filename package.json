@@ -66,6 +66,7 @@
     "test:editor-behaviour": "node scripts/cdp/scenarios/editor-behaviour.cjs",
     "test:code-format": "node --experimental-strip-types scripts/code-format-check.mjs",
     "test:language-packs": "node --experimental-strip-types scripts/language-packs-check.mjs",
+    "test:button-hover": "node scripts/cdp/button-hover.cjs",
     "test:theme-css": "node --experimental-strip-types scripts/theme-css-check.mjs",
     "test:core-build": "npm run build:core",
     "test:test-host-matrix": "node --experimental-strip-types scripts/test-host-matrix-check.mjs",

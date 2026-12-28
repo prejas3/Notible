@@ -23,8 +23,6 @@ export const syncPage = (() => {
 .spage-acts { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; }
 .spage-acts .spage-gap { flex: 1; }
 .spage-foot { padding-top: 12px; border-top: 1px solid var(--notible-border-subtle); }
-/* Core's hover layer is opaque in some themes and hides a primary button's label. */
-.spage button.nb-button-primary:hover { box-shadow: none; filter: brightness(1.08); }
 .spage button.nb-button[aria-disabled="true"] { opacity: .55; cursor: progress; }
 .spage button.spage-link { display: inline-flex; gap: 6px; align-items: center; justify-self: start; min-height: 28px; border: 0; padding: 2px 0; background: transparent; color: var(--notible-accent); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; text-align: left; }
 .spage button.spage-link:hover { text-decoration: underline; }
