@@ -2453,7 +2453,7 @@ export function CoreOnlyApp({ matrixSlot, containerSlot, propertiesSlot, builtin
     keepingDraftsRef.current.add(key);
     const title = object.title || t("Untitled note");
     try {
-      const copy = await coreDataApi.objects.create({ type: "note", title: t("{title} (unsaved text)", { title: draft.title || title }), content: draft.content ?? object.content, parentId: objectParentId(object) ?? undefined });
+      const copy = await coreDataApi.objects.create({ type: "note", title: t("{title} (unsaved text)", { title: draft.title || title }), content: draft.content ?? object.content, props: isCleanupProtected(object) ? JSON.stringify({ _protected: true }) : undefined, parentId: objectParentId(object) ?? undefined });
       draftStore.removeItem(key);
       await reload();
       showNotice(t("“{title}” has changed since your last text was typed. That text is now in a separate note.", { title }), { label: t("Open"), run: () => void openObject(copy.id) });

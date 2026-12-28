@@ -7,7 +7,10 @@
 // quit as from the tray: the typed text is back in the note after the start and
 // gets saved, and nothing stays put aside. When the note got newer text in the
 // meantime, that text stays and the unsaved one becomes a note of its own. A
-// failed save that lands later leaves nothing behind. Exit code 1 on any failure.
+// failed save that lands later leaves nothing behind. In "fallback" the first
+// draft is refused by IndexedDB and goes to localStorage, the next one isn't: the
+// newer text comes back. A copy of a note marked "Protect from AI" is marked too.
+// Exit code 1 on any failure.
 const { execFileSync, spawn } = require("node:child_process");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
@@ -85,6 +88,34 @@ async function run(how) {
     await page.reload();
     await open("Plan");
 
+    if (how === "fallback") {
+      await page.evaluate(() => {
+        const { put } = IDBObjectStore.prototype;
+        window.recover = () => { IDBObjectStore.prototype.put = put; };
+        IDBObjectStore.prototype.put = function (...args) { if (this.name === "drafts") throw new Error("refused write"); return put.apply(this, args); };
+      });
+      const inLocal = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("notible.unsavedDraft.")).map((key) => localStorage[key]).join());
+      free = await hold(db);
+      await type(" first");
+      await failed();
+      check(await until(async () => (await inLocal()).includes("first")), "fallback: a refused draft goes to localStorage");
+      await page.evaluate(() => window.recover());
+      await type(" second");
+      const inDatabase = () => page.evaluate(() => new Promise((resolve) => {
+        const request = indexedDB.open("notible-unsaved-drafts");
+        request.onsuccess = () => { const all = request.result.transaction("drafts").objectStore("drafts").getAll(); all.onsuccess = () => { request.result.close(); resolve(all.result.join()); }; };
+      }));
+      check(await until(async () => (await inDatabase()).includes("second")), "fallback: the next one is in IndexedDB");
+      await end();
+      await free();
+      await attach("--reuse");
+      await open("Plan");
+      check(await until(async () => await get(id) === "before first second" && await kept() === 0), "fallback: the newer text is back and saved, nothing left put aside", `${await get(id)}, ${await kept()} kept`);
+      const titles = (await invoke("list_objects", { limit: 100 })).map((object) => object.title);
+      check(titles.length === 1, "fallback: no extra note", titles.join());
+      return;
+    }
+
     // A save that fails and then lands: nothing stays put aside.
     free = await hold(db);
     await type(" first");
@@ -108,6 +139,7 @@ async function run(how) {
     if (how === "quit") return; // closing with the database held takes about a minute
 
     // Again, and the note gets newer text before the app is back.
+    await invoke("update_object", { id, props: JSON.stringify({ _protected: true }) });
     free = await hold(db);
     await type(" third");
     await failed();
@@ -125,6 +157,7 @@ async function run(how) {
     await sleep(1500);
     const made = await copies();
     check(made.length === 1 && words(await invoke("get_object", { id: made[0].id })) === "before first second third", `${how}: once, with all of the text`, JSON.stringify(made.map(words)));
+    check(made.length === 1 && JSON.parse(made[0].props || "{}")._protected === true, `${how}: and still protected from AI`, made[0]?.props);
     check(await get(id) === "newer from elsewhere", `${how}: the newer text stays`, await get(id));
     check(await kept() === 0, `${how}: nothing stays put aside`, String(await kept()));
   } catch (error) {
@@ -138,7 +171,7 @@ async function run(how) {
 }
 
 (async () => {
-  await Promise.all(["killed", "quit"].map(run));
+  await Promise.all(["killed", "quit", "fallback"].map(run));
   console.log(failures.length ? `\n${failures.length} failure(s)` : "\nAll checks passed.");
   process.exit(failures.length ? 1 : 0);
 })();

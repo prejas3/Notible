@@ -10,6 +10,8 @@ export interface UnsavedDraft {
   content?: string;
   /** Title and content fingerprint of the version the text was typed on. Absent in drafts of Notible 1.3.0 and older. */
   base?: { title: string; content: string };
+  /** Which window put it aside, and in what order there. Absent before 1.3.1. */
+  order?: { run: string; n: number };
 }
 type Text = { title?: string | null; content?: string | null };
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
@@ -25,8 +27,19 @@ export function fingerprint(text: string): string {
 
 export const draftKey = (id: string, opening: string | number) => `${PREFIX}${id}.${opening}`;
 
+const run = crypto.randomUUID();
+let count = 0;
+
+/** The later of two drafts of one opening; null when nobody can tell (another window's, or an older Notible's). */
+export function laterDraft(a: string, b: string): string | null {
+  if (a === b) return a;
+  const order = (value: string) => { try { return (JSON.parse(value) as UnsavedDraft)?.order; } catch { return undefined; } };
+  const x = order(a), y = order(b);
+  return x && y && x.run === y.run && x.n !== y.n ? (x.n > y.n ? a : b) : null;
+}
+
 export function putAside(store: Store, key: string, text: { title: string; content?: string }, base: Text): void {
-  const draft: UnsavedDraft = { title: text.title, content: text.content, base: { title: base.title ?? "", content: fingerprint(base.content ?? "") } };
+  const draft: UnsavedDraft = { title: text.title, content: text.content, base: { title: base.title ?? "", content: fingerprint(base.content ?? "") }, order: { run, n: count += 1 } };
   store.setItem(key, JSON.stringify(draft));
 }
 
