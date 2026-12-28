@@ -15,16 +15,24 @@ function judge(code, log) {
   if (/^(FAIL|BROKEN) /m.test(log)) return { ok: false, why: "the scenario ended well although a check failed" };
   return { ok: true };
 }
+/** Did this scenario fail only for `cause`? Each failure counts with the lines below it; a broken rule is never the computer's fault. */
+function onlyFor(cause, result) {
+  if (result.ok || result.known || /^BROKEN /m.test(result.log)) return false;
+  const failures = result.log.split(/^(?=(?:PASS|FAIL|INFO|NOTE|KNOWN|RULES|Sandbox|Pairing|Unpaired) )/m).filter((part) => part.startsWith("FAIL "));
+  return failures.length > 0 && failures.every((part) => cause.test(part));
+}
+/** Windows sometimes doesn't open an app window's debugging port. That says nothing about Sync. */
+const noWindow = (result) => onlyFor(/CDP did not come up on port/, result);
 /**
- * Windows' credential store loses entries when several programs use it at once:
- * a write succeeds and the entry isn't there. That says nothing about Sync, so
- * run.cjs repeats such a scenario once, alone. If Sync removed the entry itself,
- * it fails again.
+ * Windows' credential store can lose entries when several programs use it at
+ * once: a write succeeds and the entry isn't there. run.cjs repeats such a
+ * scenario once, alone, if nothing else failed in it. The message doesn't prove
+ * that Windows did it; if Sync removed the entry itself, it fails again.
  */
-const lostPairing = (result) => !result.ok && !result.known && /No matching entry found in secure storage/.test(result.log);
+const lostPairing = (result) => onlyFor(/No matching entry found in secure storage/, result);
 function tally(jobs, results) {
   const known = results.filter((r) => r.known), failed = results.filter((r) => !r.ok && !r.known), passed = results.filter((r) => r.ok);
   const missing = jobs.map((job) => job.name).filter((name) => !results.some((r) => r.job.name === name));
   return { passed, known, failed, missing, ok: jobs.length > 0 && !failed.length && !missing.length && results.length === jobs.length };
 }
-module.exports = { workers, judge, lostPairing, tally };
+module.exports = { workers, judge, noWindow, lostPairing, tally };

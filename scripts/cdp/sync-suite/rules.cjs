@@ -121,14 +121,16 @@ const objects = async (s) => (await snapshot(s)).objects;
 const shape = (list) => list.map((o) => [o.id, o.type, o.title, canon(o.content), canon(o.props), Boolean(o.archived_at), Boolean(o.trashed_at), o.parent_id ?? null]).sort((x, y) => (x[0] < y[0] ? -1 : 1));
 const CLOCK_SKEW = 24 * 60 * 60 * 1000; // as in the plugins
 /** Everything a device syncs, each row with a name of its own first. Times are left out: they
- * order, they aren't data. So is a deletion dated over a day ahead: others take it only then (NO-475), and one who has the item differs by the item. */
+ * order, they aren't data. */
 const whole = (data) => [
   ...shape(data.objects).map((row) => [`object ${row[0]}`, ...row.slice(1)]),
   ...data.relations.map((l) => [`link ${linkKey(l)}`]),
-  ...data.tombstones.filter((d) => d.deleted_at <= Date.now() + CLOCK_SKEW).map((d) => [`deletion ${d.object_id}`]),
+  ...data.tombstones.map((d) => [`deletion ${d.object_id}`]),
   ...data.relationTombstones.map((d) => [`removed link ${linkKey(d)}`]),
   ...data.pluginData.map((d) => [`plugin data ${d.plugin_id}/${d.key}`, canon(d.value_json)]),
 ].sort((x, y) => (x[0] < y[0] ? -1 : 1));
+/** The same to compare two devices. A deletion dated over a day ahead is left out: others take it only then (NO-475), and one who has the item differs by the item. */
+const shared = (data) => whole({ ...data, tombstones: data.tombstones.filter((d) => d.deleted_at <= Date.now() + CLOCK_SKEW) });
 const plain = (value) => { try { return JSON.parse(value).content.map((p) => p.content?.map((c) => c.text ?? c.type).join("") ?? p.type).join(" | "); } catch { return String(value); /* a title */ } };
 const short = (value) => `"${plain(value).slice(0, 60)}"`;
 
@@ -202,7 +204,7 @@ async function finish({ devices, places = [], logs = [], dirs = [], allow = {}, 
   const data = new Map();
   for (const s of devices) data.set(s, await snapshot(s));
   for (const group of groups.values()) for (const s of group.slice(1)) {
-    const [x, y] = [whole(data.get(group[0])), whole(data.get(s))];
+    const [x, y] = [shared(data.get(group[0])), shared(data.get(s))];
     if (JSON.stringify(x) !== JSON.stringify(y)) breaks("equal", `${group[0].label} and ${s.label}: ${difference(x, y)}`);
   }
 
@@ -273,4 +275,4 @@ async function atEndOf(windows, { ROOT, simple, places }) {
   return finish({ devices, places, dirs: devices.map((s) => path.join(ROOT, s.name, "data")), allow: read("SUITE_ALLOW"), stopped: read("SUITE_STOPPED") });
 }
 
-module.exports = { RULES, finish, atEnd, invoke, raw, watch, noteKey, objects, snapshot, whole };
+module.exports = { RULES, finish, atEnd, invoke, raw, watch, noteKey, objects, snapshot, whole, shared };

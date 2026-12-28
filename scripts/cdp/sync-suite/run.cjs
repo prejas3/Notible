@@ -124,15 +124,14 @@ process.on("SIGINT", () => { for (const r of running) { r.child.kill(); sweep(r.
   await Promise.all(Array.from({ length: width }, async () => {
     for (let job; (job = queue.shift());) {
       let r = await start(job);
-      // Windows sometimes doesn't open an app window's debugging port. That says nothing about Sync.
-      if (!r.ok && /CDP did not come up on port/.test(r.log)) { console.log(`again ${job.name}: its app window did not start`); r = await start(job); }
+      if (verdict.noWindow(r)) { console.log(`again ${job.name}: its app window did not start`); r = await start(job); }
       pairings += `${r.log}\n`;
       if (verdict.lostPairing(r)) { alone.push(r); continue; }
       report(r);
     }
   }));
   for (const { job, log } of alone) {
-    console.log(`again ${job.name}, alone: Windows' credential store had lost its pairing (first log: ${job.name.replace("/", "--")}.first.txt)`);
+    console.log(`again ${job.name}, alone: its pairing was missing from the credential store (first log: ${job.name.replace("/", "--")}.first.txt)`);
     fs.writeFileSync(path.join(logs, `${job.name.replace("/", "--")}.first.txt`), log);
     const r = await start(job);
     pairings += `${r.log}\n`;

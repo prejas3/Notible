@@ -225,7 +225,7 @@ const text = (o) => { try { return JSON.parse(o.content).content.map((p) => p.co
 const textOf = async (s, id) => text(await get(s, id));
 const copies = async (s) => (await all(s)).filter((o) => /\(conflict copy/.test(o.title)).map((o) => `${o.title.split(" (")[0]}:${text(o)}${o.trashed_at ? "[trash]" : ""}`).sort();
 const norm = async (s) => JSON.stringify(rules.whole(await rules.snapshot(s)));
-const same = async (label, ...list) => check(new Set(await Promise.all(list.map(norm))).size === 1, `the same on ${list.map((s) => s.label).join(", ")}: ${label}`);
+const same = async (label, ...list) => check(new Set(await Promise.all(list.map(async (s) => JSON.stringify(rules.shared(await rules.snapshot(s)))))).size === 1, `the same on ${list.map((s) => s.label).join(", ")}: ${label}`);
 const deviceId = async (s) => (await raw(s.page, "sync_export")).deviceId;
 async function until(label, test, timeout = 30000) {
   const end = Date.now() + timeout;
@@ -244,7 +244,7 @@ const missingPictures = (s, names) => raw(s.page, "sync_media_missing", { filena
 // ---------------------------------------------------------------- sync words
 
 /** One sync; anything but "ok" is a failure. */
-async function go(...list) { for (const s of list) { const r = await ui.sync(s); if (r.state !== "ok") check(false, `${s.label} syncs`, `${r.problem}: ${r.text.slice(0, 300)}`); } }
+async function go(...list) { for (const s of list) { const r = await ui.sync(s); if (/No matching entry found in secure storage/.test(r.text)) throw new Error(r.text.slice(0, 300)); if (r.state !== "ok") check(false, `${s.label} syncs`, `${r.problem}: ${r.text.slice(0, 300)}`); } }
 /** One sync, whatever it says. */
 async function run(s) { const r = await ui.sync(s); if (r.state !== "ok") info(`${s.label}: ${r.problem} ${r.text.slice(0, 160)}`); return r; }
 /** The first device of a place. */

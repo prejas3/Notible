@@ -79,7 +79,7 @@ It takes about 11 minutes on a computer with 16 logical processors (5 scenarios 
 - The released app: `git archive v1.3.0`, unpacked into a new folder outside the repository, then `npm ci` and `npm run sandbox:build` there. Keep that `NotibleApp.exe` for later runs. The released plugins are unpacked from Git by the command.
 - After a release, change `RELEASED_PLUGINS` and `RELEASED_APP` in `scripts/cdp/sync-suite/run.cjs`, and build the new released app.
 - `ok` passed. `KNOWN` fails because of a defect with its own card, and the line says which. `FAIL` names the scenario and the rule it broke; the log folder is printed at the start. A scenario marked known that passes is a failure too: remove its mark.
-- `again … alone`: Windows' credential store loses entries when many programs use it at once. A scenario whose pairing vanished that way runs once more by itself, and that result counts.
+- `again … alone`: Windows' credential store can lose entries when many programs use it at once. A scenario that failed only because its pairing was missing there runs once more by itself. Any other failure in it stands.
 - A release needs 0 failed, and a decision about each `KNOWN`.
 - `npm run test:sync-release -- --list` shows each scenario with its cards. `-- <word>` runs only names with that word. `-- --against <commit> [--app <exe>]` runs the scenarios on older plugins and an older app, to see that they fail there.
 

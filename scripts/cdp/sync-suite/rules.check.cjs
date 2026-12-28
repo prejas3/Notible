@@ -6,7 +6,7 @@ const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const ui = require("./ui.cjs");
 const tokens = require("../sync-tokens.cjs");
-const { workers, judge, lostPairing, tally } = require("./verdict.cjs");
+const { workers, judge, noWindow, lostPairing, tally } = require("./verdict.cjs");
 
 const doc = (text) => JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
 const item = (id, title, text, more) => ({ id, type: "note", title, content: doc(text), props: "{}", archived_at: null, trashed_at: null, parent_id: null, ...more });
@@ -113,6 +113,8 @@ const copy = (id, title, text) => item(id, `${title} (conflict copy — A)`, tex
   // ---- repeat
   await breaks("a quiet sync that changes something", { sync: (s, n) => { if (n === 5) s.data.objects.push(item("7", "again", "x")); return { state: "ok", text: "" }; } }, /^repeat: A changed.*"again" is extra/, /^repeat: B changed/);
 
+  await breaks("a quiet sync that adds a deletion dated ahead", { sync: (s, n) => { if (s.label === "A" && n === 4) s.data.tombstones.push(...far); return { state: "ok", text: "" }; } }, /^repeat: A changed.*deletion 1 is extra/);
+
   // ---- the command
   assert.equal(workers(undefined, 16), 5);
   assert.equal(workers("3", 16), 3);
@@ -126,6 +128,14 @@ const copy = (id, title, text) => item(id, `${title} (conflict copy — A)`, tex
   assert.equal(judge(3, "PASS one").ok, false);
   const gone = "FAIL A syncs\n     unknown: No matching entry found in secure storage";
   assert.deepEqual([{ ok: false, log: gone }, { ok: true, log: gone }, { ok: false, known: "why", log: gone }, { ok: false, log: "FAIL A syncs" }].map(lostPairing), [true, false, false, false], "only that failure is repeated");
+  assert.equal(lostPairing({ ok: false, log: "PASS one\nFAIL the scenario ran to the end\n     No matching entry found in secure storage\n\n    at go\nUnpaired x" }), true);
+  for (const other of ["BROKEN lost | missing note | unique note gone\n", "FAIL B has the note\n", "FAIL took more than 8 minutes\n"]) {
+    assert.equal(lostPairing({ ok: false, log: `${other}${gone}` }), false, `another failure stands: ${other}`);
+    assert.equal(lostPairing({ ok: false, log: `${gone}\n${other}` }), false, `another failure stands: ${other}`);
+    assert.equal(noWindow({ ok: false, log: `${other}FAIL the scenario ran to the end\n     CDP did not come up on port 1` }), false, other);
+  }
+  assert.equal(lostPairing({ ok: false, log: "BROKEN says-why | A doesn't sync: No matching entry found in secure storage" }), false, "nor is a broken rule repeated");
+  assert.equal(noWindow({ ok: false, log: "FAIL the scenario ran to the end\n     CDP did not come up on port 1" }), true);
   const jobs = [{ name: "x" }, { name: "y" }], done = (name) => ({ job: { name }, ok: true });
   assert.equal(tally(jobs, jobs.map((j) => done(j.name))).ok, true);
   assert.deepEqual([tally(jobs, [done("x")]).ok, tally(jobs, [done("x")]).missing], [false, ["y"]]);
