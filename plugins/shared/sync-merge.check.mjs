@@ -280,7 +280,7 @@ const memStore = () => {
 };
 const clone = (x) => JSON.parse(JSON.stringify(x));
 class Device {
-  constructor(name) { Object.assign(this, { name, rows: new Map(), tomb: new Map(), store: memStore(), lin: null, bases: {}, tables: {}, seen: new Map(), descriptors: new Map(), typing: null, legacy: false, events: [] }); }
+  constructor(name) { Object.assign(this, { name, rows: new Map(), tomb: new Map(), store: memStore(), lin: null, bases: {}, tables: {}, peers: {}, seen: new Map(), descriptors: new Map(), typing: null, legacy: false, events: [] }); }
   put(o) { this.rows.set(o.id, clone(o)); }
   edit(id, patch, at) { this.put({ ...this.rows.get(id), ...patch, updated_at: at }); }
   body(id) { return M.flatLines(this.rows.get(id).content).join("|"); }
@@ -329,18 +329,22 @@ async function cycle(dev, view = drive) {
   const localById = new Map(dev.exported().map((o) => [o.id, o]));
   const io = {
     deviceName: dev.label ?? dev.name, copyLabel: dev.label ?? dev.name, localById,
-    knownPeers: Object.keys(dev.bases),
     peerBases: id => dev.bases[id],
-    peerChanged: id => view.has(id) && view.get(id).rev !== dev.seen.get(id),
+    unread: M.unreadDevices([...view].filter(([id]) => id !== dev.name).map(([id, { rev }]) => ({ id, modifiedTime: rev })), dev.peers, dev.seen),
     apply: async (input) => dev.apply(input),
     exportById: async (ids) => new Map(dev.exported().filter((o) => ids.has(o.id)).map((o) => [o.id, o])),
   };
   let writes = 0;
-  for (const [peer, file] of [...view]) {
+  const queue = [...view], later = new Set();
+  for (const entry of queue) {
+    const [peer, file] = entry;
     if (peer === dev.name || dev.seen.get(peer) === file.rev) continue;
+    if (dev.unreadable?.has(peer)) continue;
     const raw = clone(file.snap);
     const validated = { deviceId: peer, deviceName: peer, objects: raw.objects, conflicts: raw.conflicts, tombstones: raw.tombstones, ...M.readLineage(raw) };
     if (dev.noGone) validated.gone = beforeGone(dev, validated);
+    if (!later.has(entry) && queue.at(-1) !== entry && M.othersFirst(io, validated, dev.bases[peer] ?? {})) { later.add(entry); queue.push(entry); continue; }
+    dev.peers[peer] = { file: peer, version: dev.peers[peer]?.version };
     const res = await M.pullPeer(dev.lin, io, {
       validated,
       apply: { objects: validated.objects, conflicts: validated.conflicts, relations: [], tombstones: validated.tombstones, relationTombstones: [] },
@@ -350,7 +354,7 @@ async function cycle(dev, view = drive) {
     dev.events.push(...res.events);
     dev.bases[peer] = res.next.bases;
     dev.tables[peer] = res.next.tables;
-    if (!res.retry) dev.seen.set(peer, file.rev);
+    if (!res.retry) { dev.seen.set(peer, file.rev); dev.peers[peer].version = file.rev; }
   }
   const objects = dev.exported().filter(o => !io.pendingDeletions?.has(o.id));
   const lineage = await M.pushLineage(dev.lin, objects, dev.label ?? dev.name, io.pendingDeletions, [...dev.tomb].map(([object_id, deleted_at]) => ({ object_id, deleted_at })));
@@ -630,9 +634,69 @@ for (const seenByC of [false, true]) for (const seenByA of [false, true]) for (c
   await cycle(C);
   assert.ok(!C.rows.has("n") && !C.copies().length, "the older version drops it");
   await cycle(B);
-  assert.equal(B.copies().length, 1, "A, not read yet, may have deleted it unseen");
+  assert.equal(B.copies().length, 1, "A deleted it unseen");
   await settle([A, B, C], 6);
   copyCheck([A, B, C], 1);
+}
+// NO-508, found in review: released C has the edit and passes on A's deletion,
+// and B never had these items from A, so B knows no version A had.
+// `how`: what B can tell of A when it reads C.
+const relay = async (how, first, sees = false) => {
+  drive.clear();
+  const devs = ["A", "B", "C", "D"].map((n) => new Device(n)), [A, B, C, D] = devs;
+  const types = ["note", "task", "issue", "project"];
+  for (const d of [A, B, C]) for (const type of types) d.put({ ...note(type, ["shared"], 2), type });
+  C.noGone = true;
+  if (how === "read, then reset") { await settle([A, B, C]); }
+  for (const d of [B, C, B]) await cycle(d);
+  for (const type of types) B.edit(type, { content: doc([`sent ${type}`]) }, 5);
+  for (const d of [B, C, B]) await cycle(d);
+  if (sees) await cycle(A);
+  for (const type of types) { A.rows.delete(type); A.tomb.set(type, 20); }
+  if (how === "read, then reset") { B.bases = {}; B.peers = {}; B.seen.clear(); B.lin = null; await M.resetLineage(B.store); }
+  if (how === "met, then missing" || how === "missing long before") {
+    B.bases.A = {};
+    B.peers.A = { file: "A", version: 0, ...(how === "met, then missing" ? {} : { missing: -86_400_000 * 2 }) };
+  }
+  if (how === "two unread") { D.put(note("other", ["d"], 2)); await cycle(D); B.unreadable = new Set(["A", "D"]); }
+  if (how === "unreadable") B.unreadable = new Set(["A"]);
+  await cycle(A);
+  await cycle(C);
+  assert.ok(types.every((type) => !C.rows.has(type)), "C passes the deletion on");
+  const view = new Map(first === "C" ? [["C", drive.get("C")], ...drive] : drive);
+  if (/missing/.test(how)) view.delete("A");
+  await cycle(B, view);
+  assert.ok(types.every((type) => !B.rows.has(type)));
+  const kept = B.copies().length;
+  B.unreadable = null;
+  await settle([A, B, C], 8);
+  copyCheck([A, B, C], kept);
+  if (kept) assert.ok(new Set(B.copies()).size === kept);
+  for (let i = 0; i < 3; i++) assert.equal(await together([A, B, C]), 0, "quiet");
+  // A joined late: its own old text may be kept too (NO-447). Only the edits count here.
+  return B.copies().filter((copy) => copy.includes("sent ")).length;
+};
+for (const how of ["not read yet", "met, then missing", "unreadable", "two unread", "read, then reset"]) {
+  for (const first of ["A", "C"]) assert.equal(await relay(how, first), 4, `${how}, ${first} first: every edit is kept once`);
+}
+// A had the edits, and its file says so before C's deletion is taken: no spare copy.
+for (const first of ["A", "C"]) assert.equal(await relay("not read yet", first, true), 0, `${first} first: A had them`);
+// The items were written long after A's file went away.
+assert.equal(await relay("missing long before", "C"), 0, "a retired computer costs no copies");
+{ // NO-508: released C itself deletes what it had, while A has sent something unrelated
+  const [A, B, C] = await world(["A", "B", "C"], [note("other", ["x"], 2)]);
+  C.noGone = true;
+  B.put(note("n", ["new"], 3));
+  B.edit("n", { content: doc(["edited"]) }, 5);
+  for (const d of [B, C, B]) await cycle(d);
+  A.edit("other", { content: doc(["y"]) }, 6);
+  await cycle(A);
+  C.rows.delete("n");
+  C.tomb.set("n", 20);
+  await cycle(C);
+  await cycle(B, new Map([["C", drive.get("C")], ["A", drive.get("A")]]));
+  await settle([A, B, C], 6);
+  copyCheck([A, B, C], 0);
 }
 { // NO-508: what a device had survives a restart, a lineage reset, and is forgotten with the tombstone
   const [A, B] = await world(["A", "B"], [note("n", ["shared"], 2)]);

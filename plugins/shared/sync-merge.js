@@ -1352,6 +1352,11 @@ const withoutTrash = note => note.trashed_at == null ? objectHash(note) : object
  * third device that has it. Without proof the version is kept as a copy.
  */
 function deleterHad(io, validated, bases, note) {
+  return goneProof(validated, bases, note) ?? !unseenBy(io, validated.deviceId, note);
+}
+
+/** true or false when this snapshot settles it; null when it may only pass on another device's deletion. */
+function goneProof(validated, bases, note) {
   const { id } = note;
   const versions = [objectHash(note), withoutTrash(note)];
   const known = validated.gone?.get(id);
@@ -1360,13 +1365,53 @@ function deleterHad(io, validated, bases, note) {
   // This peer had it. A current version that passes a deletion on has kept a
   // copy of what its deleter didn't know, so having it is enough.
   if (known) return true;
-  // An older version passes a deletion on without that. If a device we last
-  // saw with another text has sent something we haven't read, it may be the one.
-  return !(io.knownPeers ?? []).some((peer) => {
-    if (peer === validated.deviceId || !io.peerChanged?.(peer)) return false;
-    const base = io.peerBases(peer)?.[id];
-    return base != null && !versions.includes(base);
+  // An older version passes a deletion on without that.
+  return null;
+}
+
+/**
+ * May a device we haven't read to the end have deleted `note` without this
+ * version? It is cleared only by a last read snapshot that had the version. No
+ * base (a new device, "Start over", another place) proves nothing.
+ */
+function unseenBy(io, sender, note) {
+  const versions = [objectHash(note), withoutTrash(note)];
+  return io.unread(note).some((peer) => peer !== sender && (peer === null || !versions.includes(io.peerBases(peer)?.[note.id])));
+}
+
+/** Is it worth reading the other files first? One of them may settle a deletion that this snapshot can't. */
+export function othersFirst(io, validated, bases) {
+  return (validated.tombstones ?? []).some(({ object_id: id, deleted_at }) => {
+    const note = io.localById.get(id);
+    return note && note.updated_at <= deleted_at && note.created_at !== note.updated_at
+      && goneProof(validated, bases, note) === null && unseenBy(io, validated.deviceId, note);
   });
+}
+
+/**
+ * For `io.unread`: the devices whose newest file this device hasn't taken in to
+ * the end, null for a file of nobody we know. `files`: the other devices' files
+ * as listed; `seen`: file id -> version read since the start.
+ * A device whose file is missing counts too: its deletion may have been read by
+ * others before it left. But a version written more than a day (CLOCK_SKEW)
+ * after we first missed the file can't be what it deleted; otherwise every
+ * retired computer would cost a copy for ever.
+ */
+export function unreadDevices(files, peers, seen) {
+  const owner = new Map(Object.entries(peers).map(([id, peer]) => [peer.file, id]));
+  const listed = new Set(files.map((file) => file.id));
+  for (const peer of Object.values(peers)) {
+    if (listed.has(peer.file)) delete peer.missing; else peer.missing ??= Date.now();
+  }
+  return (note) => {
+    for (const [id, peer] of Object.entries(peers)) owner.set(peer.file, id);
+    const unread = files.filter((file) => {
+      const version = file.modifiedTime;
+      return !version || (seen.get(file.id) !== version && peers[owner.get(file.id)]?.version !== version);
+    }).map((file) => owner.get(file.id) ?? null);
+    const away = Object.keys(peers).filter((id) => peers[id].missing != null && note.updated_at <= peers[id].missing + 86_400_000);
+    return [...unread, ...away];
+  };
 }
 
 /** Pull one peer: decide per object (§3.3), apply, verify, write lineage, copies. */

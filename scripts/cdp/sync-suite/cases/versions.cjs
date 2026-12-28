@@ -1,7 +1,8 @@
 // Old and new side by side, and the update from one to the other. "Old" is the
 // last released app with the last released plugins.
+const fs = require("node:fs"), path = require("node:path");
 const L = require("../lab.cjs");
-const { add, all, check, copies, del, device, doc, edit, get, go, info, install, invoke, join, keyOf, kill, make, missingPictures, paused, picture, quit, released, restore, run, same, sleep, start, text, textOf, trash, ui, withPicture } = L;
+const { add, all, check, copies, del, device, deviceId, doc, edit, get, go, info, install, invoke, join, keyOf, kill, make, missingPictures, paused, picture, quit, released, restore, run, same, sleep, start, text, textOf, trash, ui, withPicture } = L;
 const everywhere = ["server", "folder", "simple"];
 const APP = L.APP, OLD = L.RELEASED_APP;
 const mixed = (label, exe, dir) => device(label, { exe, dir, before: (s) => L.raw(s.page, "set_media_sharing", { allowed: true }) });
@@ -67,6 +68,46 @@ async function together() {
   check(!(await copies(a)).length, "no needless copies", (await copies(a)).join(", "));
 }
 
+/** NO-508, NO-510: C, on the released plugin, has B's edits and passes on A's deletion of them; B knows nothing of what A had. */
+async function relayedDeletion(aUnread) {
+  const at = await L.newPlace(), types = ["note", "task", "issue", "project"], now = Date.now() - 60000;
+  const a = await device("A"), b = await device("B"), c = await device("C", { dir: released() });
+  await L.first(a, at);
+  await join(b, at, a);
+  await join(c, at, a);
+  await go(a, b, c, a, b);
+  await L.seed([a, b, c], types.map((type) => L.row(`relayed ${type}`, "shared", now, now, type)));
+  await go(b, c, b);
+  const ids = Object.fromEntries(types.map((type) => [type, L.idOf(`relayed ${type}`)])), word = (type) => `sent edit of a ${type}`;
+  for (const type of types) await edit(b, ids[type], word(type));
+  await go(b, c, b);
+  for (const type of types) check(await textOf(c, ids[type]) === word(type), `C has the edited ${type}`);
+  for (const type of types) await L.delForGood(a, ids[type]);
+  let sent = "", missed = 0;
+  if (at.kind === "server") await L.intercept(a, "sync_request", ({ method, path: name }) => { if (method === "PUT" && /^blobs\/device-/.test(name)) sent = name; return null; });
+  await go(a, c);
+  for (const type of types) check(!await get(c, ids[type]), `C took the deletion of the ${type}`);
+  let back = () => {};
+  if (aUnread && at.kind === "server") { // the server can't give B this one file
+    let off = true;
+    await L.intercept(b, "sync_request", ({ method, path: name }) => (off && method === "GET" && name === sent ? (missed++, { error: "Notible server is unreachable" }) : null));
+    back = () => { off = false; };
+  } else if (aUnread) { // the folder on B hasn't got A's file yet
+    const names = fs.readdirSync(at.box).filter((name) => /^device-/.test(name)), own = await deviceId(a), name = names.find((file) => file.includes(own));
+    if (!check(Boolean(name), "A's file is in the folder", names.join(", "))) return;
+    const here = path.join(at.box, name), aside = `${at.dir}-${name}`;
+    fs.renameSync(here, aside);
+    back = () => fs.renameSync(aside, here);
+  }
+  try { await (aUnread ? run : go)(b); } finally { back(); }
+  if (aUnread && at.kind === "server") check(missed > 0, "B really missed A's file", sent);
+  await go(a, c, b, a, c);
+  for (const s of [a, b, c]) {
+    const texts = (await all(s)).map(L.text);
+    for (const type of types) { const n = texts.filter((t) => t === word(type)).length; check(n === 1, `${s.label}: one copy of the ${type} edit A never saw`, String(n)); }
+  }
+}
+
 /** NO-454, NO-457, NO-458: update with an unsent edit, killed while the pairing moves to its new store. */
 async function update(appFirst) {
   const at = await L.newPlace();
@@ -126,6 +167,8 @@ module.exports = {
   "unsent-edit-new-new": { on: everywhere, covers: "NO-447", run: () => unsentEdit(false, false) },
   "unsent-edit-old-new": { on: everywhere, covers: "NO-447", run: () => unsentEdit(true, false) },
   "unsent-edit-new-old": { on: everywhere, covers: "NO-447", known: oldLimit, run: () => unsentEdit(false, true) },
+  "relayed-deletion": { on: everywhere, covers: "NO-508 NO-510", run: () => relayedDeletion(false) },
+  "relayed-deletion-file-late": { on: everywhere, covers: "NO-508 NO-510", run: () => relayedDeletion(true) },
   "all-versions-together": { on: everywhere, covers: "NO-443 NO-457 NO-465 NO-503", run: together },
   "update-app-first": { on: everywhere, covers: "NO-454 NO-457 NO-458", run: () => update(true) },
   "update-plugin-first": { on: everywhere, covers: "NO-454 NO-457 NO-458", run: () => update(false) },
