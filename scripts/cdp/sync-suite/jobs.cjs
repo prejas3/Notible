@@ -13,7 +13,7 @@ module.exports = [
   server("server-open-note", { SYNC_OPEN_NOTE: "1" }, { covers: "NO-443" }),
   server("server-images", { SYNC_IMAGES: "1" }, { covers: "NO-471" }),
   server("server-move", { SYNC_MOVE: "1" }, { covers: "NO-481 NO-482" }),
-  server("server-pacing", { SYNC_PACING: "1" }, { covers: "NO-476" }),
+  server("server-pacing", { SYNC_PACING: "1" }, { covers: "NO-476", stopped: { B: "still-listed" } }),
   server("server-ordinary", { SYNC_ORDINARY: "1" }, { covers: "NO-444" }),
   server("server-first-join", { SYNC_FIRST_TRASH: "1" }, { covers: "NO-444 NO-447" }),
   server("server-first-join-released", { SYNC_FIRST_TRASH: "1", SYNC_RELEASED_B: "1" }, { covers: "NO-447", oldPlugin: "B", allow: { why: "the released B drops the unsent edits of a deleted task, issue and project before it ever sends them (NO-466)", lost: ["task", "issue", "project"].map((type) => ({ title: `delete-${type}-edit`, kind: "content", text: `delete-${type}-edit draft` })) } }),

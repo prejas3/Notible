@@ -118,18 +118,34 @@ function start(job) {
 process.on("SIGINT", () => { for (const r of running) { r.child.kill(); sweep(r.log()); } process.exit(130); });
 
 (async () => {
-  const began = Date.now(), queue = [...jobs], results = [];
+  const began = Date.now(), queue = [...jobs], results = [], alone = [];
+  let pairings = "";
   console.log(`${jobs.length} scenarios, ${width} at once${against ? `, plugins from ${against}` : ""}\nApp: ${app}\nReleased: ${releasedApp}, plugins ${RELEASED_PLUGINS}\nLogs: ${logs}\n`);
   await Promise.all(Array.from({ length: width }, async () => {
     for (let job; (job = queue.shift());) {
       let r = await start(job);
       // Windows sometimes doesn't open an app window's debugging port. That says nothing about Sync.
       if (!r.ok && /CDP did not come up on port/.test(r.log)) { console.log(`again ${job.name}: its app window did not start`); r = await start(job); }
-      results.push(r);
-      console.log(`${r.ok ? "ok   " : r.known ? "KNOWN" : "FAIL "} ${job.name} (${r.seconds} s)${r.known ? `: ${r.known}` : ""}`);
-      if (!r.ok && !r.known) for (const line of r.log.split("\n").filter((l) => /^(FAIL|BROKEN) /.test(l)).slice(0, 8)) console.log(`      ${line.replace(/^BROKEN (\S+) \| ([^|]+) \| /, "rule broken: $2: ").slice(0, 300)}`);
+      pairings += `${r.log}\n`;
+      if (verdict.lostPairing(r)) { alone.push(r); continue; }
+      report(r);
     }
   }));
+  for (const { job, log } of alone) {
+    console.log(`again ${job.name}, alone: Windows' credential store had lost its pairing (first log: ${job.name.replace("/", "--")}.first.txt)`);
+    fs.writeFileSync(path.join(logs, `${job.name.replace("/", "--")}.first.txt`), log);
+    const r = await start(job);
+    pairings += `${r.log}\n`;
+    report(r);
+  }
+  const stay = tokens.removeReturned(pairings);
+  if (stay.length) console.log(`NOTE these test pairings stay in the credential store: ${stay.join(", ")}`);
+  function report(r) {
+    const { job } = r;
+    results.push(r);
+    console.log(`${r.ok ? "ok   " : r.known ? "KNOWN" : "FAIL "} ${job.name} (${r.seconds} s)${r.known ? `: ${r.known}` : ""}`);
+    if (!r.ok && !r.known) for (const line of r.log.split("\n").filter((l) => /^(FAIL|BROKEN) /.test(l)).slice(0, 8)) console.log(`      ${line.replace(/^BROKEN (\S+) \| ([^|]+) \| /, "rule broken: $2: ").slice(0, 300)}`);
+  }
   const { passed, known, failed, missing, ok } = verdict.tally(jobs, results);
   const seconds = Math.round((Date.now() - began) / 1000);
   console.log(`\n${passed.length} passed, ${known.length} known, ${failed.length} failed${missing.length ? `, ${missing.length} NOT RUN` : ""}, in ${Math.floor(seconds / 60)} min ${seconds % 60} s`);

@@ -119,11 +119,13 @@ function missing(data, described) {
 const snapshot = (s) => raw(s.page, "sync_export");
 const objects = async (s) => (await snapshot(s)).objects;
 const shape = (list) => list.map((o) => [o.id, o.type, o.title, canon(o.content), canon(o.props), Boolean(o.archived_at), Boolean(o.trashed_at), o.parent_id ?? null]).sort((x, y) => (x[0] < y[0] ? -1 : 1));
-/** Everything a device syncs, each row with a name of its own first. Times are left out: they order, they aren't data. */
+const CLOCK_SKEW = 24 * 60 * 60 * 1000; // as in the plugins
+/** Everything a device syncs, each row with a name of its own first. Times are left out: they
+ * order, they aren't data. So is a deletion dated over a day ahead: others take it only then (NO-475), and one who has the item differs by the item. */
 const whole = (data) => [
   ...shape(data.objects).map((row) => [`object ${row[0]}`, ...row.slice(1)]),
   ...data.relations.map((l) => [`link ${linkKey(l)}`]),
-  ...data.tombstones.map((d) => [`deletion ${d.object_id}`]),
+  ...data.tombstones.filter((d) => d.deleted_at <= Date.now() + CLOCK_SKEW).map((d) => [`deletion ${d.object_id}`]),
   ...data.relationTombstones.map((d) => [`removed link ${linkKey(d)}`]),
   ...data.pluginData.map((d) => [`plugin data ${d.plugin_id}/${d.key}`, canon(d.value_json)]),
 ].sort((x, y) => (x[0] < y[0] ? -1 : 1));

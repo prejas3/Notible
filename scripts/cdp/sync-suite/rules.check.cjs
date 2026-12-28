@@ -6,7 +6,7 @@ const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const ui = require("./ui.cjs");
 const tokens = require("../sync-tokens.cjs");
-const { workers, judge, tally } = require("./verdict.cjs");
+const { workers, judge, lostPairing, tally } = require("./verdict.cjs");
 
 const doc = (text) => JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
 const item = (id, title, text, more) => ({ id, type: "note", title, content: doc(text), props: "{}", archived_at: null, trashed_at: null, parent_id: null, ...more });
@@ -95,6 +95,10 @@ const copy = (id, title, text) => item(id, `${title} (conflict copy — A)`, tex
     ["one more copy", { objects: [one, copy("8", "one", "x"), copy("9", "one", "x")] }, { objects: [one, copy("8", "one", "x")] }],
   ]) await breaks(name, { a, b }, /^equal: A and B/);
 
+  const far = [{ object_id: "1", deleted_at: Date.now() + 3 * 86400000 }];
+  await keeps("a deletion the others may not take yet", { a: { tombstones: far }, b: {} });
+  await breaks("the same, where the item is still there", { a: { tombstones: far }, b: { objects: [one] } }, /^equal: A and B/);
+
   // ---- syncs that fail; the first six calls settle, the last four are the quiet ones
   await breaks("quiet syncs that throw", { sync: (s, n) => { if (n > 3) throw new Error("no answer"); return { state: "ok", text: "" }; } }, ...Array(4).fill(/^says-why: quiet sync \d: [AB] doesn't sync \(stuck\): no answer/));
   await breaks("the very last sync", { sync: (s, n) => (s.label === "B" && n === 5 ? { state: "error", text: "refused" } : { state: "ok", text: "" }) }, /^says-why: quiet sync 2: B doesn't sync \(error\): refused/);
@@ -120,6 +124,8 @@ const copy = (id, title, text) => item(id, `${title} (conflict copy — A)`, tex
   assert.equal(judge(null, "PASS one").ok, false, "killed");
   assert.equal(judge(3, "KNOWN why").known, "why");
   assert.equal(judge(3, "PASS one").ok, false);
+  const gone = "FAIL A syncs\n     unknown: No matching entry found in secure storage";
+  assert.deepEqual([{ ok: false, log: gone }, { ok: true, log: gone }, { ok: false, known: "why", log: gone }, { ok: false, log: "FAIL A syncs" }].map(lostPairing), [true, false, false, false], "only that failure is repeated");
   const jobs = [{ name: "x" }, { name: "y" }], done = (name) => ({ job: { name }, ok: true });
   assert.equal(tally(jobs, jobs.map((j) => done(j.name))).ok, true);
   assert.deepEqual([tally(jobs, [done("x")]).ok, tally(jobs, [done("x")]).missing], [false, ["y"]]);
@@ -138,6 +144,9 @@ const copy = (id, title, text) => item(id, `${title} (conflict copy — A)`, tex
   const cmdkey = (arg) => { calls.push(arg); if (arg === "/list") return [...store].join("\n"); if (arg.includes(id(3))) throw new Error("denied"); store.delete(arg.slice("/delete:".length)); return ""; };
   assert.deepEqual(tokens.removeLeft(log, cmdkey), [id(3)], "what could not be removed is named");
   assert.ok(store.has(`${id(4)}.com.notible.sync.server.sandbox`) && calls.length === 3, "another run's pairing is left alone");
+  store.add(`${id(1)}.com.notible.sync.server.sandbox`);
+  assert.deepEqual(tokens.removeReturned(log, cmdkey), [id(3)]);
+  assert.deepEqual([...store].sort(), [id(3), id(4)].map((x) => `${x}.com.notible.sync.server.sandbox`), "a removed one that came back goes too");
   assert.deepEqual(tokens.removeLeft("PASS", () => assert.fail("nothing to do")), []);
   let answer = "The store is locked", respond;
   const page = { on: (_, listener) => { respond = listener; }, evaluate: async () => answer };

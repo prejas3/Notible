@@ -42,13 +42,21 @@ function left(log) {
 }
 const target = (id) => `${id}.com.notible.sync.server.sandbox`;
 const cmdkey = (...args) => execFileSync("cmdkey", args, { encoding: "latin1", stdio: ["ignore", "pipe", "ignore"] });
+/** Every pairing a log names. */
+const named = (log) => [...new Set([...log.matchAll(/^Pairing ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\r?$/gm)].map((m) => m[1]))];
 /** Removes those of a scenario that was cut off. Returns the ids that are still there. */
-function removeLeft(log, run = cmdkey) {
-  const ids = left(log);
+const removeLeft = (log, run) => remove(left(log), run);
+/** Windows' store isn't safe with several programs at once: a removed entry can come back. So the run looks again at the end. */
+function removeReturned(log, run = cmdkey) {
+  if (run === cmdkey && process.platform !== "win32") return [];
+  const now = run("/list");
+  return remove(named(log).filter((id) => now.includes(target(id))), run);
+}
+function remove(ids, run = cmdkey) {
   if (!ids.length || (run === cmdkey && process.platform !== "win32")) return ids;
   for (const id of ids) try { run(`/delete:${target(id)}`); } catch { /* the list below tells */ }
   const now = run("/list");
   return ids.filter((id) => now.includes(target(id)));
 }
 
-module.exports = { watch, forget, left, removeLeft, pending: () => pairs.size };
+module.exports = { watch, forget, left, removeLeft, removeReturned, pending: () => pairs.size };
