@@ -35,7 +35,7 @@ The updater package for `1.3.0` uses the standard six-file layout.
 ## Release procedure
 
 1. Update app version metadata and run `npm run release:check`. Complete the [server compatibility gate](#server-compatibility-gate) before signing. Keep the server package unchanged for app-only releases.
-2. Run `npm test` and `npm run build`.
+2. Run `npm test`, `npm run build:test-host` (the front end that ships) and `npm run build:core`.
 3. Close all running Notible instances before `npm run tauri build`; a running `notible.exe` or installed `NotibleApp.exe` can lock the release binary and cause Windows error 5.
 4. Build with the existing Tauri private key and enter its password when requested.
 5. Confirm both installers and both `.sig` files exist.
