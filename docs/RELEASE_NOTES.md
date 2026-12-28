@@ -1,5 +1,55 @@
 # Notible release notes
 
+## 1.3.1
+
+Core 1.3.1 · plugin API 1.31 · MCP server 1.5.2 · official plugins: Sync 0.5.3 and Sync Simple 0.5.17. Other plugins are unchanged. Works with Notible Server 1.0.0, so you don't have to update your server.
+
+### Update in this order
+
+1. **Update Notible.**
+2. **Then update Sync or Sync Simple straight away** in Settings → Plugins. The new Sync page and most of the fixes below are in the plugin.
+3. **Do the same on every computer that syncs.** A computer still on Sync 0.5.2 or Sync Simple 0.5.16 can lose its own unsent edit to a task, issue or project that another computer deleted for good. In rare cases it can also pass on a deletion that removes an edit made elsewhere. The new version on your other computers can't fully prevent that.
+
+Update Sync before you restore a backup, too. After a restore, Notible 1.3.1 stops an older Sync until you update it, so that old notes can't replace newer ones.
+
+Your connection, encryption key and notes stay as they are when you update.
+
+### A new Sync page
+
+- **Settings → Sync** says whether everything is synced, when it last was, and which devices take part. If something is wrong, it says what happened, where your notes are and what to do.
+- **Setting up takes one question at a time:** is this your first device, and where should your devices meet: your own server, Google Drive or a shared folder.
+- **Add a device** shows a link for a device that connects to your own server. Paste it on the new device and that's all. If you can't move a link, use a code and the encryption key.
+- **Change place…** moves this device to another place, and **Disconnect…** ends sync on it. Both send your last edits first, or say what couldn't be sent and ask. Your notes stay on the device. With Notible Sync, disconnecting removes the encryption key from it, so save the key first.
+- **Disconnect… no longer deletes this device's encrypted notes** from the server, folder or Google Drive.
+- Sync Simple has the same page.
+
+### Your notes are safer when you sync
+
+- **An edit isn't dropped when another device deleted the item without having seen it.** You get it back as a copy. This now covers tasks, issues and projects as well as notes. A spare copy can appear when Sync can't tell whether the other device had your edit.
+- **Restored backups and copied Notible folders are recognised.** Sync pauses until you connect as a new device, so old notes don't replace newer ones. Deleted notes may then come back as copies.
+- **Sync no longer says "synced" when another device couldn't be read.** It names the device and the reason.
+- **A sync place put back from an older backup**, such as your server or shared folder, gets your notes again.
+- **A wrong clock is named.** Changes dated more than a day ahead are held back, and Sync says which clocks to compare. A deleted note no longer comes back because another computer's clock was ahead.
+- **Pictures:** one missing or damaged picture no longer holds up the rest, and pictures that arrived incomplete are sent again.
+
+### Sync connections that last
+
+- The connection and encryption key are now kept in an encrypted file on your computer. A crash right after connecting no longer loses them.
+- Google Drive stays signed in through network failures.
+- Long uploads on a slow line are no longer cut off while data is still moving.
+- If Windows has lost, locked or run out of room for the server sign-in, Sync says which one it is and how to fix it.
+- Before you remove a Sync plugin, Notible offers to save your encryption key.
+
+### Your workspace and unsaved text
+
+- **Text that couldn't be saved is kept.** If saving a note fails, for example because another program holds the database, Notible puts your text aside and brings it back the next time you open the note, also after a crash. If the note has changed in the meantime, your text becomes a separate note. If that second place fails as well, the last words can still be lost.
+- **A restore that was interrupted no longer leaves you with an empty workspace.** At the next start, Notible brings back your workspace or finishes the restore, and tells you which.
+- **A damaged workspace file is replaced by a whole copy** if a restore left one. The damaged file is kept beside it.
+
+### Easier to read
+
+- Labels on blue buttons stay readable when you point at them, in every theme. The same goes for today's date in the calendar and the selected day in the date picker.
+
 ## 1.3.0
 
 Core 1.3.0 · plugin API 1.31 · MCP server 1.5.2 · official plugins: Sync 0.5.0, Sync Simple 0.5.15 and ReportIt 0.12.0. Released alongside **Notible Server 1.0.0**, which has its own version numbers. Other plugins are unchanged.

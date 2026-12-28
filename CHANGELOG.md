@@ -8,6 +8,11 @@ in Settings → About → Release notes. Downloads and per-release notes are on
 Plugins published separately (Sync, Sync Simple, ReportIt and others) keep
 their own notes in their repositories and READMEs.
 
+## 1.3.1
+
+- EN — A new Sync page, safer sync and restores, and unsaved text that survives a crash. After Notible, update Sync or Sync Simple on every computer. Full notes: docs/RELEASE_NOTES.md.
+- PL — Nowa strona synchronizacji, bezpieczniejsza synchronizacja i przywracanie, niezapisany tekst przetrwa awarię. Po Notible zaktualizuj Sync lub Sync Simple na każdym komputerze.
+
 ## 1.3.0
 
 - EN — Sync with your own Notible Server or through a folder (NAS, USB, Syncthing), ReportIt export to Word and Markdown. Full notes: docs/RELEASE_NOTES.md.
