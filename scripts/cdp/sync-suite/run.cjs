@@ -17,6 +17,8 @@ const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const tokens = require("../sync-tokens.cjs");
+const verdict = require("./verdict.cjs");
 
 // The last published plugins. They had no tag of their own; change it with each release.
 const RELEASED_PLUGINS = "dbd4833"; // Sync 0.5.2, Sync Simple 0.5.16
@@ -30,6 +32,9 @@ const flag = (name) => { const i = args.indexOf(name); return i >= 0 && Boolean(
 const against = option("--against"), olderApp = option("--app"), list = flag("--list");
 const words = args;
 const stop = (text) => { console.error(text); process.exit(2); };
+
+let width;
+try { width = verdict.workers(process.env.SUITE_JOBS, os.availableParallelism()); } catch (error) { stop(error.message); }
 
 const modules = process.env.NODE_PATH || path.join(os.tmpdir(), "notible-pw/node_modules");
 if (!fs.existsSync(path.join(modules.split(path.delimiter)[0], "playwright-core"))) stop("playwright-core is not there; see docs/AGENT_SANDBOX.md");
@@ -78,8 +83,14 @@ const env = {
 
 const LIMIT = 8 * 60_000;
 const running = new Set();
-/** A scenario that was cut off: stop the windows its log names, and only those. */
+/** Removes the pairings this log names and doesn't say are removed, and only those. */
+function unpair(log) {
+  const left = tokens.removeLeft(log);
+  if (left.length) console.log(`NOTE ${left.length} test pairing(s) of this run stay in the credential store: ${left.join(", ")}`);
+}
+/** A scenario that was cut off: its windows and pairings go, by the names in its log. */
 function sweep(log) {
+  unpair(log);
   for (const [, name] of log.matchAll(/^Sandbox (\S+)$/gm)) try { execFileSync(process.execPath, [path.join(cdp, "sandbox.cjs"), "stop", name], { env, stdio: "ignore" }); } catch { /* closed already */ }
 }
 function start(job) {
@@ -96,17 +107,17 @@ function start(job) {
     child.on("close", (code) => {
       clearTimeout(timer);
       for (const r of running) if (r.child === child) running.delete(r);
-      if (code === null) sweep(log);
+      if (code === 0) unpair(log); else sweep(log);
+      const { ok, known, why } = verdict.judge(code, log);
+      if (why) log += `\nFAIL ${why}`;
       fs.writeFileSync(path.join(logs, `${job.name.replace("/", "--")}.log`), log);
-      const known = code === 3 && /^KNOWN (.*)$/m.exec(log)?.[1];
-      resolve({ job, ok: code === 0, known, log, seconds: Math.round((Date.now() - t) / 1000) });
+      resolve({ job, ok, known, log, seconds: Math.round((Date.now() - t) / 1000) });
     });
   });
 }
 process.on("SIGINT", () => { for (const r of running) { r.child.kill(); sweep(r.log()); } process.exit(130); });
 
 (async () => {
-  const width = Number(process.env.SUITE_JOBS) || Math.max(2, Math.min(6, Math.floor(os.availableParallelism() / 3)));
   const began = Date.now(), queue = [...jobs], results = [];
   console.log(`${jobs.length} scenarios, ${width} at once${against ? `, plugins from ${against}` : ""}\nApp: ${app}\nReleased: ${releasedApp}, plugins ${RELEASED_PLUGINS}\nLogs: ${logs}\n`);
   await Promise.all(Array.from({ length: width }, async () => {
@@ -119,10 +130,11 @@ process.on("SIGINT", () => { for (const r of running) { r.child.kill(); sweep(r.
       if (!r.ok && !r.known) for (const line of r.log.split("\n").filter((l) => /^(FAIL|BROKEN) /.test(l)).slice(0, 8)) console.log(`      ${line.replace(/^BROKEN (\S+) \| ([^|]+) \| /, "rule broken: $2: ").slice(0, 300)}`);
     }
   }));
-  const failed = results.filter((r) => !r.ok && !r.known), known = results.filter((r) => r.known);
+  const { passed, known, failed, missing, ok } = verdict.tally(jobs, results);
   const seconds = Math.round((Date.now() - began) / 1000);
-  console.log(`\n${results.length - failed.length - known.length} passed, ${known.length} known, ${failed.length} failed, in ${Math.floor(seconds / 60)} min ${seconds % 60} s`);
+  console.log(`\n${passed.length} passed, ${known.length} known, ${failed.length} failed${missing.length ? `, ${missing.length} NOT RUN` : ""}, in ${Math.floor(seconds / 60)} min ${seconds % 60} s`);
   for (const r of failed) console.log(`FAILED ${r.job.name} (${r.job.covers})`);
+  for (const name of missing) console.log(`NOT RUN ${name}`);
   for (const name of fs.readdirSync(temp)) if (path.join(temp, name) !== logs) fs.rmSync(path.join(temp, name), { recursive: true, force: true });
-  process.exit(failed.length ? 1 : 0);
-})();
+  process.exit(ok ? 0 : 1);
+})().catch((error) => { console.error(error); process.exit(1); });

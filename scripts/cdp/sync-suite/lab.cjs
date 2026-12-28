@@ -224,7 +224,7 @@ const get = async (s, id) => (await all(s)).find((o) => o.id === id);
 const text = (o) => { try { return JSON.parse(o.content).content.map((p) => p.content?.[0]?.text ?? "").join("|"); } catch { return o?.content; } };
 const textOf = async (s, id) => text(await get(s, id));
 const copies = async (s) => (await all(s)).filter((o) => /\(conflict copy/.test(o.title)).map((o) => `${o.title.split(" (")[0]}:${text(o)}${o.trashed_at ? "[trash]" : ""}`).sort();
-const norm = async (s) => JSON.stringify(rules.shape(await all(s)));
+const norm = async (s) => JSON.stringify(rules.whole(await rules.snapshot(s)));
 const same = async (label, ...list) => check(new Set(await Promise.all(list.map(norm))).size === 1, `the same on ${list.map((s) => s.label).join(", ")}: ${label}`);
 const deviceId = async (s) => (await raw(s.page, "sync_export")).deviceId;
 async function until(label, test, timeout = 30000) {
@@ -333,8 +333,8 @@ async function scenario(body) {
   const failed = failures.length + broken.length > 0;
   const { known } = options;
   if (!known) process.exit(failed ? 1 : 0);
-  // Only what the known defect explains: anything else is a new failure.
-  const other = [...failures, ...broken.map((b) => `${b.rule}: ${b.detail}`)].filter((message) => !new RegExp(known.fails).test(message));
+  // Exactly the checks the known defect explains; its losses are in `allow`. Anything else is a new failure.
+  const other = [...failures.filter((m) => !known.fails.includes(m)), ...broken.map((b) => `${b.rule}: ${b.detail}`), ...known.fails.filter((m) => !failures.includes(m)).map((m) => `this passes now: ${m}`)];
   if (!failed) console.log(`FAIL this scenario passes now; remove its "known" mark (${known.why})`);
   else if (other.length) console.log(`FAIL beside the known defect (${known.why}): ${other.join("; ").slice(0, 400)}`);
   else console.log(`KNOWN ${known.why}`);

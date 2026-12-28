@@ -82,7 +82,9 @@ It takes about 11 minutes on a computer with 16 logical processors (5 scenarios 
 - A release needs 0 failed, and a decision about each `KNOWN`.
 - `npm run test:sync-release -- --list` shows each scenario with its cards. `-- <word>` runs only names with that word. `-- --against <commit> [--app <exe>]` runs the scenarios on older plugins and an older app, to see that they fail there.
 
-After each scenario the same rules are checked: no note or edit is lost without a copy, devices in one place hold the same data, further syncs change and send nothing, the encryption key is in no log, export or server file, and Sync works or says why and what to do. New scenarios go in `scripts/cdp/sync-suite/cases/`.
+A pass needs every chosen scenario to have run and checked something. `npm run test:sync-suite-rules` (part of `npm test`, needs no app) shows that each rule below can fail.
+
+After each scenario the same rules are checked: no note or edit is lost without a copy of that very item, devices in one place hold the same data (items, links, deletions and plugin data), further syncs change and send nothing, the encryption key is in no log, export or server file, and Sync works or says why and what to do. A scenario that may lose something names the exact texts. New scenarios go in `scripts/cdp/sync-suite/cases/`.
 
 ## Canonical local release layout
 

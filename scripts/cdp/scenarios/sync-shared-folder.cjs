@@ -48,6 +48,7 @@ const doc = (text) => JSON.stringify({ type: "doc", content: [{ type: "paragraph
 async function open(name, exe) {
   if (existsSync(path.join(ROOT, name))) throw new Error(`sandbox ${name} already exists; not this run's, left alone`);
   owned.set(name, null); // claimed before start, so a half-started instance is cleaned up too
+  console.log("Sandbox", name);
   const env = exe ? { ...process.env, NOTIBLE_SANDBOX_EXE: exe } : process.env;
   const info = JSON.parse(sandboxCommand(env, "start", name, "--size", SIZE, ...(pick ? [] : ["--shared", SHARED])));
   owned.set(name, info.pid);
@@ -95,7 +96,6 @@ async function shoot(page, file) {
     ownShared = true;
     a = await open(`codex-sync-a-${RUN}`, process.env.NOTIBLE_12_EXE || process.env.NOTIBLE_099_EXE);
     b = await open(`codex-sync-b-${RUN}`);
-    console.log("Sandboxes", a.name, b.name);
     check(await invoke(a.page, "sandbox_shared_available", {}) === !pick, "only --shared enables the test transport");
     await install(a, process.env.NOTIBLE_12_PLUGIN);
     await install(b);

@@ -28,6 +28,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let pid = null;
 
 async function open(...args) {
+  console.log("Sandbox", name);
   const info = JSON.parse(cli("start", name, "--size", SIZE, ...args));
   pid = info.pid;
   const browser = await chromium.connectOverCDP(info.cdp);

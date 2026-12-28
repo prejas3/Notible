@@ -162,11 +162,16 @@ async function oldPluginRestore() {
   L.options.stopped.A = "restored";
 }
 
-const oldLimit = { why: "the released 0.5.2 / 0.5.16 keeps unsent edits of deleted notes only; a task's, issue's or project's is dropped on that device before it is ever sent. Updating the plugin there is the only cure (NO-466)", fails: "(task|issue|project) deleted" };
+const oldWhy = "the released 0.5.2 / 0.5.16 keeps unsent edits of deleted notes only; a task's, issue's or project's is dropped on that device before it is ever sent. Updating the plugin there is the only cure (NO-466)";
+const dropped = ["task deleted", "issue deleted", "project deleted"];
+const oldLimit = {
+  known: { why: oldWhy, fails: ["A", "B"].flatMap((label) => dropped.map((name) => `${label}: the unsent edit of "${name}" is one live copy`)) },
+  allow: { why: oldWhy, lost: dropped.map((name) => ({ title: name, kind: "content", text: `unsent edit, ${name}` })) },
+};
 module.exports = {
   "unsent-edit-new-new": { on: everywhere, covers: "NO-447", run: () => unsentEdit(false, false) },
   "unsent-edit-old-new": { on: everywhere, covers: "NO-447", run: () => unsentEdit(true, false) },
-  "unsent-edit-new-old": { on: everywhere, covers: "NO-447", known: oldLimit, run: () => unsentEdit(false, true) },
+  "unsent-edit-new-old": { on: everywhere, covers: "NO-447", ...oldLimit, run: () => unsentEdit(false, true) },
   "relayed-deletion": { on: everywhere, covers: "NO-508 NO-510", run: () => relayedDeletion(false) },
   "relayed-deletion-file-late": { on: everywhere, covers: "NO-508 NO-510", run: () => relayedDeletion(true) },
   "all-versions-together": { on: everywhere, covers: "NO-443 NO-457 NO-465 NO-503", run: together },
