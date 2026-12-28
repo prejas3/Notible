@@ -382,6 +382,24 @@ button.spage-row:hover { background: var(--notible-hover); }
         safe: t("Your notes and encryption key are on this device."),
         buttons: [[t("Connect again"), "connectAgain"], [t("Try now"), "retry"]],
       }),
+      "sign-in-missing": () => ({
+        title: t("Windows no longer has this device's sign-in for the server"),
+        text: t("Nothing is sent or downloaded without it. Try again first: sometimes Windows only answers late. If this stays, connect this device again with a new link or code."),
+        safe: t("Your notes are on this device."),
+        buttons: [[t("Try again"), "retry"], [t("Connect again"), "connectAgain"]],
+      }),
+      "sign-in-locked": () => ({
+        title: t("Windows won't open this device's sign-in for the server"),
+        text: t("It is still there, but Windows refuses it right now. Try again. If that doesn't help, sign out of Windows and in again. You don't have to connect this device again."),
+        safe: t("Your notes are on this device."),
+        buttons: [[t("Try again"), "retry"]],
+      }),
+      "sign-in-full": () => ({
+        title: t("Windows can't save more sign-ins"),
+        text: t("Its store for passwords is full. Open Credential Manager in Windows, remove entries you no longer use, then try again. If you were connecting this device, make a new link or code first."),
+        safe: t("Your notes are on this device."),
+        buttons: [[t("Try again"), "retry"]],
+      }),
       restored: () => ({
         tone: "warn",
         title: t("Sync is paused: Notible was restored or copied"),

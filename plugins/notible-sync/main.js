@@ -2502,7 +2502,8 @@ export class SharedFolder {
 
 // A server rejection or a Core error, turned into what the user can act on.
 // `code` is stable: revoked, certificate-changed, certificate-untrusted,
-// unreachable, version, http.
+// unreachable, version, http, and for Windows' credential store (NO-513)
+// credential-missing, credential-locked, credential-full.
 export class ServerProblem extends Error {
   constructor(code, message) {
     super(message);
@@ -2544,6 +2545,16 @@ export function serverProblem(error) {
   }
   if (text.startsWith("pair-failed: 429")) {
     return new ServerProblem("http", t("Too many attempts. Wait a few minutes and try again."));
+  }
+  // The store's own sentences (keyring). Only "no entry" means it is gone.
+  if (text.startsWith("No matching entry found in secure storage")) {
+    return new ServerProblem("credential-missing", t("Windows no longer has this device's sign-in for the server. Try again, or connect this device again in Settings → Sync."));
+  }
+  if (/^Platform secure storage failure: Windows error code 8$/.test(text)) {
+    return new ServerProblem("credential-full", t("Windows can't save more sign-ins. Remove ones you no longer use in Credential Manager."));
+  }
+  if (/^(Platform secure storage failure|Couldn't access platform secure storage)\b/.test(text)) {
+    return Object.assign(new ServerProblem("credential-locked", t("Windows won't open this device's sign-in for the server right now.")), { detail: text });
   }
   return new ServerProblem("http", text);
 }
@@ -4425,6 +4436,24 @@ button.spage-row:hover { background: var(--notible-hover); }
         safe: t("Your notes and encryption key are on this device."),
         buttons: [[t("Connect again"), "connectAgain"], [t("Try now"), "retry"]],
       }),
+      "sign-in-missing": () => ({
+        title: t("Windows no longer has this device's sign-in for the server"),
+        text: t("Nothing is sent or downloaded without it. Try again first: sometimes Windows only answers late. If this stays, connect this device again with a new link or code."),
+        safe: t("Your notes are on this device."),
+        buttons: [[t("Try again"), "retry"], [t("Connect again"), "connectAgain"]],
+      }),
+      "sign-in-locked": () => ({
+        title: t("Windows won't open this device's sign-in for the server"),
+        text: t("It is still there, but Windows refuses it right now. Try again. If that doesn't help, sign out of Windows and in again. You don't have to connect this device again."),
+        safe: t("Your notes are on this device."),
+        buttons: [[t("Try again"), "retry"]],
+      }),
+      "sign-in-full": () => ({
+        title: t("Windows can't save more sign-ins"),
+        text: t("Its store for passwords is full. Open Credential Manager in Windows, remove entries you no longer use, then try again. If you were connecting this device, make a new link or code first."),
+        safe: t("Your notes are on this device."),
+        buttons: [[t("Try again"), "retry"]],
+      }),
       restored: () => ({
         tone: "warn",
         title: t("Sync is paused: Notible was restored or copied"),
@@ -5775,7 +5804,8 @@ const imageReason = (name, reason) => (name.endsWith(".svg") ? "image-type" : /R
 /** What only the user's own server needs. Sync Simple has none of it. */
 const serverPanel = {
   problem(error) {
-    const code = error?.code ?? serverProblem(error).code;
+    const found = error?.code ? error : serverProblem(error), { code } = found;
+    if (code?.startsWith?.("credential-")) return { code: code.replace("credential", "sign-in"), ...(found.detail ? { detail: found.detail } : {}) };
     if (code === "revoked") return { code: error.expired ? "expired" : "removed" };
     if (code === "unreachable") return { code: "offline" };
     if (code?.startsWith?.("certificate")) return { code: "certificate" };

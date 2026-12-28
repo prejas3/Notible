@@ -89,6 +89,49 @@ async function unreadable() {
   check(Boolean(await get(a, note)), "the note is still there");
 }
 
+/** NO-513: Windows' credential store answers late, is locked, and then has lost this window's own entry. */
+async function signInLost() {
+  const { at, a, b } = await world(2);
+  const { key } = a;
+  await add(a, "shared", "both have it");
+  await go(a, b);
+  let id = "", error = null;
+  await L.intercept(a, "sync_request", (body) => { id = body.id; return error ? { error } : null; });
+  await go(a);
+  const unsent = await add(a, "unsent", "written while the sign-in was missing");
+  for (const [answer, code, connect] of [["Couldn't access platform secure storage: Windows ERROR_NO_SUCH_LOGON_SESSION", "sign-in-locked", 0], ["Platform secure storage failure: Windows error code 8", "sign-in-full", 0], ["No matching entry found in secure storage", "sign-in-missing", 1]]) {
+    error = answer;
+    const r = await run(a);
+    check(r.problem === code && !/Something went wrong/.test(r.text), `${code}: named`, `${r.problem}: ${r.text}`);
+    check(/Your notes are on this device/.test(r.text), `${code}: says the notes are safe`);
+    check(await a.page.locator(".spage [data-problem] [data-act=connectAgain]").count() === connect, `${code}: ${connect ? "offers" : "doesn't offer"} to connect again`);
+  }
+  if (process.env.SUITE_SHOTS) await a.page.screenshot({ mask: [a.page.locator("[data-secret], [data-field]")], path: path.join(process.env.SUITE_SHOTS, "sign-in-missing.png") });
+  const paired = id;
+  error = null; // it only answered late
+  await ui.act(a.page, "retry");
+  await until("Try again goes on", async () => !await ui.problem(a) && await ui.connected(a));
+  await go(a, b);
+  check(id === paired && Boolean(await get(b, unsent)), "with the same pairing, and the note arrives");
+  // Now it is really gone: this window removes its own entry.
+  await raw(a.page, "sync_unpair", { id: paired });
+  const later = await add(a, "later", "written after the entry went");
+  check((await run(a)).problem === "sign-in-missing", "the lost entry is named", await ui.text(a));
+  await ui.act(a.page, "retry");
+  await sleep(1500);
+  check(await ui.problem(a) === "sign-in-missing" && await keyOf(a) === key, "Try again clears nothing", await ui.text(a));
+  const before = (await all(a)).length, link = await ui.invite(b);
+  await ui.tab(a, "place");
+  await ui.act(a.page, "connectAgain");
+  await ui.setup(a, { role: "other", place: "server", link, again: true });
+  await ui.auto(a, false);
+  check(!await ui.problem(a) && await ui.connected(a), "Connect again works", await ui.text(a));
+  await go(a, b, a);
+  check(id !== paired && await keyOf(a) === key, "a new pairing with the same encryption key");
+  check(Boolean(await get(b, later)), "what was written meanwhile arrives");
+  for (const s of [a, b]) check((await all(s)).length === before && !(await copies(s)).length, `${s.label}: no note lost or doubled`, String((await all(s)).length));
+}
+
 /** NO-456, NO-486: Disconnect removes the key, keeps the notes, and the saved key opens the place again. */
 async function disconnects() {
   const { at, a, b } = await world(2);
@@ -285,6 +328,7 @@ module.exports = {
   "crash-after-pairing": { on: everywhere, covers: "NO-454", run: crashes },
   "pairing-store-refuses": { on: everywhere, covers: "NO-454 NO-456", run: storeFails },
   "pairing-unreadable": { on: everywhere, covers: "NO-456 NO-461", run: unreadable },
+  "sign-in-lost": { on: ["server"], covers: "NO-513", run: signInLost },
   disconnect: { on: everywhere, covers: "NO-456 NO-486", run: disconnects },
   restores: { on: everywhere, covers: "NO-458 NO-459 NO-483", run: restores },
   "restore-wrong-place-first": { on: everywhere, covers: "NO-459 NO-464", run: wrongPlaceFirst },

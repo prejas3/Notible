@@ -129,6 +129,7 @@ const copy = (id, title, text) => item(id, `${title} (conflict copy — A)`, tex
   const gone = "FAIL A syncs\n     unknown: No matching entry found in secure storage";
   assert.deepEqual([{ ok: false, log: gone }, { ok: true, log: gone }, { ok: false, known: "why", log: gone }, { ok: false, log: "FAIL A syncs" }].map(lostPairing), [true, false, false, false], "only that failure is repeated");
   assert.equal(lostPairing({ ok: false, log: "PASS one\nFAIL the scenario ran to the end\n     No matching entry found in secure storage\n\n    at go\nUnpaired x" }), true);
+  assert.equal(lostPairing({ ok: false, log: "FAIL the scenario ran to the end\n     Windows no longer has this device's sign-in for the server" }), true);
   for (const other of ["BROKEN lost | missing note | unique note gone\n", "FAIL B has the note\n", "FAIL took more than 8 minutes\n"]) {
     assert.equal(lostPairing({ ok: false, log: `${other}${gone}` }), false, `another failure stands: ${other}`);
     assert.equal(lostPairing({ ok: false, log: `${gone}\n${other}` }), false, `another failure stands: ${other}`);

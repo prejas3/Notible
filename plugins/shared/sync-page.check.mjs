@@ -148,6 +148,10 @@ shows("details", /3 changes in/);
 shows("first-server-outside", /Tailscale, WireGuard or ZeroTier/, /own domain/, /Cloudflare Access/, /Add a service token/);
 for (const id of ["offline", "setup-offline", "setup-offline-first"]) shows(id, /Tailscale or your VPN is on/);
 shows("no-server-code", /Client secret/);
+shows("sign-in-missing", /Try again first/, /connect this device again/, /Your notes are on this device/);
+shows("sign-in-locked", /still there/, /ERROR_NO_SUCH_LOGON_SESSION/);
+shows("sign-in-full", /Credential Manager/);
+shows("setup-sign-in-full", /make a new link or code/);
 shows("expired", /about six months/, /encryption key are on this device/);
 shows("folder-read-only", /can only read Z:/, /still arrive/, /Not everything is synced/);
 shows("folder-refused", /File Explorer/, /Sync has stopped/);
@@ -162,6 +166,7 @@ for (const id of ["setup-offline", "setup-offline-drive"]) hides(id, /keep tryin
 for (const id of ["first-server", "other-code"]) hides(id, /Cloudflare|Tailscale/);
 hides("simple-unread", /encryption key/i);
 hides("unread-key", /Everything is synced/);
+hides("sign-in-locked", /no longer has/, /Connect again/);
 hides("expired", /was removed/);
 shows("disconnect", /send your last changes first/, /encrypted notes stay on the server/, /You need it to connect again/);
 shows("move", /encrypted notes stay on the server/, /encryption key you have now/);

@@ -9,6 +9,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { chromium } = require("playwright-core");
 const rules = require("./rules.cjs");
+const { MISSING } = require("./verdict.cjs");
 const tokens = require("../sync-tokens.cjs");
 const ui = require("./ui.cjs");
 
@@ -244,7 +245,7 @@ const missingPictures = (s, names) => raw(s.page, "sync_media_missing", { filena
 // ---------------------------------------------------------------- sync words
 
 /** One sync; anything but "ok" is a failure. */
-async function go(...list) { for (const s of list) { const r = await ui.sync(s); if (/No matching entry found in secure storage/.test(r.text)) throw new Error(r.text.slice(0, 300)); if (r.state !== "ok") check(false, `${s.label} syncs`, `${r.problem}: ${r.text.slice(0, 300)}`); } }
+async function go(...list) { for (const s of list) { const r = await ui.sync(s); if (MISSING.test(r.text)) throw new Error(r.text.slice(0, 300)); if (r.state !== "ok") check(false, `${s.label} syncs`, `${r.problem}: ${r.text.slice(0, 300)}`); } }
 /** One sync, whatever it says. */
 async function run(s) { const r = await ui.sync(s); if (r.state !== "ok") info(`${s.label}: ${r.problem} ${r.text.slice(0, 160)}`); return r; }
 /** The first device of a place. */

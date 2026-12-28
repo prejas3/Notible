@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { inlinedPage, pageBlock } from "../../scripts/sync-page-inline.mjs";
 assert.equal(inlinedPage(readFileSync(new URL("./main.js", import.meta.url), "utf8").replace(/\r\n/g, "\n")), pageBlock());
 import { checkPairing, checkDriveRefresh } from "../shared/sync-pairing.check.mjs";
-import plugin, { leaveServer, pairingStorage, recoverPairing, reconnect, migrationKey, verifyDestination, canInvite, protocolProblem, ServerRemote, Sync, SharedFolder, encodeKey, decodeKey, seal, unseal, safeParse, validateSnapshot, planApply, gunzip, mediaNamesIn, mediaNamesOf, mergeTableProps, mergeEmbeddedTables, nextBases, planConflicts, objectHash, pluralText, CHANGES_IN, MERGED, EDITED_BOTH, HELD_BACK } from "./main.js";
+import plugin, { leaveServer, pairingStorage, recoverPairing, reconnect, migrationKey, verifyDestination, canInvite, protocolProblem, serverProblem, problemOf, ServerRemote, Sync, SharedFolder, encodeKey, decodeKey, seal, unseal, safeParse, validateSnapshot, planApply, gunzip, mediaNamesIn, mediaNamesOf, mergeTableProps, mergeEmbeddedTables, nextBases, planConflicts, objectHash, pluralText, CHANGES_IN, MERGED, EDITED_BOTH, HELD_BACK } from "./main.js";
 // SYNC-MERGE-A (Hive #5): main.js carries a copy of plugins/shared/sync-merge.js.
 import { inlinedBlock, sourceBlock } from "../../scripts/sync-merge-inline.mjs";
 import { checkNotices } from "../shared/sync-notice.check.mjs";
@@ -44,6 +44,28 @@ for (const [reason, blocked] of [["Proxy login required", false], ["Header remov
   const remote = new ServerRemote({ request: async () => ({ status: 401, data: btoa(JSON.stringify({ error: reason })) }) }, {});
   await assert.rejects(remote.list(), { code: blocked ? "revoked" : "unreachable" });
   assert.equal(remote.signedIn(), !blocked);
+}
+{
+  // NO-513: Windows' credential store. The entry may only answer late, so nothing is cleared, and the next request may work.
+  let answer;
+  const remote = new ServerRemote({ request: async () => { if (answer) throw answer; return { status: 200, data: btoa(JSON.stringify({ blobs: [], next: null })) }; } }, { id: "fixture" });
+  for (const [text, code] of [
+    ["No matching entry found in secure storage", "credential-missing"],
+    ["Couldn't access platform secure storage: Windows ERROR_NO_SUCH_LOGON_SESSION", "credential-locked"],
+    ["Platform secure storage failure: Windows error code 5", "credential-locked"],
+    ["Platform secure storage failure: Windows error code 87", "credential-locked"],
+    ["Platform secure storage failure: Windows error code 8", "credential-full"],
+    ["Something else", "http"],
+  ]) {
+    answer = text; // Tauri rejects with plain text
+    await assert.rejects(remote.list(), { code }, text);
+    assert.equal(remote.signedIn(), true, `${text}: still paired`);
+    if (code !== "http") assert.equal(problemOf({ context: { storage: {} } }, serverProblem(text), { remote }).code, code.replace("credential", "sign-in"));
+    if (code !== "http") assert.equal(problemOf({ context: { storage: {} } }, text, { remote }).code, code.replace("credential", "sign-in"), "while connecting");
+    answer = null;
+    await remote.call("GET", "blobs?prefix=device-");
+    assert.equal(remote.problem, null, `${text}: a late answer goes on`);
+  }
 }
 {
   // NO-476: other devices read at most 64 MB, so a larger file is refused here, before any request.

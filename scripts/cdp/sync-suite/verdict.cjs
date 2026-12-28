@@ -29,10 +29,11 @@ const noWindow = (result) => onlyFor(/CDP did not come up on port/, result);
  * scenario once, alone, if nothing else failed in it. The message doesn't prove
  * that Windows did it; if Sync removed the entry itself, it fails again.
  */
-const lostPairing = (result) => onlyFor(/No matching entry found in secure storage/, result);
+const MISSING = /No matching entry found in secure storage|Windows no longer has this device's sign-in/; // released plugins show the first
+const lostPairing = (result) => onlyFor(MISSING, result);
 function tally(jobs, results) {
   const known = results.filter((r) => r.known), failed = results.filter((r) => !r.ok && !r.known), passed = results.filter((r) => r.ok);
   const missing = jobs.map((job) => job.name).filter((name) => !results.some((r) => r.job.name === name));
   return { passed, known, failed, missing, ok: jobs.length > 0 && !failed.length && !missing.length && results.length === jobs.length };
 }
-module.exports = { workers, judge, noWindow, lostPairing, tally };
+module.exports = { workers, judge, noWindow, MISSING, lostPairing, tally };

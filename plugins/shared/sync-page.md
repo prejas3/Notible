@@ -102,6 +102,9 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 | `certificate` | | the certificate isn't the remembered one: a Wi-Fi login page or a renewed one (NO-472). Never suggests Disconnect |
 | `removed` | | the server says this device was removed: 401 with "This device was removed from the server" |
 | `expired` | | any other 401 from the server: 180 days without a sync, or a server put back to a time before this device joined |
+| `sign-in-missing` | | Windows' credential store has no entry for this pairing (NO-513). Try again comes first: it may only answer late. Nothing is cleared until the user connects again |
+| `sign-in-locked` | `detail` | that store refuses for another reason. The entry isn't gone, so there is no Connect again |
+| `sign-in-full` | | that store takes no more entries, connected or while connecting |
 | `restored` | | any restored backup (NO-459), and a server put back to an older state. Core can't always tell a copied folder from it, so the text names both |
 | `copied` | | a copied Notible folder or profile (NO-473) |
 | `unreadable` | `tried` | the saved connection can't be read |
