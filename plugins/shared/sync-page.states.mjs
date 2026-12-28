@@ -132,6 +132,7 @@ export const STATES = [
   S("problem", "folder-limit", on({ problem: { code: "folder-limit", limit: "size" } }, folder)),
   S("problem", "folder-limit-files", on({ problem: { code: "folder-limit", limit: "files" } }, folder)),
   S("problem", "folder-limit-notes", on({ problem: { code: "folder-limit", limit: "file" } }, folder)),
+  S("problem", "too-large", on({ pending: 5, problem: { code: "too-large" } })),
   S("problem", "full", problem("full")),
   S("problem", "full-folder", on({ problem: { code: "full" } }, folder)),
   S("problem", "full-drive", on({ problem: { code: "full" } }, drive)),

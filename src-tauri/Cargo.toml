@@ -40,6 +40,10 @@ url = "2"
 percent-encoding = "2"
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# Already in the tree through reqwest: an upload that reports its progress (sync_http.rs).
+bytes = "1"
+http-body = "1"
+tokio = { version = "1", features = ["time"] }
 tiny_http = "0.12"
 keyring = { version = "3", features = ["windows-native"] }
 qrcode = { version = "0.14", default-features = false }

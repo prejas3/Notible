@@ -581,6 +581,9 @@
     "You choose a place, and your encryption key stays the same": "Wybierzesz miejsce, a klucz szyfrowania zostaje ten sam",
     "Do you want to keep the old place? Change it back on “{device}” in Settings → Sync, then choose “Check again” here. Until then, changes don't travel between you.": "Wolisz zostać przy starym miejscu? Przywróć je na urządzeniu „{device}” (Ustawienia → Synchronizacja), a potem wybierz tutaj „Sprawdź ponownie”. Do tego czasu zmiany nie będą między nimi przechodzić.",
     "Do you want to keep the old place? Change it back on the other device in Settings → Sync, then choose “Check again” here. Until then, changes don't travel between you.": "Wolisz zostać przy starym miejscu? Przywróć je na drugim urządzeniu (Ustawienia → Synchronizacja), a potem wybierz tutaj „Sprawdź ponownie”. Do tego czasu zmiany nie będą między nimi przechodzić.",
-    "Check again": "Sprawdź ponownie"
+    "Check again": "Sprawdź ponownie",
+    "Your notes are too large to send": "Notatki są za duże do wysłania",
+    "Your notes and tables, without images, are over 64 MB. Your other devices can't read a file that large, so this device sends nothing.": "Notatki i tabele, bez obrazów, mają ponad 64 MB. Inne urządzenia nie odczytają tak dużego pliku, więc to urządzenie nic nie wysyła.",
+    "Changes from your other devices still arrive. To send yours again, delete notes or tables you don't need, also from the Trash.": "Zmiany z innych urządzeń nadal przychodzą. Żeby znów wysyłać swoje, usuń niepotrzebne notatki lub tabele, także z Kosza."
   }
 }

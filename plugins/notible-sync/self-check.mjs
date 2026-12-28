@@ -45,6 +45,17 @@ for (const [reason, blocked] of [["Proxy login required", false], ["Header remov
   await assert.rejects(remote.list(), { code: blocked ? "revoked" : "unreachable" });
   assert.equal(remote.signedIn(), !blocked);
 }
+{
+  // NO-476: other devices read at most 64 MB, so a larger file is refused here, before any request.
+  let sent = 0;
+  const remote = new ServerRemote({ request: async () => { sent++; return { status: 507, data: "" }; } }, { id: "fixture" });
+  const limit = 64 * 1024 * 1024;
+  await assert.rejects(remote.upload("device-a.json", new Uint8Array(limit + 1)), (error) => error.code === "too-large" && error.pageProblem.code === "too-large" && /64 MB/.test(error.message));
+  assert.equal(sent, 0);
+  assert.equal(remote.problem, null, "the server is not to blame");
+  await assert.rejects(remote.upload("device-a.json", new Uint8Array(limit)), { full: true });
+  assert.equal(sent, 1, "exactly the limit still goes");
+}
 const unrelated = new ServerRemote({ request: async () => ({ status: 426, data: "" }) }, {});
 await assert.rejects(unrelated.list(), (error) => !error.message.includes("Update"));
 assert(!protocolProblem({ protocol: { min: 3, max: 1 } }).message.includes("Update"));

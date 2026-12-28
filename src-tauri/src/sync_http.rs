@@ -9,9 +9,24 @@ use rustls::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::sync::{Arc, Mutex};
+use std::{
+    convert::Infallible,
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex},
+    task::{Context, Poll},
+    time::{Duration, Instant},
+};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use uuid::Uuid;
+
+/// A connection on which nothing moves for this long is dead (NO-476).
+const IDLE: Duration = Duration::from_secs(90);
+/// The whole of a small request; a file may take up to `TRANSFER` while it moves.
+const TOTAL: Duration = Duration::from_secs(90);
+const TRANSFER: Duration = Duration::from_secs(60 * 60);
+/// The largest file a device reads. Sync refuses to send a larger one (`MAX_FILE` in main.js).
+const MAX_FILE: usize = 64 * 1024 * 1024;
 
 #[derive(Debug)]
 struct Leaf(String);
@@ -140,8 +155,8 @@ fn builder(access: Option<&Access>) -> Result<reqwest::ClientBuilder, String> {
         .default_headers(headers)
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(90)))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(TOTAL))
 }
 
 fn tls(verifier: Arc<dyn ServerCertVerifier>) -> Result<rustls::ClientConfig, String> {
@@ -297,9 +312,71 @@ fn entry(id: &str) -> Result<keyring::Entry, String> {
     .map_err(|e| e.to_string())
 }
 
-async fn bounded(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
+/// A request body that notes when the connection last took a piece of it.
+struct Upload {
+    data: bytes::Bytes,
+    moved: Arc<Mutex<Instant>>,
+}
+
+impl http_body::Body for Upload {
+    type Data = bytes::Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<bytes::Bytes>, Infallible>>> {
+        *self.moved.lock().unwrap() = Instant::now();
+        if self.data.is_empty() {
+            return Poll::Ready(None);
+        }
+        let size = self.data.len().min(16 * 1024);
+        Poll::Ready(Some(Ok(http_body::Frame::data(self.data.split_to(size)))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.data.is_empty()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        http_body::SizeHint::with_exact(self.data.len() as u64)
+    }
+}
+
+fn stalled(idle: Duration) -> String {
+    format!("unreachable: nothing moved for {} s", idle.as_secs())
+}
+
+/// Sends `data` and waits for the answer's head. Gives up when nothing has moved for `idle`,
+/// not after a total time: a slow line may need minutes for a large workspace.
+async fn send(req: reqwest::RequestBuilder, data: Option<Vec<u8>>, idle: Duration) -> Result<reqwest::Response, String> {
+    let moved = Arc::new(Mutex::new(Instant::now()));
+    let req = match data {
+        Some(data) => req.body(reqwest::Body::wrap(Upload { data: data.into(), moved: moved.clone() })),
+        None => req,
+    };
+    let mut answer = std::pin::pin!(req.send());
+    loop {
+        let until = *moved.lock().unwrap() + idle;
+        match tokio::time::timeout_at(until.into(), answer.as_mut()).await {
+            Ok(result) => return result.map_err(|e| failure(&e)),
+            Err(_) if moved.lock().unwrap().elapsed() >= idle => return Err(stalled(idle)),
+            Err(_) => {}
+        }
+    }
+}
+
+async fn bounded(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
+    read(response, limit, IDLE).await
+}
+
+async fn read(mut response: reqwest::Response, limit: usize, idle: Duration) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+    while let Some(chunk) = tokio::time::timeout(idle, response.chunk())
+        .await
+        .map_err(|_| stalled(idle))?
+        .map_err(|e| e.to_string())?
+    {
         if bytes.len() + chunk.len() > limit {
             return Err("Sync response too large".into());
         }
@@ -418,10 +495,9 @@ pub async fn sync_request(
             method.parse().map_err(|_| "Invalid method")?,
             format!("{}/v1/vaults/{}/{}", secret.origin, secret.vault, path),
         )
-        .bearer_auth(secret.token);
-    if let Some(data) = data {
-        req = req.body(STANDARD.decode(data).map_err(|e| e.to_string())?);
-    }
+        .bearer_auth(secret.token)
+        .timeout(TRANSFER);
+    let data = data.map(|data| STANDARD.decode(data)).transpose().map_err(|e| e.to_string())?;
     if method == "POST" {
         req = req.header("Content-Type", "application/json");
     }
@@ -432,7 +508,7 @@ pub async fn sync_request(
             req.header("If-Match", rev)
         };
     }
-    let response = req.send().await.map_err(|e| failure(&e))?;
+    let response = send(req, data, IDLE).await?;
     let status = response.status().as_u16();
     let tag = response
         .headers()
@@ -440,7 +516,7 @@ pub async fn sync_request(
         .and_then(|v| v.to_str().ok())
         .map(String::from);
     Ok(
-        json!({"status":status,"clientVersion":env!("CARGO_PKG_VERSION"),"revision":tag,"data":STANDARD.encode(bounded(response,64*1024*1024).await?)}),
+        json!({"status":status,"clientVersion":env!("CARGO_PKG_VERSION"),"revision":tag,"data":STANDARD.encode(bounded(response,MAX_FILE).await?)}),
     )
 }
 
@@ -533,6 +609,92 @@ pub(crate) fn forget_token(id: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+
+    const FILE: usize = 12 * 1024 * 1024;
+
+    /// A server for one request, on this computer. `serve` gets the connection after the request's head.
+    fn serve(handle: impl FnOnce(&mut std::net::TcpStream, String) + Send + 'static) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0];
+            while !head.ends_with(b"\r\n\r\n") && socket.read_exact(&mut byte).is_ok() {
+                head.push(byte[0]);
+            }
+            handle(&mut socket, String::from_utf8_lossy(&head).to_lowercase());
+        });
+        url
+    }
+
+    fn exchange(url: String, data: Option<Vec<u8>>, idle: Duration) -> (Result<Vec<u8>, String>, Duration) {
+        let started = Instant::now();
+        let result = tauri::async_runtime::block_on(async move {
+            let response = send(reqwest::Client::new().put(url), data, idle).await?;
+            read(response, MAX_FILE, idle).await
+        });
+        (result, started.elapsed())
+    }
+
+    #[test]
+    fn a_slow_upload_that_moves_arrives_whole() {
+        let idle = Duration::from_millis(700);
+        let data: Vec<u8> = (0..FILE).map(|i| (i % 251) as u8).collect();
+        let expected = format!("{:x}", Sha256::digest(&data));
+        let url = serve(|socket, head| {
+            assert!(head.contains(&format!("content-length: {FILE}")), "{head}");
+            let mut hash = Sha256::new();
+            let mut left = FILE;
+            let mut buffer = vec![0; 256 * 1024];
+            while left > 0 {
+                let n = socket.read(&mut buffer).unwrap();
+                if n == 0 { return; }
+                hash.update(&buffer[..n]);
+                left -= n;
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            let body = format!("{:x}", hash.finalize());
+            write!(socket, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let (result, took) = exchange(url, Some(data), idle);
+        assert_eq!(result.map(|b| String::from_utf8(b).unwrap()), Ok(expected));
+        assert!(took > idle * 2, "too quick to show anything: {took:?}");
+    }
+
+    #[test]
+    fn a_dead_connection_ends() {
+        let idle = Duration::from_millis(500);
+        // Takes nothing, takes everything and never answers, stops in the middle of the answer.
+        for (case, size) in [("deaf", FILE), ("silent", 10), ("half", 10)] {
+            let url = serve(move |socket, _| {
+                if case == "half" {
+                    let _ = socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\nhalf");
+                }
+                std::thread::sleep(Duration::from_secs(8));
+            });
+            let (result, took) = exchange(url, Some(vec![7; size]), idle);
+            assert!(result.unwrap_err().starts_with("unreachable: nothing moved"), "{case}");
+            assert!(took >= idle && took < Duration::from_secs(6), "{case}: {took:?}");
+        }
+    }
+
+    #[test]
+    fn a_slow_download_that_moves_arrives() {
+        let idle = Duration::from_millis(500);
+        let url = serve(|socket, _| {
+            write!(socket, "HTTP/1.1 200 OK\r\ncontent-length: 12\r\n\r\n").unwrap();
+            for _ in 0..12 {
+                std::thread::sleep(Duration::from_millis(120));
+                socket.write_all(b"x").unwrap();
+            }
+        });
+        let (result, took) = exchange(url, None, idle);
+        assert_eq!(result, Ok(vec![b'x'; 12]));
+        assert!(took > idle * 2, "{took:?}");
+    }
+
     #[test]
     fn restrict_device_requests() {
         for url in [

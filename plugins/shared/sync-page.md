@@ -117,6 +117,7 @@ Where they belong: `setup.problem` while connecting, `problem` otherwise. Each c
 | `moved` | `place`, `device` | another device changed to a new place and this one still uses the old one, see below |
 | `full` | | really no space: server, Drive or the disk with the folder |
 | `folder-limit` | `limit`: `size`, `files` or `file` | Core's own limit for a shared folder, however large the disk: 1 GiB together, 20,000 files, 64 MiB for one file, see below |
+| `too-large` | | on a server: this device's notes are over the 64 MiB that other devices read, so it sends nothing (NO-476) |
 | `too-many` | `retryAt` | the server asks to slow down |
 | `app-old`, `server-old` | `app`, `server` | versions that don't fit |
 | `clock` | `device` | a wrong clock stops everything (NO-475); without `device` it is this computer |

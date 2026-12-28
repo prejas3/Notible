@@ -180,7 +180,12 @@ shows("simple-folder-limit", /change the place to Google Drive on all/);
 shows("first-place", /on a NAS or network drive/, /one place at a time/);
 shows("simple-start", /on a NAS or network drive/, /one place at a time/);
 shows("first-server", /Set the NAS up on the server/);
+shows("too-large", /over 64 MB/, /this device sends nothing/, /Your notes are on this device/, /still arrive/, /Not everything is synced/);
+hides("too-large", /out of space|Can't reach/);
 // The limits in the texts are Core's.
+const limitIn = (file) => readFileSync(new URL(file, import.meta.url), "utf8").match(/const MAX_FILE(?:: usize)? = (.*);/)[1];
+assert.equal(limitIn("../notible-sync/main.js"), "64 * 1024 * 1024");
+assert.equal(limitIn("../../src-tauri/src/sync_http.rs"), "64 * 1024 * 1024", "what a device reads is what it may send");
 const core = readFileSync(new URL("../../src-tauri/src/sandbox.rs", import.meta.url), "utf8");
 for (const [id, text, limit] of [["folder-limit", /up to 1 GB/, "SHARED_MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;"], ["folder-limit-files", /20,000 files/, "SHARED_MAX_FILES: usize = 20_000;"], ["folder-limit-notes", /64 MB/, "SHARED_MAX_BYTES: u64 = 64 * 1024 * 1024;"]]) {
   shows(id, text, /even when the drive has more room/);

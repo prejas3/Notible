@@ -476,6 +476,14 @@ button.spage-row:hover { background: var(--notible-hover); }
         safe: t("Your changes stay on this device until then."),
         buttons: state.canChangePlace === false ? [[t("Try now"), "retry"]] : [[t("Change place…"), "openMove"], [t("Try now"), "retry"]],
       }),
+      "too-large": () => ({
+        tone: "warn",
+        title: t("Your notes are too large to send"),
+        text: t("Your notes and tables, without images, are over 64 MB. Your other devices can't read a file that large, so this device sends nothing."),
+        extra: t("Changes from your other devices still arrive. To send yours again, delete notes or tables you don't need, also from the Trash."),
+        safe: t("Your notes are on this device."),
+        buttons: [[t("Try now"), "retry"]],
+      }),
       full: () => ({
         title: placeOf() === "server" ? t("The server is out of space") : placeOf() === "drive" ? t("Google Drive is out of space") : t("The shared folder is out of space"),
         text: placeOf() === "server" ? t("Free some space or raise the limit in the server panel, then try again.") : t("Free some space there, then try again."),
@@ -896,7 +904,7 @@ button.spage-row:hover { background: var(--notible-hover); }
       if (transfer && !problem) return { tone: "busy", icon: "sync", title: state.connection.role === "first" ? t("Sending your notes") : t("Merging your notes"), text: t("Keep Notible open. If you close it, this continues when you open it again.") };
       if (problem) {
         if (problem.code === "moved") return { tone: "warn", icon: "warn", title: t("Your devices use different places"), text: last };
-        if (["unread", "last-sync", "unfinished", "note-open"].includes(problem.code) || (problem.code === "folder-denied" && problem.access === "read")) return { tone: "warn", icon: "warn", title: t("Not everything is synced"), text: last };
+        if (["unread", "last-sync", "unfinished", "note-open", "too-large"].includes(problem.code) || (problem.code === "folder-denied" && problem.access === "read")) return { tone: "warn", icon: "warn", title: t("Not everything is synced"), text: last };
         const soft = ["offline", "too-many", "clock", "folder-busy", "google-not-signed-in", "key-file"].includes(problem.code);
         return { tone: soft ? "warn" : "bad", icon: soft ? "pause" : "cross", title: problem.code === "offline" || problem.code === "too-many" ? t("Waiting for the connection") : soft ? t("Not everything is synced") : t("Sync has stopped"), text: last };
       }

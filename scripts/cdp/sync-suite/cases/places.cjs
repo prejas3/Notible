@@ -259,18 +259,43 @@ async function loginPage() {
   check(Boolean(await get(b, id)), "the note arrives");
 }
 
-/** NO-476: an upload that needs more than 90 seconds. */
+/** Notes that take about `mb` megabytes in a sync file: random text, which hardly gets smaller. */
+const heavy = (mb, now = Date.now()) => Array.from({ length: Math.ceil(mb) }, (_, i) => L.row(`heavy ${i}`, randomBytes(1 << 20).toString("base64"), now, now));
+
+/** NO-476: a line so slow that the workspace needs more than 90 seconds, though it never stops. */
 async function slowUpload() {
   await serverPlace();
-  let on = false;
-  const front = await require("../proxy.cjs")(L, (req) => (on && req.method === "PUT" ? { kind: "slow", delay: 96000 } : null));
+  let speed = 0, started = 0, longest = 0;
+  const front = await require("../proxy.cjs")(L, () => { if (started) longest = Math.max(longest, Date.now() - started); return null; }, (req) => {
+    if (!speed || req.method !== "PUT") return 0;
+    started = Date.now();
+    return speed;
+  });
   const { a, b } = await world(2, { at: await serverPlace(front.origin) });
-  await add(a, "n", "x");
-  on = true;
-  const r = await ui.sync(a, 150000).catch((e) => ({ state: "stuck", text: e.message }));
-  on = false;
-  check(r.state === "ok", "an upload of 96 seconds succeeds", r.text);
+  await L.seed([a], heavy(8));
+  speed = 80000;
+  const r = await ui.sync(a, 200000).catch((e) => ({ state: "stuck", text: e.message }));
+  speed = 0;
+  info(`the upload took ${Math.round(longest / 1000)} s for ${front.stats.paced} bytes`);
+  check(longest > 95000, "the upload needed more than 95 seconds");
+  check(r.state === "ok", "a slow upload that keeps moving succeeds", r.text);
   await run(b);
+  check((await all(b)).filter((o) => o.title.startsWith("heavy")).length === 8, "the other device has all of it");
+}
+
+/** NO-476: other devices read at most 64 MB, so the device that sends has to say it. */
+async function tooLarge() {
+  const { at, a } = await world(1);
+  const before = JSON.stringify(L.hashes(at));
+  const rows = heavy(66);
+  for (let i = 0; i < rows.length; i += 11) await L.seed([a], rows.slice(i, i + 11));
+  const r = await ui.sync(a, 90000);
+  check(r.problem === "too-large", "the device says its notes are too large to send", `${r.problem}: ${r.text}`);
+  check(JSON.stringify(L.hashes(at)) === before, "nothing was sent");
+  check((await all(a)).length === 66, "every note is still here");
+  for (const o of rows.slice(0, 4)) await edit(a, o.id, "short");
+  const again = await ui.sync(a, 90000);
+  check(again.state === "ok", "with less in them they go", again.text);
 }
 
 /** NO-475: a clock ten minutes ahead brings a deleted note back. */
@@ -319,7 +344,8 @@ module.exports = {
   "pictures-damaged": { on: ["folder", "simple"], covers: "NO-503", run: damagedPictures },
   "picture-refused": { on: ["server"], covers: "NO-471", run: refusedPicture },
   "wifi-login-page": { on: ["server"], covers: "NO-472", run: loginPage },
-  "slow-upload": { on: ["server"], covers: "NO-476", known: { why: "NO-476 (Todo): an upload over 90 seconds always fails", fails: "96 seconds" }, run: slowUpload },
+  "slow-upload": { on: ["server"], covers: "NO-476", run: slowUpload },
+  "over-64-mb": { on: ["server"], covers: "NO-476", run: tooLarge },
   "clock-ahead": { on: everywhere, covers: "NO-475", known: { why: "NO-475 (Todo): a clock a few minutes ahead brings a deleted note back", fails: "stays deleted" }, run: wrongClock },
   "google-without-internet": { on: ["folder", "simple"], covers: "NO-468", stopped: { G: "offline" }, run: googleOffline },
 };

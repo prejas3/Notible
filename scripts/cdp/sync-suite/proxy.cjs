@@ -4,20 +4,27 @@
 //   lost    the server did it, the answer never arrives
 //   cut     half an answer
 //   status  that answer instead of the server's
+// `pace(req)` is asked when a request starts: bytes a second to take its body at, or 0 for all at once.
 const fs = require("node:fs");
 const https = require("node:https");
 const path = require("node:path");
 
-module.exports = async ({ server, closers, sleep }, fate) => {
+module.exports = async ({ server, closers, sleep }, fate, pace = () => 0) => {
   const dir = path.join(server.data, "tls");
   const own = JSON.parse(fs.readFileSync(path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith(".json"))), "utf8"));
   const agent = new https.Agent({ keepAlive: false, rejectUnauthorized: false });
   const stats = {};
   const front = https.createServer({ cert: own.cert, key: own.key }, (req, res) => {
-    const chunks = [];
+    const chunks = [], speed = pace(req);
     req.on("error", () => {});
     res.on("error", () => {});
-    req.on("data", (c) => chunks.push(c));
+    req.on("data", (c) => {
+      chunks.push(c);
+      if (!speed) return;
+      stats.paced = (stats.paced ?? 0) + c.length;
+      req.pause();
+      setTimeout(() => req.resume(), (c.length / speed) * 1000);
+    });
     req.on("end", async () => {
       const body = Buffer.concat(chunks), it = fate(req, body) ?? {};
       if (it.kind) stats[it.kind] = (stats[it.kind] ?? 0) + 1;

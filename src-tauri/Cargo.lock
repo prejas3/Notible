@@ -2343,8 +2343,10 @@ name = "notible"
 version = "1.3.0"
 dependencies = [
  "base64 0.22.1",
+ "bytes",
  "calamine",
  "chrono",
+ "http-body",
  "keyring",
  "percent-encoding",
  "qrcode",
@@ -2367,6 +2369,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
  "tiny_http",
+ "tokio",
  "url",
  "uuid",
  "windows-sys 0.61.2",
